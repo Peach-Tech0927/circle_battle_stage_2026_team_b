@@ -1,22 +1,31 @@
 import type { HealthResponse } from "@app/shared";
-// グローバルの型に頼らず明示的に import する（フロント側の型チェックからもこのファイルが読まれるため）
 import type { D1Database } from "@cloudflare/workers-types";
 import { count } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { Hono } from "hono";
+import { authRoutes } from "./auth/routes";
+import { loadUser, requireAdmin, sameOriginOnly } from "./auth/session";
 import { healthChecks } from "./db/schema";
+import type { AppEnv } from "./env";
 
-/** Worker に渡されるバインディング。apps/web/wrangler.jsonc と合わせる */
-export type Bindings = {
-  DB: D1Database;
-};
+export type { Bindings } from "./env";
 
 async function readHealth(d1: D1Database): Promise<HealthResponse> {
   const [row] = await drizzle(d1).select({ value: count() }).from(healthChecks);
   return { ok: true, count: row?.value ?? 0, checkedAt: new Date().toISOString() };
 }
 
-const api = new Hono<{ Bindings: Bindings }>()
+/** 運営だけが使える API。運営用の API はここに足す */
+const adminRoutes = new Hono<AppEnv>()
+  // 権限チェックの確認用
+  .get("/ping", (c) => c.json({ ok: true as const, githubUsername: c.var.user?.githubUsername ?? null }));
+
+const api = new Hono<AppEnv>()
+  .use(sameOriginOnly)
+  .use(loadUser)
+  // /api/admin/ 以下は、どこに書いたルートでも必ず運営チェックを通す。
+  // ルートより先に登録する必要があるので、この行は下の .get や .route より上に置くこと
+  .use("/admin/*", requireAdmin)
   // API → D1 の読み取りの確認。書き込まない
   .get("/health", async (c) => c.json(await readHealth(c.env.DB)))
   // 画面 → API → D1 の書き込みの確認。1 行書いて件数を読む。
@@ -24,9 +33,11 @@ const api = new Hono<{ Bindings: Bindings }>()
   .post("/health", async (c) => {
     await drizzle(c.env.DB).insert(healthChecks).values({ checkedAt: new Date().toISOString() });
     return c.json(await readHealth(c.env.DB));
-  });
+  })
+  .route("/auth", authRoutes)
+  .route("/admin", adminRoutes);
 
-export const app = new Hono<{ Bindings: Bindings }>()
+export const app = new Hono<AppEnv>()
   .route("/api", api)
   // /api 以下の知らないパスは、HTML ではなく JSON の 404 を返す
   .all("/api/*", (c) => c.json({ ok: false, error: "not_found" }, 404));

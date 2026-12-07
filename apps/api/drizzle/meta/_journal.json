@@ -8,6 +8,13 @@
       "when": 1796632897576,
       "tag": "0000_modern_paper_doll",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1796636358637,
+      "tag": "0001_users_and_sessions",
+      "breakpoints": true
     }
   ]
 }

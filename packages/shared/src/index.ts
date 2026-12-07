@@ -16,3 +16,21 @@ export const healthResponseSchema = z.object({
 });
 
 export type HealthResponse = z.infer<typeof healthResponseSchema>;
+
+/** 画面に渡してよいユーザー情報 */
+export const userSchema = z.object({
+  id: z.string(),
+  /** GitHub のユーザー名（github.com/◯◯ の部分） */
+  githubUsername: z.string(),
+  /** GitHub のプロフィールの表示名（Name 欄）。設定していない人は null */
+  name: z.string().nullable(),
+  avatarUrl: z.string().nullable(),
+  /** 運営かどうか */
+  isAdmin: z.boolean(),
+});
+
+/** GET /api/auth/me の応答。未ログインなら user は null */
+export const meResponseSchema = z.object({ user: userSchema.nullable() });
+
+export type User = z.infer<typeof userSchema>;
+export type MeResponse = z.infer<typeof meResponseSchema>;

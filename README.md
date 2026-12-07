@@ -1,7 +1,7 @@
 # PeachTech App
 
 PeachTech のメンバーがタスクに取り組んでポイントを貯めるアプリです。
-いまは雛形の段階で、画面・API・DB がつながることだけを確認できます。
+いまは雛形の段階で、GitHub ログインと、画面・API・DB がつながることを確認できます。
 
 ## 必要なもの
 
@@ -30,8 +30,39 @@ pnpm dev
 `pnpm bootstrap` は依存のインストールとローカル DB の用意を行い、`pnpm dev` は開発サーバーを起動します。
 
 ブラウザで <http://localhost:5173/> を開き、「接続を確認する」を押して回数が表示されれば成功です。
+GitHub ログインを試すには、次の「GitHub ログインの設定」が必要です。
 
 うまく動かなくなったら、もう一度 `pnpm bootstrap` を実行してください。何度実行しても安全です。
+
+## GitHub ログインの設定
+
+`apps/web/.dev.vars` を開き、共有された開発用 OAuth App の値を `=` の右側に書きます。引用符やスペースは付けません。
+
+```
+GITHUB_CLIENT_ID=
+GITHUB_CLIENT_SECRET=
+ADMIN_GITHUB_IDS=
+```
+
+| 変数 | 入れるもの |
+| --- | --- |
+| `GITHUB_CLIENT_ID` | OAuth App の Client ID |
+| `GITHUB_CLIENT_SECRET` | OAuth App の Client Secret |
+| `ADMIN_GITHUB_IDS` | 運営にする人の GitHub の数値 ID。複数ならカンマ区切り。空でもよい |
+
+書き換えたら `pnpm dev` を起動し直してください。
+
+- 自分の数値 ID は、`https://api.github.com/users/（自分のユーザー名）` を開いて `"id"` を見ると分かります。
+- `ADMIN_GITHUB_IDS` に書いた人は、次にログインしたときに運営になります。一度運営になった人は、ここから消しても運営のままです。運営から外すときは、ここから ID を消したうえで、DB の `users.is_admin` を 0 にします（ここに残っていると、次のログインでまた運営になります）。
+- OAuth App のコールバック URL は `http://localhost:5173/api/auth/callback` です。
+
+## ログインと権限のしくみ
+
+- ログインした人は全員メンバーです。運営は、メンバーの機能に加えて運営用の機能も使えます。
+- 運営だけが使える API は、`apps/api/src/index.ts` の `adminRoutes` に足します。URL は `/api/admin/` 以下になり、運営以外は断られます。
+- ログインが必要な API には `requireUser` を付けます（`apps/api/src/auth/session.ts`）。
+- ログイン中のユーザーは、API の中で `c.var.user` から取れます。未ログインなら `null` です。
+- 画面のリンクを隠すだけでは守れません。権限の判定は必ず API 側で行います。
 
 ## コマンド
 
@@ -95,7 +126,7 @@ scripts/          セットアップ用のスクリプト
 - Cloudflare に本番用の D1 を作り、`apps/web/wrangler.jsonc` の `database_id` をその ID に置き換える
 - 本番の D1 にマイグレーションを適用する（ローカル用の `pnpm db:migrate:local` では本番には反映されない）
 - 確認用の `POST /api/health` と `health_checks` テーブルを消す（誰でも DB に書き込めるため）
-- GitHub ログインを入れたあとは、本番用の秘密情報を Cloudflare に登録する
+- 本番用の OAuth App を作り、`GITHUB_CLIENT_ID`・`GITHUB_CLIENT_SECRET`・`ADMIN_GITHUB_IDS` を Cloudflare に登録する
 
 ## 名前を変えるとき
 
