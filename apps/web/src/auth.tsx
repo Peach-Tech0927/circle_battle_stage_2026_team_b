@@ -1,0 +1,77 @@
+import { meResponseSchema, type User } from "@app/shared";
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { client } from "./api";
+
+/**
+ * ログイン状態。
+ *   loading … まだ確認中
+ *   error   … 確認に失敗した（通信できない、サーバーのエラーなど）。「未ログイン」とは区別する
+ *   ready   … 確認できた。me が null なら未ログイン
+ */
+type Status = { state: "loading" } | { state: "error" } | { state: "ready"; me: User | null };
+
+type AuthState = {
+  status: Status;
+  /** ログイン中のユーザー。確認中・確認失敗・未ログインのときは null */
+  me: User | null;
+  /** ログイン状態を確認し直す */
+  reload: () => void;
+  /** ログアウトする。失敗したら例外を投げ、ログイン状態は変えない */
+  logout: () => Promise<void>;
+};
+
+const AuthContext = createContext<AuthState | null>(null);
+
+/** ログイン中のユーザーを調べて、アプリ全体から使えるようにする */
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [status, setStatus] = useState<Status>({ state: "loading" });
+  /** 数字を変えると、下の useEffect がもう一度動いて、ログイン状態を確認し直す */
+  const [reloadCount, setReloadCount] = useState(0);
+
+  useEffect(() => {
+    // 古い確認の結果が、あとから届いて新しい状態を上書きしないようにする
+    let ignore = false;
+    setStatus({ state: "loading" });
+    client.api.auth.me
+      .$get()
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`API が ${res.status} を返しました`);
+        const { user } = meResponseSchema.parse(await res.json());
+        if (!ignore) setStatus({ state: "ready", me: user });
+      })
+      .catch(() => {
+        if (!ignore) setStatus({ state: "error" });
+      });
+    return () => {
+      ignore = true;
+    };
+  }, [reloadCount]);
+
+  const reload = useCallback(() => setReloadCount((n) => n + 1), []);
+
+  const logout = useCallback(async () => {
+    const res = await client.api.auth.logout.$post();
+    // 失敗したのに「ログアウトした」ように見せない
+    if (!res.ok) throw new Error(`API が ${res.status} を返しました`);
+    setStatus({ state: "ready", me: null });
+  }, []);
+
+  const value = useMemo(
+    () => ({ status, me: status.state === "ready" ? status.me : null, reload, logout }),
+    [status, reload, logout],
+  );
+  return <AuthContext value={value}>{children}</AuthContext>;
+}
+
+export function useAuth(): AuthState {
+  const value = useContext(AuthContext);
+  if (!value) throw new Error("useAuth は AuthProvider の中で使ってください");
+  return value;
+}
+
+/** ログイン済みのページの中で使う。必ずユーザーが返る */
+export function useMe(): User {
+  const { me } = useAuth();
+  if (!me) throw new Error("useMe はログインが必要なページの中で使ってください");
+  return me;
+}

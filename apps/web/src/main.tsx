@@ -1,15 +1,19 @@
-import { APP_NAME } from "@app/shared";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { BrowserRouter } from "react-router";
 import { App } from "./App";
-
-document.title = APP_NAME;
+import { AuthProvider } from "./auth";
+import "./index.css";
 
 const root = document.getElementById("root");
 if (!root) throw new Error("#root が見つかりません");
 
 createRoot(root).render(
   <StrictMode>
-    <App />
+    <BrowserRouter>
+      <AuthProvider>
+        <App />
+      </AuthProvider>
+    </BrowserRouter>
   </StrictMode>,
 );

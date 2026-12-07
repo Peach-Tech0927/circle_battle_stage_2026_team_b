@@ -83,7 +83,7 @@ export const authRoutes = new Hono<AppEnv>()
   // ログイン開始。GitHub の同意画面へ送る
   .get("/login", async (c) => {
     if (!c.env.GITHUB_CLIENT_ID || !c.env.GITHUB_CLIENT_SECRET) {
-      return c.redirect("/?login_error=not_configured");
+      return c.redirect("/login?login_error=not_configured");
     }
     const state = randomToken();
     const verifier = randomToken();
@@ -112,9 +112,9 @@ export const authRoutes = new Hono<AppEnv>()
     const code = c.req.query("code");
     const state = c.req.query("state");
     const [expectedState, verifier] = (tx ?? "").split(".");
-    if (c.req.query("error")) return c.redirect("/?login_error=denied");
+    if (c.req.query("error")) return c.redirect("/login?login_error=denied");
     if (!code || !state || !expectedState || !verifier || !safeEqual(state, expectedState)) {
-      return c.redirect("/?login_error=invalid_state");
+      return c.redirect("/login?login_error=invalid_state");
     }
 
     // 通信の失敗や GitHub の想定外の応答も、500 にせずログイン画面のエラーとして返す
@@ -124,13 +124,13 @@ export const authRoutes = new Hono<AppEnv>()
     } catch (e) {
       console.error("GitHub との通信に失敗しました:", e instanceof Error ? e.name : "unknown");
     }
-    if (!github) return c.redirect("/?login_error=github_failed");
+    if (!github) return c.redirect("/login?login_error=github_failed");
 
     try {
       await saveUserAndStartSession(c, github);
     } catch (e) {
       console.error("ログインの保存に失敗しました:", e instanceof Error ? e.message : "unknown");
-      return c.redirect("/?login_error=server_error");
+      return c.redirect("/login?login_error=server_error");
     }
     return c.redirect("/");
   })

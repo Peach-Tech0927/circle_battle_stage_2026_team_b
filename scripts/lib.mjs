@@ -10,7 +10,7 @@ export const webDir = join(rootDir, "apps", "web");
 
 const rootPackage = JSON.parse(readFileSync(join(rootDir, "package.json"), "utf8"));
 
-/** package.json の engines.node（">=22.12.0" の形）から最低バージョンを取り出す */
+/** package.json の engines.node（">=22.22.0" の形）から最低バージョンを取り出す */
 const requiredNode = rootPackage.engines.node.replace(/^>=/, "");
 
 export function step(message) {

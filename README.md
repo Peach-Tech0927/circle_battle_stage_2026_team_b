@@ -1,14 +1,14 @@
 # PeachTech App
 
 PeachTech のメンバーがタスクに取り組んでポイントを貯めるアプリです。
-いまは雛形の段階で、GitHub ログインと、画面・API・DB がつながることを確認できます。
+いまは雛形の段階で、GitHub ログイン、メンバー画面と運営画面の切り替え、画面・API・DB のつながりを確認できます。
 
 ## 必要なもの
 
 | もの | バージョン | 入れ方 |
 | --- | --- | --- |
 | Git | 最近のもの | <https://git-scm.com/> からインストール |
-| Node.js | 22.12 以上（24 を推奨） | <https://nodejs.org/ja> から LTS 版をインストール |
+| Node.js | 22.22 以上（24 を推奨） | <https://nodejs.org/ja> から LTS 版をインストール |
 | pnpm | 10 以上 | `npm install -g pnpm` |
 
 Windows は Windows 11 が対象です（Cloudflare の開発ツールの対応環境に合わせています）。ターミナルは PowerShell を使ってください。
@@ -25,7 +25,7 @@ node -v
 pnpm -v
 ```
 
-- `node -v` で `v22.12.0` 以上の番号が出れば、Node.js は大丈夫です。「コマンドが見つからない」と出るか番号が古い場合は、<https://nodejs.org/ja> から LTS 版をインストールして、ターミナルを開き直してください。
+- `node -v` で `v22.22.0` 以上の番号が出れば、Node.js は大丈夫です。「コマンドが見つからない」と出るか番号が古い場合は、<https://nodejs.org/ja> から LTS 版をインストールして、ターミナルを開き直してください。
 - `pnpm -v` で番号が出れば、pnpm は入っています。「コマンドが見つからない」と出たら、次の手順で入れてください。
 
 ### pnpm が入っていない場合
@@ -57,8 +57,8 @@ pnpm dev
 
 `pnpm bootstrap` は依存のインストールとローカル DB の用意を行い、`pnpm dev` は開発サーバーを起動します。
 
-ブラウザで <http://localhost:5173/> を開き、「接続を確認する」を押して回数が表示されれば成功です。
-GitHub ログインを試すには、次の「GitHub ログインの設定」が必要です。
+ブラウザで <http://localhost:5173/> を開き、ログインページが表示されれば成功です。
+ログインするには、次の「GitHub ログインの設定」が必要です。
 
 開発サーバーを止めるときは、ターミナルで Ctrl + C を押します。
 
@@ -90,13 +90,14 @@ ADMIN_GITHUB_IDS=
 
 「GitHub ログインの設定」を済ませて `pnpm dev` を起動したあと、次の順で試します。
 
-1. ブラウザで <http://localhost:5173/> を開く
+1. ブラウザで <http://localhost:5173/> を開く（ログインページに移る）
 2. 「GitHub でログイン」を押す
 3. GitHub の画面に移るので、「Authorize」を押す（GitHub にログインしていなければ、先にログインを求められる）
-4. 元のページに戻り、「◯◯（@ユーザー名）としてログイン中です。権限: メンバー」と表示されれば成功
-5. 「ログアウト」を押すと、「ログインしていません。」に戻る
+4. ホームに戻り、「ようこそ、◯◯ さん。」と表示されれば成功
+5. 「接続を確認する」を押して回数が表示されれば、画面・API・DB がつながっている
+6. 右上の「ログアウト」を押すと、ログインページに戻る
 
-`ADMIN_GITHUB_IDS` に自分の ID を書いた人は、権限が「運営」と表示されます。
+`ADMIN_GITHUB_IDS` に自分の ID を書いた人は、ホームの「権限」が「運営」になり、右上に「運営画面へ」が出ます。
 
 うまくいかないとき:
 
@@ -106,6 +107,33 @@ ADMIN_GITHUB_IDS=
 | GitHub の画面で redirect_uri のエラー | OAuth App のコールバック URL が `http://localhost:5173/api/auth/callback` になっていない |
 | 「GitHub からユーザー情報を取得できませんでした」 | Client ID か Client Secret の貼り間違い。前後に空白や引用符が入っていないかも確かめる |
 | 「ログインの途中で時間が経ちすぎたか…」 | ログイン開始から 10 分以上経ったか、別のタブから戻った。もう一度「GitHub でログイン」を押す |
+
+## 画面の構成
+
+| URL | 画面 | 開ける人 |
+| --- | --- | --- |
+| `/login` | ログインページ | 誰でも（ログイン済みの人が開くと、ホームに移る） |
+| `/` | メンバー画面のホーム | ログインした人（運営も含む） |
+| `/admin` | 運営画面のホーム | 運営の人 |
+| `/admin/…` | 運営用のページ（これから足す） | 運営の人 |
+
+- ログインしていない人がページを開くと、ログインページに移ります。
+- 運営の人には、右上に「運営画面へ」「メンバー画面へ」の切り替えが出ます。運営でない人が `/admin` を開くと、メンバー画面に戻されます。
+- ページを足すときは `apps/web/src/pages/` にファイルを作り、`apps/web/src/App.tsx` の一覧に足します。
+- 運営用のページは、`App.tsx` の `<Route path="/admin" ...>` の中に足します。たとえば `/admin/tasks` なら、`<Route path="tasks" element={<AdminTasksPage />} />` を `index` の行の下に書きます。外に書くと、運営でない人にも表示されてしまいます。
+- 各ページの先頭には `PageTitle` を 1 つ置きます。ブラウザのタブの名前も、ここで決まります。
+
+## 見た目の作り方
+
+見た目は[デジタル庁デザインシステム](https://design.digital.go.jp/dads/)を参考にしています。Tailwind CSS と、デジタル庁公式の Tailwind 用テーマ（`@digital-go-jp/tailwind-theme-plugin`）を使っています。
+
+- **色・角丸・文字の大きさは、テーマのクラスを使う**: `bg-key-900`（主な青）、`text-solid-gray-800`（本文の文字色）、`rounded-8`（角丸）、`text-std-16N-170`（本文の文字）など。自分で色コードを書かないでください。
+- **部品は `apps/web/src/components/` のものを使う**: `Button`（ボタン）、`Card`（枠）、`Notice`（結果や注意の表示）、`PageTitle`（ページの見出し）。
+- **ボタンの使い分け**: 塗り（`solid`）はそのページでいちばん大事な操作に 1 つだけ。その次はアウトライン（`outline`）、補助的な操作はテキスト（`text`）。
+- **色だけで伝えない**: エラーや成功は、色に加えて言葉でも伝えます（`Notice` の `title`）。
+- **足りない部品があるとき**: 公式の [React のサンプル](https://github.com/digital-go-jp/design-system-example-components-react)からコピーして使えます（サンプルは Tailwind CSS v3 向けに書かれているので、動かないクラスがあれば直してください）。
+
+このアプリは行政機関のものではありません。デジタル庁のロゴや名称を、公式のサイトと誤解される形で使わないでください。
 
 ## ログインと権限のしくみ
 
@@ -131,7 +159,9 @@ ADMIN_GITHUB_IDS=
 ## フォルダ構成
 
 ```
-apps/web/         画面（React + Vite）。Worker の設定（wrangler.jsonc）もここ
+apps/web/         画面（React + Vite + Tailwind CSS）。Worker の設定（wrangler.jsonc）もここ
+  src/pages/        ページ
+  src/components/   ボタンなどの部品
 apps/api/         API（Hono）と DB の定義（Drizzle）
 packages/shared/  画面と API で共有する型・zod スキーマ・定数
 firmware/         BLE デバイスのファームウェア（中身はこれから）
@@ -228,7 +258,7 @@ SELECT * FROM users;
 ## 困ったとき
 
 **「Node.js のバージョンが古いです」と出る**
-Node.js を 22.12 以上にしてください。`node -v` では新しいのにこのエラーが出る場合は、pnpm が別の古い Node で動いています。Volta で pnpm を入れていると、pnpm は入れたときの Node で動き続けます。Node を新しくしたあとに `volta install pnpm` で入れ直すと直ります。
+Node.js を 22.22 以上にしてください。`node -v` では新しいのにこのエラーが出る場合は、pnpm が別の古い Node で動いています。Volta で pnpm を入れていると、pnpm は入れたときの Node で動き続けます。Node を新しくしたあとに `volta install pnpm` で入れ直すと直ります。
 
 **Windows で「このシステムではスクリプトの実行が無効になっている」と出る**
 PowerShell の設定で pnpm の起動が止められている可能性があります（まだ Windows で確かめられていないので、出たら教えてください）。
