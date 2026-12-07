@@ -1,0 +1,24 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  // Worker の名前。変えると *.workers.dev の URL も変わる
+  "name": "peachtech-app",
+  "main": "./worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    // SPA なので、知らないパスは index.html を返す
+    "not_found_handling": "single-page-application",
+    // /api 以下は必ず Worker（Hono）が先に処理する。OAuth のコールバックもここに置く
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [
+    {
+      // コードからは env.DB で使う
+      "binding": "DB",
+      "database_name": "peachtech-app-db",
+      // ローカル開発ではこの値は使われない。本番の D1 を作ったら、その ID に置き換える
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "../api/drizzle"
+    }
+  ]
+}

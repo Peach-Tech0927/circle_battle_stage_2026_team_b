@@ -1,0 +1,9 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+
+# インストール時にビルド用スクリプトの実行を許可するパッケージ。
+# （pnpm は既定で止めるので、必要なものだけ明示する）
+onlyBuiltDependencies:
+  - esbuild
+  - workerd

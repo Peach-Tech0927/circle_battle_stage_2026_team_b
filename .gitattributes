@@ -1,0 +1,5 @@
+# 改行コードを LF に統一する（Windows で全行が差分になるのを防ぐ）
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ico binary

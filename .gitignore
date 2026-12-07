@@ -1,0 +1,20 @@
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Cloudflare のローカル状態（ローカルの D1 / R2 のデータ）
+.wrangler/
+
+# 秘密情報。値はここにだけ書き、リポジトリには入れない
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+.env
+.env.*
+!.env.example
+
+# ファームウェアに書き込む鍵など
+firmware/**/secrets.*
+
+.DS_Store
+*.log

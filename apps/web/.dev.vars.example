@@ -1,0 +1,6 @@
+# ローカル開発用の秘密情報。pnpm bootstrap がこのファイルを .dev.vars にコピーする。
+# 値は .dev.vars のほうにだけ書くこと（.dev.vars は Git に入らない）。
+
+# GitHub ログイン用（まだ未実装。実装後に、共有された開発用 OAuth App の値を入れる）
+GITHUB_CLIENT_ID=
+GITHUB_CLIENT_SECRET=
