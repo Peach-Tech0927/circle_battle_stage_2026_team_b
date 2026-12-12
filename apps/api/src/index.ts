@@ -5,8 +5,9 @@ import { drizzle } from "drizzle-orm/d1";
 import { Hono } from "hono";
 import { authRoutes } from "./auth/routes";
 import { loadUser, requireAdmin, sameOriginOnly } from "./auth/session";
-import { healthChecks } from "./db/schema";
+import { healthChecks, tasks } from "./db/schema";
 import type { AppEnv } from "./env";
+import { adminTaskRoutes } from "./tasks/routes";
 
 export type { Bindings } from "./env";
 
@@ -17,8 +18,13 @@ async function readHealth(d1: D1Database): Promise<HealthResponse> {
 
 /** 運営だけが使える API。運営用の API はここに足す */
 const adminRoutes = new Hono<AppEnv>()
-  // 権限チェックの確認用
-  .get("/ping", (c) => c.json({ ok: true as const, githubUsername: c.var.user?.githubUsername ?? null }));
+  .get("/ping", (c) =>
+    c.json({
+      ok: true as const,
+      githubUsername: c.var.user?.githubUsername ?? null,
+    }),
+  )
+  .route("/tasks", adminTaskRoutes);
 
 const api = new Hono<AppEnv>()
   .use(sameOriginOnly)
