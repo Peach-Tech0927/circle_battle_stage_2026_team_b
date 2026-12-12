@@ -1,4 +1,10 @@
-import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { sql } from "drizzle-orm";
+import { check, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { TASK_STATUSES } from "@app/shared";
+
+/** CHECK に埋める文字列の一覧を作る。sql`` に配列をそのまま入れると ? になるため */
+const sqlStringList = (values: readonly string[]) =>
+  sql.raw(values.map((v) => `'${v}'`).join(", "));
 
 /**
  * 画面・API・DB がつながっているかを確かめるためだけのテーブル。
@@ -42,4 +48,41 @@ export const sessions = sqliteTable("sessions", {
   createdAt: text("created_at").notNull(),
 });
 
+/** 運営が作成するタスク。作成者が削除されてもタスクは残す */
+export const tasks = sqliteTable(
+  "tasks",
+  {
+    /** UUID。作成時にサーバー側で発行する */
+    id: text("id").primaryKey(),
+    title: text("title").notNull(),
+    description: text("description").notNull(),
+    rewardPoints: integer("reward_points").notNull(),
+    /** ISO 8601, UTC（ミリ秒付き）。初回は作成日時と更新日時を同じ値にする */
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+    /** 作成時はログイン中の運営の ID を設定する。ユーザー削除後だけ null になる */
+    createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
+    status: text("status", { enum: TASK_STATUSES }).notNull().default("open"),
+    /** null は定員なし */
+    capacity: integer("capacity"),
+    /** 募集を締め切る予定の日時（ISO 8601, UTC、ミリ秒付き）。null は無期限 */
+    closesAt: text("closes_at"),
+  },
+  (table) => [
+    check("tasks_title_length", sql`length(${table.title}) between 1 and 50`),
+    check("tasks_description_length", sql`length(${table.description}) between 1 and 3000`),
+    check(
+      "tasks_reward_points_range",
+      sql`typeof(${table.rewardPoints}) = 'integer' and ${table.rewardPoints} between 1 and 10000`,
+    ),
+    check("tasks_status_values",sql`${table.status} in (${sqlStringList(TASK_STATUSES)})`,
+),
+    check(
+      "tasks_capacity_range",
+      sql`${table.capacity} is null or (typeof(${table.capacity}) = 'integer' and ${table.capacity} between 1 and 500)`,
+    ),
+  ],
+);
+
 export type UserRow = typeof users.$inferSelect;
+export type TaskRow = typeof tasks.$inferSelect;
