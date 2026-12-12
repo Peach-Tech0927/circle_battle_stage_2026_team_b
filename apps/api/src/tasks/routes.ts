@@ -7,14 +7,15 @@ import type { AppEnv } from "../env";
 
 export const adminTaskRoutes = new Hono<AppEnv>()
 
-// 【タスクの作成】
+  // タスクの作成
   .post("/", async (c) => {
     const user = c.var.user;
+    // requireAdmin を通っているので、ここに来る時点で必ずログイン済み。
+    // 型の上では null がありうるので、下で user.id を使うために確かめている。
     if (!user) {
       return c.json({ ok: false, error: "unauthorized" }, 401);
     }
 
-    // ① 送られてきたJSONを読み取る
     let body: unknown;
     try {
       body = await c.req.json();
@@ -22,7 +23,6 @@ export const adminTaskRoutes = new Hono<AppEnv>()
       return c.json({ ok: false, error: "invalid_json" }, 400);
     }
 
-    // ② 作成したZodスキーマで入力をチェックする
     const result = createTaskSchema.safeParse(body);
 
     if (!result.success) {
@@ -33,7 +33,6 @@ export const adminTaskRoutes = new Hono<AppEnv>()
       }, 400);
     }
 
-    // ③ サーバー側で設定する情報を追加する
     const now = new Date().toISOString();
 
     const task = {
@@ -44,7 +43,6 @@ export const adminTaskRoutes = new Hono<AppEnv>()
       updatedAt: now,
     };
 
-    // ④ DBに保存する
     const db = drizzle(c.env.DB);
 
     try {
@@ -57,16 +55,13 @@ export const adminTaskRoutes = new Hono<AppEnv>()
       }, 500);
     }
 
-    // ⑤ 作成したタスクを返す
     return c.json(task, 201);
   })
 
-   // 【タスクの編集】
+   // タスクの編集
   .patch("/:taskId", async (c) => {
-    // ① URLから編集対象のIDを取得する
     const taskId = c.req.param("taskId");
 
-    // ② JSONを読み取る
     let body: unknown;
     try {
       body = await c.req.json();
@@ -74,7 +69,6 @@ export const adminTaskRoutes = new Hono<AppEnv>()
       return c.json({ ok: false, error: "invalid_json" }, 400);
     }
 
-    // ③ 編集用スキーマで入力をチェックする
     const result = updateTaskSchema.safeParse(body);
 
     if (!result.success) {
@@ -88,7 +82,6 @@ export const adminTaskRoutes = new Hono<AppEnv>()
     const db = drizzle(c.env.DB);
 
     try {
-      // ④ 指定したタスクだけを更新する
       const [updatedTask] = await db
         .update(tasks)
         .set({
@@ -103,7 +96,6 @@ export const adminTaskRoutes = new Hono<AppEnv>()
         return c.json({ ok: false, error: "not_found" }, 404);
       }
 
-      // ⑤ 更新後のタスクを返す
       return c.json(updatedTask, 200);
     } catch (error) {
       console.error("タスクの編集に失敗しました", error);
@@ -114,13 +106,12 @@ export const adminTaskRoutes = new Hono<AppEnv>()
     }
   })
 
-  // 【タスクの削除】
+  // タスクの削除
   .delete("/:taskId", async (c) => {
     const taskId = c.req.param("taskId");
     const db = drizzle(c.env.DB);
 
     try {
-      // 指定したタスクだけを削除する
       const [deletedTask] = await db
         .delete(tasks)
         .where(eq(tasks.id, taskId))
