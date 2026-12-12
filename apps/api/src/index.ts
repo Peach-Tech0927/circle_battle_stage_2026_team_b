@@ -19,6 +19,7 @@ async function readHealth(d1: D1Database): Promise<HealthResponse> {
 
 /** 運営だけが使える API。運営用の API はここに足す */
 const adminRoutes = new Hono<AppEnv>()
+  // 権限チェックの確認用
   .get("/ping", (c) =>
     c.json({
       ok: true as const,
