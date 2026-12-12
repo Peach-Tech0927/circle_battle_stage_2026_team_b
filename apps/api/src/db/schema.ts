@@ -1,5 +1,9 @@
+import { TASK_STATUSES } from "@app/shared";
 import { sql } from "drizzle-orm";
 import { check, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+
+const sqlStringList = (values: readonly string[]) =>
+  sql.raw(values.map((v) => `'${v}'`).join(", "));
 
 /**
  * 画面・API・DB がつながっているかを確かめるためだけのテーブル。
@@ -57,7 +61,7 @@ export const tasks = sqliteTable(
     updatedAt: text("updated_at").notNull(),
     /** 作成時はログイン中の運営の ID を設定する。ユーザー削除後だけ null になる */
     createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
-    status: text("status", { enum: ["open", "closed"] }).notNull().default("open"),
+    status: text("status", { enum: TASK_STATUSES }).notNull().default("open"),
     /** null は定員なし */
     capacity: integer("capacity"),
     /** 募集を締め切る予定の日時（ISO 8601, UTC、ミリ秒付き）。null は無期限 */
@@ -70,7 +74,8 @@ export const tasks = sqliteTable(
       "tasks_reward_points_range",
       sql`typeof(${table.rewardPoints}) = 'integer' and ${table.rewardPoints} between 1 and 10000`,
     ),
-    check("tasks_status_values", sql`${table.status} in ('open', 'closed')`),
+    check("tasks_status_values",sql`${table.status} in (${sqlStringList(TASK_STATUSES)})`,
+),
     check(
       "tasks_capacity_range",
       sql`${table.capacity} is null or (typeof(${table.capacity}) = 'integer' and ${table.capacity} between 1 and 500)`,

@@ -34,3 +34,8 @@ export const meResponseSchema = z.object({ user: userSchema.nullable() });
 
 export type User = z.infer<typeof userSchema>;
 export type MeResponse = z.infer<typeof meResponseSchema>;
+
+/** タスクの状態。増やすときはここを変更し、pnpm db:generate を実行する */
+export const TASK_STATUSES = ["open", "closed"] as const;
+export const taskStatusSchema = z.enum(TASK_STATUSES);
+export type TaskStatus = z.infer<typeof taskStatusSchema>;
