@@ -1,7 +1,8 @@
-import { TASK_STATUSES } from "@app/shared";
 import { sql } from "drizzle-orm";
 import { check, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { TASK_STATUSES } from "@app/shared";
 
+/** CHECK に埋める文字列の一覧を作る。sql`` に配列をそのまま入れると ? になるため */
 const sqlStringList = (values: readonly string[]) =>
   sql.raw(values.map((v) => `'${v}'`).join(", "));
 
