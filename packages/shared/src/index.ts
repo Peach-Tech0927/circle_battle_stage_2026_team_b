@@ -37,20 +37,24 @@ export type MeResponse = z.infer<typeof meResponseSchema>;
 
 /** タスクの状態。増やすときはここを変更し、pnpm db:generate を実行する */
 export const TASK_STATUSES = ["open", "closed"] as const;
-export const taskStatusSchema = z.enum(TASK_STATUSES);
+export const taskStatusSchema = z.enum(TASK_STATUSES,"状態は open か closed を指定してください");
 export type TaskStatus = z.infer<typeof taskStatusSchema>;
 
 /** タスク作成APIで受け取るデータ */
 export const createTaskSchema = z.strictObject({
-  title: z.string()
+  title: z.string("タイトルを入力してください")
+    .trim()
     .min(1, "タイトルを入力してください")
-    .max(50, "タイトルは50文字以内にしてください"),
+    .max(50, "タイトルは50文字以内にしてください")
+    .refine((value) => !value.includes("\u0000"), "タイトルに使えない文字が含まれています"),
 
-  description: z.string()
+  description: z.string("説明を入力してください")
+    .trim()
     .min(1, "説明を入力してください")
-    .max(3000, "説明は3000文字以内にしてください"),
+    .max(3000, "説明は3000文字以内にしてください")
+    .refine((value) => !value.includes("\u0000"), "説明に使えない文字が含まれています"),
 
-  rewardPoints: z.number()
+  rewardPoints: z.number("ポイントは数値で入力してください")
     .int("ポイントは整数で入力してください")
     .min(1, "ポイントは1以上にしてください")
     .max(10000, "ポイントは10000以下にしてください"),
