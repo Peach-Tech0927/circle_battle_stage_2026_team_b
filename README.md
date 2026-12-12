@@ -150,11 +150,33 @@ ADMIN_GITHUB_IDS=
 | `pnpm bootstrap` | 最初のセットアップ。依存のインストール、`.dev.vars` の作成、ローカル DB へのテーブル作成 |
 | `pnpm dev` | 開発サーバーを起動する。画面・API・ローカルの DB が 1 つのコマンドで立ち上がる |
 | `pnpm typecheck` | 全パッケージの型チェック |
+| `pnpm lint` | コードの書き方の誤りを調べる（oxlint） |
+| `pnpm lint:fix` | `pnpm lint` の指摘のうち、自動で直せるものを直す |
+| `pnpm fmt` | コードの見た目（空白・改行など）を整える（oxfmt） |
+| `pnpm fmt:check` | 整っていないファイルがないかを調べるだけで、ファイルは変えない |
 | `pnpm build` | 本番用のビルド |
 | `pnpm db:generate` | `apps/api/src/db/schema.ts` の変更から、マイグレーションの SQL を作る |
 | `pnpm db:migrate:local` | ローカルの DB にマイグレーションを適用する（`pnpm dev` の起動時にも自動で行う） |
 
 `pnpm setup` は pnpm 自体のコマンドなので、このリポジトリでは `pnpm bootstrap` という名前にしています。
+
+## lint と整形
+
+PR を作ると、GitHub Actions が `pnpm lint`、`pnpm fmt:check`、`pnpm typecheck` を自動で実行します。どれかが失敗すると、PR に ✕ が付きます。
+
+PR を出す前に、手元で次の 3 つを実行しておくと確実です。
+
+```sh
+pnpm fmt
+pnpm lint
+pnpm typecheck
+```
+
+- **`fmt:check` が失敗したとき**: `pnpm fmt` を実行して、変わったファイルをコミットします。
+- **`lint` が失敗したとき**: 表示されたファイルと行を直します。`pnpm lint:fix` で直るものもあります。ルールを無効にして消すのは、ほかの人に相談してからにします。
+- **VS Code を使う場合**: リポジトリのフォルダをそのまま開くと、推奨の拡張機能（Oxc）を入れるよう表示されます。入れると、保存したときに自動で整形されます。
+
+設定は `.oxlintrc.json`（lint）と `.oxfmtrc.json`（整形）にあります。oxlint と oxfmt はバージョンを固定しています。上げるときは、専用の PR で `pnpm fmt` と `pnpm lint` をやり直します。
 
 ## フォルダ構成
 
