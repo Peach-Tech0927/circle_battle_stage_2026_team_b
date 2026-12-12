@@ -5,11 +5,11 @@ PeachTech のメンバーがタスクに取り組んでポイントを貯める�
 
 ## 必要なもの
 
-| もの | バージョン | 入れ方 |
-| --- | --- | --- |
-| Git | 最近のもの | <https://git-scm.com/> からインストール |
+| もの    | バージョン              | 入れ方                                            |
+| ------- | ----------------------- | ------------------------------------------------- |
+| Git     | 最近のもの              | <https://git-scm.com/> からインストール           |
 | Node.js | 22.22 以上（24 を推奨） | <https://nodejs.org/ja> から LTS 版をインストール |
-| pnpm | 10 以上 | `npm install -g pnpm` |
+| pnpm    | 10 以上                 | `npm install -g pnpm`                             |
 
 Windows は Windows 11 が対象です（Cloudflare の開発ツールの対応環境に合わせています）。ターミナルは PowerShell を使ってください。
 Windows での動作はまだ確かめられていません。うまくいかない点があれば教えてください。
@@ -74,11 +74,11 @@ GITHUB_CLIENT_SECRET=
 ADMIN_GITHUB_IDS=
 ```
 
-| 変数 | 入れるもの |
-| --- | --- |
-| `GITHUB_CLIENT_ID` | OAuth App の Client ID |
-| `GITHUB_CLIENT_SECRET` | OAuth App の Client Secret |
-| `ADMIN_GITHUB_IDS` | 運営にする人の GitHub の数値 ID。複数ならカンマ区切り。空でもよい |
+| 変数                   | 入れるもの                                                        |
+| ---------------------- | ----------------------------------------------------------------- |
+| `GITHUB_CLIENT_ID`     | OAuth App の Client ID                                            |
+| `GITHUB_CLIENT_SECRET` | OAuth App の Client Secret                                        |
+| `ADMIN_GITHUB_IDS`     | 運営にする人の GitHub の数値 ID。複数ならカンマ区切り。空でもよい |
 
 書き換えたら `pnpm dev` を起動し直してください。
 
@@ -101,21 +101,21 @@ ADMIN_GITHUB_IDS=
 
 うまくいかないとき:
 
-| 画面の表示 | 原因と直し方 |
-| --- | --- |
-| 「GitHub ログインの設定がまだです」 | `apps/web/.dev.vars` の `GITHUB_CLIENT_ID` か `GITHUB_CLIENT_SECRET` が空。値を入れて `pnpm dev` を起動し直す |
-| GitHub の画面で redirect_uri のエラー | OAuth App のコールバック URL が `http://localhost:5173/api/auth/callback` になっていない |
-| 「GitHub からユーザー情報を取得できませんでした」 | Client ID か Client Secret の貼り間違い。前後に空白や引用符が入っていないかも確かめる |
-| 「ログインの途中で時間が経ちすぎたか…」 | ログイン開始から 10 分以上経ったか、別のタブから戻った。もう一度「GitHub でログイン」を押す |
+| 画面の表示                                        | 原因と直し方                                                                                                  |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| 「GitHub ログインの設定がまだです」               | `apps/web/.dev.vars` の `GITHUB_CLIENT_ID` か `GITHUB_CLIENT_SECRET` が空。値を入れて `pnpm dev` を起動し直す |
+| GitHub の画面で redirect_uri のエラー             | OAuth App のコールバック URL が `http://localhost:5173/api/auth/callback` になっていない                      |
+| 「GitHub からユーザー情報を取得できませんでした」 | Client ID か Client Secret の貼り間違い。前後に空白や引用符が入っていないかも確かめる                         |
+| 「ログインの途中で時間が経ちすぎたか…」           | ログイン開始から 10 分以上経ったか、別のタブから戻った。もう一度「GitHub でログイン」を押す                   |
 
 ## 画面の構成
 
-| URL | 画面 | 開ける人 |
-| --- | --- | --- |
-| `/login` | ログインページ | 誰でも（ログイン済みの人が開くと、ホームに移る） |
-| `/` | メンバー画面のホーム | ログインした人（運営も含む） |
-| `/admin` | 運営画面のホーム | 運営の人 |
-| `/admin/…` | 運営用のページ（これから足す） | 運営の人 |
+| URL        | 画面                           | 開ける人                                         |
+| ---------- | ------------------------------ | ------------------------------------------------ |
+| `/login`   | ログインページ                 | 誰でも（ログイン済みの人が開くと、ホームに移る） |
+| `/`        | メンバー画面のホーム           | ログインした人（運営も含む）                     |
+| `/admin`   | 運営画面のホーム               | 運営の人                                         |
+| `/admin/…` | 運営用のページ（これから足す） | 運営の人                                         |
 
 - ログインしていない人がページを開くと、ログインページに移ります。
 - 運営の人には、右上に「運営画面へ」「メンバー画面へ」の切り替えが出ます。運営でない人が `/admin` を開くと、メンバー画面に戻されます。
@@ -145,16 +145,38 @@ ADMIN_GITHUB_IDS=
 
 ## コマンド
 
-| コマンド | すること |
-| --- | --- |
-| `pnpm bootstrap` | 最初のセットアップ。依存のインストール、`.dev.vars` の作成、ローカル DB へのテーブル作成 |
-| `pnpm dev` | 開発サーバーを起動する。画面・API・ローカルの DB が 1 つのコマンドで立ち上がる |
-| `pnpm typecheck` | 全パッケージの型チェック |
-| `pnpm build` | 本番用のビルド |
-| `pnpm db:generate` | `apps/api/src/db/schema.ts` の変更から、マイグレーションの SQL を作る |
-| `pnpm db:migrate:local` | ローカルの DB にマイグレーションを適用する（`pnpm dev` の起動時にも自動で行う） |
+| コマンド                | すること                                                                                                           |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `pnpm bootstrap`        | 最初のセットアップ。依存のインストール、`.dev.vars` の作成、ローカル DB へのテーブル作成                           |
+| `pnpm dev`              | 開発サーバーを起動する。画面・API・ローカルの DB が 1 つのコマンドで立ち上がる                                     |
+| `pnpm typecheck`        | 全パッケージの型チェック                                                                                           |
+| `pnpm lint`             | コードの書き方の誤りを調べる（oxlint）                                                                             |
+| `pnpm lint:fix`         | `pnpm lint` の指摘のうち、自動で直せるものを直す                                                                   |
+| `pnpm fmt`              | コードの見た目を整える（oxfmt）。空白・改行のほか、`package.json` の項目や Tailwind CSS のクラスの順番も並べ替える |
+| `pnpm fmt:check`        | 整っていないファイルがないかを調べるだけで、ファイルは変えない                                                     |
+| `pnpm build`            | 本番用のビルド                                                                                                     |
+| `pnpm db:generate`      | `apps/api/src/db/schema.ts` の変更から、マイグレーションの SQL を作る                                              |
+| `pnpm db:migrate:local` | ローカルの DB にマイグレーションを適用する（`pnpm dev` の起動時にも自動で行う）                                    |
 
 `pnpm setup` は pnpm 自体のコマンドなので、このリポジトリでは `pnpm bootstrap` という名前にしています。
+
+## lint と整形
+
+PR を作ると、GitHub Actions が `pnpm lint`、`pnpm fmt:check`、`pnpm typecheck` を自動で実行します。どれかが失敗すると、PR に ✕ が付きます。
+
+PR を出す前に、手元で次の 3 つを実行しておくと確実です。`main` を取り込んだあとは、衝突があれば先に直し、`pnpm install` を実行してから行います。
+
+```sh
+pnpm fmt
+pnpm lint
+pnpm typecheck
+```
+
+- **`fmt:check` が失敗したとき**: `pnpm fmt` を実行して、変わったファイルをコミットします。
+- **`lint` が失敗したとき**: 表示されたファイルと行を直します。`pnpm lint:fix` で直るものもあります。ルールを無効にして消すのは、ほかの人に相談してからにします。
+- **VS Code を使う場合**: リポジトリのフォルダをそのまま開くと、推奨の拡張機能（Oxc）を入れるよう表示されます。入れると、保存したときに自動で整形されます。
+
+設定は `.oxlintrc.json`（lint）と `.oxfmtrc.json`（整形）にあります。oxlint と oxfmt はバージョンを固定しています。上げるときは、専用の PR で `pnpm fmt` と `pnpm lint` をやり直します。
 
 ## フォルダ構成
 
@@ -187,22 +209,22 @@ SELECT * FROM users;
 
 いまあるテーブルは次のとおりです。
 
-| テーブル | 中身 |
-| --- | --- |
-| `users` | ログインしたことのある人。ログインに成功すると 1 行増える |
-| `sessions` | ログイン中のセッション。ログインで 1 行増え、ログアウトで消える |
-| `tasks` | 作成されたタスクとその詳細。|
-| `health_checks` | 「接続を確認する」を押した記録。確認用 |
-| `d1_migrations` | 適用済みのマイグレーションの記録。自動で作られるので触らない |
+| テーブル        | 中身                                                            |
+| --------------- | --------------------------------------------------------------- |
+| `users`         | ログインしたことのある人。ログインに成功すると 1 行増える       |
+| `sessions`      | ログイン中のセッション。ログインで 1 行増え、ログアウトで消える |
+| `tasks`         | 作成されたタスクとその詳細。                                    |
+| `health_checks` | 「接続を確認する」を押した記録。確認用                          |
+| `d1_migrations` | 適用済みのマイグレーションの記録。自動で作られるので触らない    |
 
 `users` の主な列:
 
-| 列 | 中身 |
-| --- | --- |
-| `github_id` | GitHub が割り振る数値の ID。本人の照合に使う。変わらない |
-| `github_username` | GitHub のユーザー名（`github.com/◯◯` の部分）。本人が変更できる |
-| `name` | GitHub のプロフィールの表示名（Name 欄）。設定していない人は `NULL` |
-| `is_admin` | 運営なら `1`、メンバーなら `0` |
+| 列                | 中身                                                                |
+| ----------------- | ------------------------------------------------------------------- |
+| `github_id`       | GitHub が割り振る数値の ID。本人の照合に使う。変わらない            |
+| `github_username` | GitHub のユーザー名（`github.com/◯◯` の部分）。本人が変更できる     |
+| `name`            | GitHub のプロフィールの表示名（Name 欄）。設定していない人は `NULL` |
+| `is_admin`        | 運営なら `1`、メンバーなら `0`                                      |
 
 `github_username`・`name`・`avatar_url` は、ログインのたびに GitHub の最新の値で上書きされます。
 `is_admin` を書き換えると、次の操作からすぐ権限が変わります（運営の画面を手元で試したいときに使えます）。
@@ -247,12 +269,12 @@ SELECT * FROM users;
 
 名前が書いてある場所は次のとおりです。
 
-| 変えたいもの | 場所 | 影響 |
-| --- | --- | --- |
-| 画面に出るアプリ名 | `packages/shared/src/index.ts` の `APP_NAME`、`apps/web/index.html` の `<title>` | なし |
-| Worker の名前 | `apps/web/wrangler.jsonc` の `name` | `*.workers.dev` の URL が変わる |
-| DB の名前 | `apps/web/wrangler.jsonc` の `database_name` | Cloudflare 側の DB と合わせる必要がある |
-| ルートのパッケージ名 | `package.json` の `name` | なし |
+| 変えたいもの         | 場所                                                                             | 影響                                    |
+| -------------------- | -------------------------------------------------------------------------------- | --------------------------------------- |
+| 画面に出るアプリ名   | `packages/shared/src/index.ts` の `APP_NAME`、`apps/web/index.html` の `<title>` | なし                                    |
+| Worker の名前        | `apps/web/wrangler.jsonc` の `name`                                              | `*.workers.dev` の URL が変わる         |
+| DB の名前            | `apps/web/wrangler.jsonc` の `database_name`                                     | Cloudflare 側の DB と合わせる必要がある |
+| ルートのパッケージ名 | `package.json` の `name`                                                         | なし                                    |
 
 パッケージ名（`@app/web` など）とコード内の `env.DB` には、アプリ名を入れていません。
 

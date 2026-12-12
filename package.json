@@ -2,16 +2,24 @@
   "name": "peachtech-app",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@10.34.9",
-  "engines": {
-    "node": ">=22.22.0"
-  },
   "scripts": {
     "bootstrap": "node scripts/bootstrap.mjs",
     "dev": "node scripts/dev.mjs",
     "build": "pnpm --filter @app/web build",
     "typecheck": "pnpm -r typecheck",
+    "lint": "oxlint",
+    "lint:fix": "oxlint --fix",
+    "fmt": "oxfmt",
+    "fmt:check": "oxfmt --check",
     "db:generate": "pnpm --filter @app/api db:generate",
     "db:migrate:local": "node scripts/migrate-local.mjs"
-  }
+  },
+  "devDependencies": {
+    "oxfmt": "0.82.0",
+    "oxlint": "1.97.0"
+  },
+  "engines": {
+    "node": ">=22.22.0"
+  },
+  "packageManager": "pnpm@10.34.9"
 }
