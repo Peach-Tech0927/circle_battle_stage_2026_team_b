@@ -164,7 +164,7 @@ ADMIN_GITHUB_IDS=
 
 PR を作ると、GitHub Actions が `pnpm lint`、`pnpm fmt:check`、`pnpm typecheck` を自動で実行します。どれかが失敗すると、PR に ✕ が付きます。
 
-PR を出す前に、手元で次の 3 つを実行しておくと確実です。
+PR を出す前に、手元で次の 3 つを実行しておくと確実です。`main` を取り込んだあとは、衝突があれば先に直し、`pnpm install` を実行してから行います。
 
 ```sh
 pnpm fmt
