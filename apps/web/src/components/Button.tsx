@@ -15,7 +15,8 @@ export const focusRing =
 const base = `inline-flex cursor-pointer items-center justify-center text-center underline-offset-[calc(3/16*1rem)] ${focusRing}`;
 
 const variants: Record<Variant, string> = {
-  solid: "bg-key-900 text-white hover:bg-key-1000 hover:underline active:bg-key-1200 active:underline",
+  solid:
+    "bg-key-900 text-white hover:bg-key-1000 hover:underline active:bg-key-1200 active:underline",
   outline:
     "border border-current bg-white text-key-900 hover:bg-key-200 hover:text-key-1000 hover:underline active:bg-key-300 active:text-key-1200 active:underline",
   text: "text-key-900 underline hover:bg-key-50 hover:text-key-1000 hover:decoration-[calc(3/16*1rem)] active:bg-key-100 active:text-key-1200 focus-visible:bg-yellow-300",
@@ -35,16 +36,31 @@ function classes(variant: Variant, size: Size, className?: string): string {
 
 type StyleProps = { variant?: Variant; size?: Size };
 
-export function Button({ variant = "solid", size = "md", className, ...props }: StyleProps & ComponentProps<"button">) {
+export function Button({
+  variant = "solid",
+  size = "md",
+  className,
+  ...props
+}: StyleProps & ComponentProps<"button">) {
   return <button type="button" className={classes(variant, size, className)} {...props} />;
 }
 
 /** 見た目はボタンで、押すとアプリ内の別のページへ移動する */
-export function ButtonLink({ variant = "solid", size = "md", className, ...props }: StyleProps & ComponentProps<typeof Link>) {
+export function ButtonLink({
+  variant = "solid",
+  size = "md",
+  className,
+  ...props
+}: StyleProps & ComponentProps<typeof Link>) {
   return <Link className={classes(variant, size, className)} {...props} />;
 }
 
 /** 見た目はボタンで、押すとページ全体を読み込み直して移動する（GitHub ログインの開始など、API へ移動するとき用） */
-export function ButtonAnchor({ variant = "solid", size = "md", className, ...props }: StyleProps & ComponentProps<"a">) {
+export function ButtonAnchor({
+  variant = "solid",
+  size = "md",
+  className,
+  ...props
+}: StyleProps & ComponentProps<"a">) {
   return <a className={classes(variant, size, className)} {...props} />;
 }

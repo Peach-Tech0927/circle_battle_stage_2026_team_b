@@ -23,7 +23,11 @@ export function PageTitle({ title, children }: { title: string; children?: React
 
   return (
     <div>
-      <h1 ref={heading} tabIndex={-1} className={`rounded-4 text-std-32B-150 text-solid-gray-900 ${focusRing}`}>
+      <h1
+        ref={heading}
+        tabIndex={-1}
+        className={`rounded-4 text-std-32B-150 text-solid-gray-900 ${focusRing}`}
+      >
         {title}
       </h1>
       {children && <p className="mt-2 text-std-16N-170 text-solid-gray-800">{children}</p>}

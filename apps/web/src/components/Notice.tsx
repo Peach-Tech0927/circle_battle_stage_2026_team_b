@@ -10,9 +10,20 @@ const styles: Record<Kind, string> = {
   info: "border-key-900",
 };
 
-export function Notice({ kind, title, children }: { kind: Kind; title: string; children?: ReactNode }) {
+export function Notice({
+  kind,
+  title,
+  children,
+}: {
+  kind: Kind;
+  title: string;
+  children?: ReactNode;
+}) {
   return (
-    <div role={kind === "error" ? "alert" : "status"} className={`rounded-12 border-[3px] bg-white p-4 ${styles[kind]}`}>
+    <div
+      role={kind === "error" ? "alert" : "status"}
+      className={`rounded-12 border-[3px] bg-white p-4 ${styles[kind]}`}
+    >
       <p className="text-std-17B-170 text-solid-gray-900">{title}</p>
       {children && <div className="mt-1 text-std-16N-170 text-solid-gray-800">{children}</div>}
     </div>
