@@ -3,9 +3,10 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { count } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
 import { authRoutes } from "./auth/routes";
 import { loadUser, requireAdmin, sameOriginOnly } from "./auth/session";
-import { healthChecks, tasks } from "./db/schema";
+import { healthChecks } from "./db/schema";
 import type { AppEnv } from "./env";
 import { adminTaskRoutes } from "./tasks/routes";
 
@@ -44,6 +45,20 @@ const api = new Hono<AppEnv>()
   .route("/admin", adminRoutes);
 
 export const app = new Hono<AppEnv>()
+  .onError((error, c) => {
+    if (error instanceof HTTPException) {
+      // validator が返す JSON のエラーも、応答形式をそろえる。
+      if (error.status === 400 && error.message === "Malformed JSON in request body") {
+        return c.json({ ok: false, error: "invalid_json" }, 400);
+      }
+      return error.getResponse();
+    }
+    console.error(error);
+    return c.json(
+      { ok: false, error: "internal_server_error" },
+      500,
+    );
+  })
   .route("/api", api)
   // /api 以下の知らないパスは、HTML ではなく JSON の 404 を返す
   .all("/api/*", (c) => c.json({ ok: false, error: "not_found" }, 404));

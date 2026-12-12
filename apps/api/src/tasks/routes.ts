@@ -4,26 +4,12 @@ import { drizzle } from "drizzle-orm/d1";
 import { Hono } from "hono";
 import { tasks } from "../db/schema";
 import type { AppEnv } from "../env";
+import { validator } from "hono/validator";
 
-export const adminTaskRoutes = new Hono<AppEnv>()
-
-  // タスクの作成
-  .post("/", async (c) => {
-    const user = c.var.user;
-    // requireAdmin を通っているので、ここに来る時点で必ずログイン済み。
-    // 型の上では null がありうるので、下で user.id を使うために確かめている。
-    if (!user) {
-      return c.json({ ok: false, error: "unauthorized" }, 401);
-    }
-
-    let body: unknown;
-    try {
-      body = await c.req.json();
-    } catch {
-      return c.json({ ok: false, error: "invalid_json" }, 400);
-    }
-
-    const result = createTaskSchema.safeParse(body);
+/** 本文を検証し、RPC クライアントにも入力の型を伝える */
+const taskJson = (schema: typeof createTaskSchema) =>
+  validator("json", (value, c) => {
+    const result = schema.safeParse(value);
 
     if (!result.success) {
       return c.json({
@@ -32,18 +18,29 @@ export const adminTaskRoutes = new Hono<AppEnv>()
         issues: result.error.issues,
       }, 400);
     }
+    return result.data;
+  });
 
+export const adminTaskRoutes = new Hono<AppEnv>()
+
+  // タスクの作成
+  .post("/", taskJson(createTaskSchema), async (c) => {
+    const user = c.var.user;
+    // requireAdmin を通っているので、ここに来る時点で必ずログイン済み。
+    // 型の上では null がありうるので、下で user.id を使うために確かめている。
+    if (!user) {
+      return c.json({ ok: false, error: "unauthorized" }, 401);
+    }
+    const input = c.req.valid("json");
+    const db = drizzle(c.env.DB);
     const now = new Date().toISOString();
-
     const task = {
-      ...result.data,
+      ...input,
       id: crypto.randomUUID(),
       createdBy: user.id,
       createdAt: now,
       updatedAt: now,
     };
-
-    const db = drizzle(c.env.DB);
 
     try {
       await db.insert(tasks).values(task);
@@ -58,34 +55,17 @@ export const adminTaskRoutes = new Hono<AppEnv>()
     return c.json(task, 201);
   })
 
-   // タスクの編集
-  .patch("/:taskId", async (c) => {
+  // タスクの編集
+  .patch("/:taskId", taskJson(updateTaskSchema), async (c) => {
+    const input = c.req.valid("json");
     const taskId = c.req.param("taskId");
-
-    let body: unknown;
-    try {
-      body = await c.req.json();
-    } catch {
-      return c.json({ ok: false, error: "invalid_json" }, 400);
-    }
-
-    const result = updateTaskSchema.safeParse(body);
-
-    if (!result.success) {
-      return c.json({
-        ok: false,
-        error: "invalid_input",
-        issues: result.error.issues,
-      }, 400);
-    }
-
     const db = drizzle(c.env.DB);
 
     try {
       const [updatedTask] = await db
         .update(tasks)
         .set({
-          ...result.data,
+          ...input,
           updatedAt: new Date().toISOString(),
         })
         .where(eq(tasks.id, taskId))
