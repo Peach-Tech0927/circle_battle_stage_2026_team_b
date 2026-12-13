@@ -61,7 +61,7 @@ export const createTaskSchema = z.strictObject({
 
   status: taskStatusSchema,
 
-  capacity: z.number()
+  capacity: z.number("定員は数値か null で指定してください")
     .int("定員は整数で入力してください")
     .min(1, "定員は1人以上にしてください")
     .max(500, "定員は500人以下にしてください")
