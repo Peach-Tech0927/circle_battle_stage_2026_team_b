@@ -40,6 +40,30 @@ export const TASK_STATUSES = ["open", "closed"] as const;
 export const taskStatusSchema = z.enum(TASK_STATUSES,"状態は open か closed を指定してください");
 export type TaskStatus = z.infer<typeof taskStatusSchema>;
 
+/** APIで返すタスク1件のデータ */
+export const taskResponseSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  description: z.string(),
+  rewardPoints: z.number().int(),
+  createdBy: z.string().nullable(),
+  createdAt: z.iso.datetime({ precision: 3 }),
+  updatedAt: z.iso.datetime({ precision: 3 }),
+  status: taskStatusSchema,
+  capacity: z.number().int().nullable(),
+  closesAt: z.iso.datetime({ precision: 3 }).nullable(),
+});
+
+/** 一覧APIは、タスクの配列を返す */
+export const taskListResponseSchema =
+  z.array(taskResponseSchema);
+
+export type TaskResponse =
+  z.infer<typeof taskResponseSchema>;
+
+export type TaskListResponse =
+  z.infer<typeof taskListResponseSchema>;
+
 /** タスク作成APIで受け取るデータ */
 export const createTaskSchema = z.strictObject({
   title: z.string("タイトルを入力してください")

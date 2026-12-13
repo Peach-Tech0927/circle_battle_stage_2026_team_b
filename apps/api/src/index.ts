@@ -8,7 +8,8 @@ import { authRoutes } from "./auth/routes";
 import { loadUser, requireAdmin, sameOriginOnly } from "./auth/session";
 import { healthChecks } from "./db/schema";
 import type { AppEnv } from "./env";
-import { adminTaskRoutes } from "./tasks/routes";
+import { taskRoutes } from "./tasks/read-routes";
+import { adminTaskRoutes } from "./tasks/write-routes";
 
 export type { Bindings } from "./env";
 
@@ -43,7 +44,8 @@ const api = new Hono<AppEnv>()
     return c.json(await readHealth(c.env.DB));
   })
   .route("/auth", authRoutes)
-  .route("/admin", adminRoutes);
+  .route("/admin", adminRoutes)
+  .route("/tasks", taskRoutes);
 
 export const app = new Hono<AppEnv>()
   .onError((error, c) => {
