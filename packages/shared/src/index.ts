@@ -58,10 +58,10 @@ export const taskSchema = z.object({
 export const taskListSchema =
   z.array(taskSchema);
 
-export type TaskResponse =
+export type Task =
   z.infer<typeof taskSchema>;
 
-export type TaskListResponse =
+export type TaskList =
   z.infer<typeof taskListSchema>;
 
 /** タスク作成APIで受け取るデータ */
