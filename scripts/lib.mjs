@@ -99,7 +99,9 @@ export function pnpm(args, { cwd = rootDir, env = {}, what } = {}) {
   });
   if (result.error) {
     // コマンド自体を起動できなかった場合（実行ファイルが見つからない、など）
-    fail(`${what ?? `pnpm ${args.join(" ")}`} を開始できませんでした。\n原因: ${describeError(result.error)}`);
+    fail(
+      `${what ?? `pnpm ${args.join(" ")}`} を開始できませんでした。\n原因: ${describeError(result.error)}`,
+    );
   }
   // Ctrl + C で止めた場合は失敗ではないので、何も言わずに終わる
   if (result.signal === "SIGINT" || result.status === 130) {

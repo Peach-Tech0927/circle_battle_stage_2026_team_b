@@ -12,11 +12,14 @@ const taskJson = (schema: typeof createTaskSchema) =>
     const result = schema.safeParse(value);
 
     if (!result.success) {
-      return c.json({
-        ok: false,
-        error: "invalid_input",
-        issues: result.error.issues,
-      }, 400);
+      return c.json(
+        {
+          ok: false,
+          error: "invalid_input",
+          issues: result.error.issues,
+        },
+        400,
+      );
     }
     return result.data;
   });
@@ -46,10 +49,13 @@ export const adminTaskRoutes = new Hono<AppEnv>()
       await db.insert(tasks).values(task);
     } catch (error) {
       console.error("タスクの作成に失敗しました", error);
-      return c.json({
-        ok: false,
-        error: "internal_server_error",
-      }, 500);
+      return c.json(
+        {
+          ok: false,
+          error: "internal_server_error",
+        },
+        500,
+      );
     }
 
     return c.json(task, 201);
@@ -79,10 +85,13 @@ export const adminTaskRoutes = new Hono<AppEnv>()
       return c.json(updatedTask, 200);
     } catch (error) {
       console.error("タスクの編集に失敗しました", error);
-      return c.json({
-        ok: false,
-        error: "internal_server_error",
-      }, 500);
+      return c.json(
+        {
+          ok: false,
+          error: "internal_server_error",
+        },
+        500,
+      );
     }
   })
 
@@ -106,9 +115,12 @@ export const adminTaskRoutes = new Hono<AppEnv>()
       return c.body(null, 204);
     } catch (error) {
       console.error("タスクの削除に失敗しました", error);
-      return c.json({
-        ok: false,
-        error: "internal_server_error",
-      }, 500);
+      return c.json(
+        {
+          ok: false,
+          error: "internal_server_error",
+        },
+        500,
+      );
     }
   });

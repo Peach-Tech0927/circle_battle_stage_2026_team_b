@@ -5,7 +5,11 @@ import { Card } from "../components/Card";
 import { Notice } from "../components/Notice";
 import { PageTitle } from "../components/PageTitle";
 
-type Ping = { status: "idle" } | { status: "loading" } | { status: "ok" } | { status: "error"; message: string };
+type Ping =
+  | { status: "idle" }
+  | { status: "loading" }
+  | { status: "ok" }
+  | { status: "error"; message: string };
 
 // 運営画面のホーム。運営の人だけが開ける。中身はこれから作る。
 export function AdminHomePage() {
@@ -26,7 +30,9 @@ export function AdminHomePage() {
 
   return (
     <>
-      <PageTitle title="運営画面">運営の人だけが開けるページです。タスクの作成や承認は、ここに作っていきます。</PageTitle>
+      <PageTitle title="運営画面">
+        運営の人だけが開けるページです。タスクの作成や承認は、ここに作っていきます。
+      </PageTitle>
 
       {/* 雛形の確認用。本物の機能ができたら消してよい */}
       <Card title="運営用 API（確認用）">

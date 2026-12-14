@@ -57,10 +57,7 @@ export const app = new Hono<AppEnv>()
       return error.getResponse();
     }
     console.error(error);
-    return c.json(
-      { ok: false, error: "internal_server_error" },
-      500,
-    );
+    return c.json({ ok: false, error: "internal_server_error" }, 500);
   })
   .route("/api", api)
   // /api 以下の知らないパスは、HTML ではなく JSON の 404 を返す

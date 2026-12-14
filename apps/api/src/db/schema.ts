@@ -75,8 +75,7 @@ export const tasks = sqliteTable(
       "tasks_reward_points_range",
       sql`typeof(${table.rewardPoints}) = 'integer' and ${table.rewardPoints} between 1 and 10000`,
     ),
-    check("tasks_status_values",sql`${table.status} in (${sqlStringList(TASK_STATUSES)})`,
-),
+    check("tasks_status_values", sql`${table.status} in (${sqlStringList(TASK_STATUSES)})`),
     check(
       "tasks_capacity_range",
       sql`${table.capacity} is null or (typeof(${table.capacity}) = 'integer' and ${table.capacity} between 1 and 500)`,

@@ -29,18 +29,23 @@ export function Layout() {
       <header className="border-b border-solid-gray-420">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 py-4">
           <div className="flex items-center gap-3">
-            <Link to="/" className={`rounded-4 text-std-20B-150 text-solid-gray-900 hover:underline ${focusRing}`}>
+            <Link
+              to="/"
+              className={`rounded-4 text-std-20B-150 text-solid-gray-900 hover:underline ${focusRing}`}
+            >
               {APP_NAME}
             </Link>
             {/* いま運営画面にいることを、色だけでなく言葉でも伝える */}
             {inAdmin && (
-              <span className="rounded-4 border border-key-900 px-2 py-0.5 text-oln-14B-100 text-key-900">運営画面</span>
+              <span className="rounded-4 border border-key-900 px-2 py-0.5 text-oln-14B-100 text-key-900">
+                運営画面
+              </span>
             )}
           </div>
 
           {me && (
             <nav aria-label="アカウント" className="flex flex-wrap items-center gap-x-4 gap-y-3">
-              <span className="min-w-0 break-all text-std-16N-170">
+              <span className="min-w-0 text-std-16N-170 break-all">
                 {me.name ?? me.githubUsername}
                 <span className="sr-only">としてログイン中</span>
               </span>

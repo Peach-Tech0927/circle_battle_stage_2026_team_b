@@ -1,7 +1,4 @@
-import {
-  taskListSchema,
-  taskSchema,
-} from "@app/shared";
+import { taskListSchema, taskSchema } from "@app/shared";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { Hono } from "hono";
@@ -27,17 +24,10 @@ export const taskRoutes = new Hono<AppEnv>()
     const taskId = c.req.param("taskId");
     const db = drizzle(c.env.DB);
 
-    const [task] = await db
-      .select()
-      .from(tasks)
-      .where(eq(tasks.id, taskId))
-      .limit(1);
+    const [task] = await db.select().from(tasks).where(eq(tasks.id, taskId)).limit(1);
 
     if (!task) {
-      return c.json(
-        { ok: false, error: "not_found" },
-        404,
-      );
+      return c.json({ ok: false, error: "not_found" }, 404);
     }
 
     const response = taskSchema.parse(task);

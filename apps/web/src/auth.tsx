@@ -1,5 +1,13 @@
 import { meResponseSchema, type User } from "@app/shared";
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { client } from "./api";
 
 /**
@@ -31,7 +39,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     // 古い確認の結果が、あとから届いて新しい状態を上書きしないようにする
     let ignore = false;
-    setStatus({ state: "loading" });
     client.api.auth.me
       .$get()
       .then(async (res) => {
@@ -47,7 +54,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [reloadCount]);
 
-  const reload = useCallback(() => setReloadCount((n) => n + 1), []);
+  // 「確認中」にするのは、確認し直すと決めたこの時点で行う。
+  // 最初の確認は、status の初期値がすでに「確認中」になっている
+  const reload = useCallback(() => {
+    setStatus({ state: "loading" });
+    setReloadCount((n) => n + 1);
+  }, []);
 
   const logout = useCallback(async () => {
     const res = await client.api.auth.logout.$post();
