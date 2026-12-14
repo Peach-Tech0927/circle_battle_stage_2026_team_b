@@ -1,6 +1,6 @@
 import {
-  taskListResponseSchema,
-  taskResponseSchema,
+  taskListSchema,
+  taskSchema,
 } from "@app/shared";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
@@ -18,7 +18,7 @@ export const taskRoutes = new Hono<AppEnv>()
     const db = drizzle(c.env.DB);
     const rows = await db.select().from(tasks);
 
-    const response = taskListResponseSchema.parse(rows);
+    const response = taskListSchema.parse(rows);
     return c.json(response, 200);
   })
 
@@ -40,6 +40,6 @@ export const taskRoutes = new Hono<AppEnv>()
       );
     }
 
-    const response = taskResponseSchema.parse(task);
+    const response = taskSchema.parse(task);
     return c.json(response, 200);
   });

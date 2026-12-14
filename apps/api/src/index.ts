@@ -8,8 +8,8 @@ import { authRoutes } from "./auth/routes";
 import { loadUser, requireAdmin, sameOriginOnly } from "./auth/session";
 import { healthChecks } from "./db/schema";
 import type { AppEnv } from "./env";
-import { taskRoutes } from "./tasks/read-routes";
-import { adminTaskRoutes } from "./tasks/write-routes";
+import { taskRoutes } from "./tasks/routes";
+import { adminTaskRoutes } from "./tasks/admin-routes";
 
 export type { Bindings } from "./env";
 
