@@ -4,6 +4,7 @@ import { Button } from "./components/Button";
 import { Layout } from "./components/Layout";
 import { Notice } from "./components/Notice";
 import { AdminHomePage } from "./pages/AdminHomePage";
+import { AdminTaskNewPage } from "./pages/AdminTaskNewPage";
 import { LoginPage } from "./pages/LoginPage";
 import { MemberHomePage } from "./pages/MemberHomePage";
 import { NotFoundPage } from "./pages/NotFoundPage";
@@ -60,6 +61,7 @@ export function App() {
             {/* 運営用のページは、必ずこの中に足す（中に入れたものは、すべて運営チェックを通る） */}
             <Route path="/admin" element={<RequireAdmin />}>
               <Route index element={<AdminHomePage />} />
+              <Route path="tasks/new" element={<AdminTaskNewPage />} />
               <Route path="*" element={<NotFoundPage />} />
             </Route>
             <Route path="*" element={<NotFoundPage />} />

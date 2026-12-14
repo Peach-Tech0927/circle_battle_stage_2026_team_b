@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { client } from "../api";
-import { Button } from "../components/Button";
+import { Button, ButtonLink } from "../components/Button";
 import { Card } from "../components/Card";
 import { Notice } from "../components/Notice";
 import { PageTitle } from "../components/PageTitle";
@@ -27,6 +27,11 @@ export function AdminHomePage() {
   return (
     <>
       <PageTitle title="運営画面">運営の人だけが開けるページです。タスクの作成や承認は、ここに作っていきます。</PageTitle>
+
+      <Card title="タスク">
+        <p>メンバーが取り組むタスクを作成します。</p>
+        <ButtonLink to="/admin/tasks/new">タスクを作成する</ButtonLink>
+      </Card>
 
       {/* 雛形の確認用。本物の機能ができたら消してよい */}
       <Card title="運営用 API（確認用）">
