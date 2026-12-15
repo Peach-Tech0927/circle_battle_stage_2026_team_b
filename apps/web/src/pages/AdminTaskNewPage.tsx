@@ -1,4 +1,9 @@
-import { type CreateTaskInput, createTaskSchema, TASK_STATUSES, type TaskStatus } from "@app/shared";
+import {
+  type CreateTaskInput,
+  createTaskSchema,
+  TASK_STATUSES,
+  type TaskStatus,
+} from "@app/shared";
 import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
 import { client } from "../api";
 import { Button, ButtonLink, focusRing } from "../components/Button";
@@ -65,7 +70,9 @@ function toInput(values: FormValues): Record<FieldName, unknown> {
 }
 
 /** zod のエラー一覧から、項目ごとに最初の 1 つを取り出す */
-function toFieldErrors(issues: readonly { path: readonly unknown[]; message: string }[]): FieldErrors {
+function toFieldErrors(
+  issues: readonly { path: readonly unknown[]; message: string }[],
+): FieldErrors {
   const errors: FieldErrors = {};
   for (const issue of issues) {
     const name = issue.path[0];
@@ -102,7 +109,9 @@ function Field({
     <div className="flex w-full flex-col gap-2">
       <label htmlFor={id} className="text-std-16B-170 text-solid-gray-900">
         {label}
-        <span className={`ml-2 text-oln-14B-100 ${required ? "text-error-1" : "text-solid-gray-600"}`}>
+        <span
+          className={`ml-2 text-oln-14B-100 ${required ? "text-error-1" : "text-solid-gray-600"}`}
+        >
           {required ? "※必須" : "任意"}
         </span>
       </label>
@@ -135,7 +144,8 @@ export function AdminTaskNewPage() {
 
   // 結果の表示はフォームより上にあるので、出たら見える位置まで戻す
   useEffect(() => {
-    if (submit.status === "ok" || submit.status === "error") window.scrollTo({ top: 0, behavior: "smooth" });
+    if (submit.status === "ok" || submit.status === "error")
+      window.scrollTo({ top: 0, behavior: "smooth" });
   }, [submit]);
 
   function update<K extends keyof FormValues>(name: K, value: FormValues[K]) {
@@ -175,7 +185,10 @@ export function AdminTaskNewPage() {
       // 権限チェック（requireAdmin）で弾かれたときは、型に出てこない 401 / 403 が返る
       const status: number = res.status;
       if (status === 401 || status === 403) {
-        setSubmit({ status: "error", message: "タスクを作る権限がありません。ログインし直してください。" });
+        setSubmit({
+          status: "error",
+          message: "タスクを作る権限がありません。ログインし直してください。",
+        });
         return;
       }
       throw new Error(`API が ${res.status} を返しました`);
@@ -215,7 +228,13 @@ export function AdminTaskNewPage() {
             />
           </Field>
 
-          <Field id={f("description")} label="説明" required hint="3000文字以内" error={errors.description}>
+          <Field
+            id={f("description")}
+            label="説明"
+            required
+            hint="3000文字以内"
+            error={errors.description}
+          >
             <textarea
               id={f("description")}
               rows={6}
@@ -227,7 +246,13 @@ export function AdminTaskNewPage() {
             />
           </Field>
 
-          <Field id={f("rewardPoints")} label="ポイント" required hint="1〜10000 の整数" error={errors.rewardPoints}>
+          <Field
+            id={f("rewardPoints")}
+            label="ポイント"
+            required
+            hint="1〜10000 の整数"
+            error={errors.rewardPoints}
+          >
             <input
               id={f("rewardPoints")}
               type="number"
@@ -278,7 +303,10 @@ export function AdminTaskNewPage() {
             />
           </Field>
 
-          <fieldset className="flex flex-col gap-2" {...describedBy(f("status"), false, errors.status)}>
+          <fieldset
+            className="flex flex-col gap-2"
+            {...describedBy(f("status"), false, errors.status)}
+          >
             <legend className="text-std-16B-170 text-solid-gray-900">
               状態<span className="ml-2 text-oln-14B-100 text-error-1">※必須</span>
             </legend>
