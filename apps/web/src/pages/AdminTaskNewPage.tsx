@@ -5,8 +5,9 @@ import {
   type TaskStatus,
 } from "@app/shared";
 import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
+import { useLocation, useNavigate } from "react-router";
 import { client } from "../api";
-import { Button, ButtonLink, focusRing } from "../components/Button";
+import { Button, focusRing } from "../components/Button";
 import { Card } from "../components/Card";
 import { Notice } from "../components/Notice";
 import { PageTitle } from "../components/PageTitle";
@@ -22,8 +23,12 @@ type FormValues = {
   description: string;
   rewardPoints: string;
   status: TaskStatus;
+  /** 定員の「あり / なし」。「なし」なら capacity の中身に関係なく null を送る */
+  hasCapacity: boolean;
   capacity: string;
-  /** <input type="datetime-local"> の値（端末の時刻。例: 2026-12-31T18:00） */
+  /** 締め切りの「あり / なし」。「なし」なら closesAt の中身に関係なく null を送る */
+  hasClosesAt: boolean;
+  /** <input type="datetime-local"> の値（日本時間。例: 2026-12-31T18:00） */
   closesAt: string;
 };
 
@@ -32,7 +37,9 @@ const emptyValues: FormValues = {
   description: "",
   rewardPoints: "",
   status: "open",
+  hasCapacity: false,
   capacity: "",
+  hasClosesAt: false,
   closesAt: "",
 };
 
@@ -49,10 +56,16 @@ type Submit =
   | { status: "ok"; title: string }
   | { status: "error"; message: string };
 
-/** 空欄は null、それ以外は数値にする。数字でなければ NaN になり、スキーマのエラーとして出る */
-function toNumberOrNull(value: string): number | null {
+/** 空欄は undefined、それ以外は数値にする。どちらもおかしな値ならスキーマのエラーになる */
+function toNumber(value: string): number | undefined {
   const trimmed = value.trim();
-  return trimmed === "" ? null : Number(trimmed);
+  return trimmed === "" ? undefined : Number(trimmed);
+}
+
+/** 日本時間の入力値を、UTC のミリ秒付き ISO 8601 にする。端末のタイムゾーンには左右されない */
+function jstToUtcIso(value: string): string | undefined {
+  const date = new Date(`${value}+09:00`);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
 }
 
 /** 入力欄の値を、API に送る形に直す */
@@ -60,12 +73,10 @@ function toInput(values: FormValues): Record<FieldName, unknown> {
   return {
     title: values.title,
     description: values.description,
-    // 必須の項目なので、空欄は null ではなく undefined にして「数値で入力してください」を出す
-    rewardPoints: toNumberOrNull(values.rewardPoints) ?? undefined,
+    rewardPoints: toNumber(values.rewardPoints),
     status: values.status,
-    capacity: toNumberOrNull(values.capacity),
-    // 端末の時刻として解釈し、UTC のミリ秒付き ISO 8601 にする
-    closesAt: values.closesAt === "" ? null : new Date(values.closesAt).toISOString(),
+    capacity: values.hasCapacity ? toNumber(values.capacity) : null,
+    closesAt: values.hasClosesAt ? jstToUtcIso(values.closesAt) : null,
   };
 }
 
@@ -130,6 +141,58 @@ function Field({
   );
 }
 
+/** 「なし / あり」を選び、「あり」のときだけ入力欄を出す枠 */
+function OptionalField({
+  id,
+  label,
+  hint,
+  error,
+  enabled,
+  onToggle,
+  children,
+}: {
+  id: string;
+  label: string;
+  hint: string;
+  error?: string;
+  enabled: boolean;
+  onToggle: (enabled: boolean) => void;
+  children: ReactNode;
+}) {
+  return (
+    <fieldset className="flex w-full flex-col gap-2">
+      <legend className="text-std-16B-170 text-solid-gray-900">{label}</legend>
+      <div className="flex flex-wrap gap-x-6 gap-y-2">
+        {[false, true].map((value) => (
+          <label key={String(value)} className="flex items-center gap-2 text-std-16N-170">
+            <input
+              type="radio"
+              name={`${id}-enabled`}
+              checked={enabled === value}
+              onChange={() => onToggle(value)}
+              className={`size-6 accent-key-900 ${focusRing}`}
+            />
+            {value ? "あり" : "なし"}
+          </label>
+        ))}
+      </div>
+      {enabled && (
+        <>
+          <p id={`${id}-hint`} className="text-std-16N-170 text-solid-gray-600">
+            {hint}
+          </p>
+          {children}
+          {error && (
+            <p id={`${id}-error`} className="text-std-16N-170 text-error-1">
+              ＊{error}
+            </p>
+          )}
+        </>
+      )}
+    </fieldset>
+  );
+}
+
 /** 入力欄に付ける aria 属性。補足とエラーを読み上げソフトにも伝える */
 function describedBy(id: string, hint: boolean, error: string | undefined) {
   const ids = [hint && `${id}-hint`, error && `${id}-error`].filter(Boolean).join(" ");
@@ -138,6 +201,8 @@ function describedBy(id: string, hint: boolean, error: string | undefined) {
 
 export function AdminTaskNewPage() {
   const id = useId();
+  const navigate = useNavigate();
+  const location = useLocation();
   const [values, setValues] = useState<FormValues>(emptyValues);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [submit, setSubmit] = useState<Submit>({ status: "idle" });
@@ -154,6 +219,12 @@ export function AdminTaskNewPage() {
     setErrors((prev) => ({ ...prev, [name]: undefined }));
   }
 
+  function goBack() {
+    // URL を直接開いたときは戻る先がないので、ホームへ移る
+    if (location.key === "default") navigate("/");
+    else navigate(-1);
+  }
+
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     // 送信中にもう一度押されても、重ねて作らない
@@ -161,7 +232,15 @@ export function AdminTaskNewPage() {
 
     const parsed = createTaskSchema.safeParse(toInput(values));
     if (!parsed.success) {
-      setErrors(toFieldErrors(parsed.error.issues));
+      const fieldErrors = toFieldErrors(parsed.error.issues);
+      // 「あり」なのに空欄（または入力の途中）のときは、何をすればよいかが伝わる文にする
+      if (values.hasCapacity && values.capacity === "") {
+        fieldErrors.capacity = "定員を整数で入力してください";
+      }
+      if (values.hasClosesAt && values.closesAt === "") {
+        fieldErrors.closesAt = "締め切りの日付と時刻を入力してください";
+      }
+      setErrors(fieldErrors);
       setSubmit({ status: "error", message: "入力内容を確認してください。" });
       return;
     }
@@ -184,16 +263,19 @@ export function AdminTaskNewPage() {
       }
       // 権限チェック（requireAdmin）で弾かれたときは、型に出てこない 401 / 403 が返る
       const status: number = res.status;
-      if (status === 401 || status === 403) {
-        setSubmit({
-          status: "error",
-          message: "タスクを作る権限がありません。ログインし直してください。",
-        });
+      if (status === 401) {
+        setSubmit({ status: "error", message: "ログインしてください" });
         return;
       }
-      throw new Error(`API が ${res.status} を返しました`);
+      if (status === 403) {
+        setSubmit({ status: "error", message: "この操作は運営のみ利用できます" });
+        return;
+      }
+      throw new Error(`API が ${status} を返しました`);
     } catch (e) {
-      setSubmit({ status: "error", message: e instanceof Error ? e.message : String(e) });
+      // 利用者には決まった文だけを見せ、詳しい原因は開発者ツールに残す
+      console.error("タスクの作成に失敗しました", e);
+      setSubmit({ status: "error", message: "処理に失敗しました。もう一度お試しください" });
     }
   }
 
@@ -267,14 +349,20 @@ export function AdminTaskNewPage() {
             />
           </Field>
 
-          <Field
+          <OptionalField
             id={f("capacity")}
             label="定員"
-            hint="1〜500 の整数。空欄にすると定員なしになります"
+            hint="1〜500 の整数"
             error={errors.capacity}
+            enabled={values.hasCapacity}
+            onToggle={(enabled) => {
+              update("hasCapacity", enabled);
+              setErrors((prev) => ({ ...prev, capacity: undefined }));
+            }}
           >
             <input
               id={f("capacity")}
+              aria-label="定員"
               type="number"
               inputMode="numeric"
               min={1}
@@ -285,23 +373,29 @@ export function AdminTaskNewPage() {
               className={`${inputClass} max-w-48 ${borderFor(errors.capacity)}`}
               {...describedBy(f("capacity"), true, errors.capacity)}
             />
-          </Field>
+          </OptionalField>
 
-          <Field
+          <OptionalField
             id={f("closesAt")}
             label="締め切り日時"
-            hint="空欄にすると無期限になります"
+            hint="日本時間で入力してください"
             error={errors.closesAt}
+            enabled={values.hasClosesAt}
+            onToggle={(enabled) => {
+              update("hasClosesAt", enabled);
+              setErrors((prev) => ({ ...prev, closesAt: undefined }));
+            }}
           >
             <input
               id={f("closesAt")}
+              aria-label="締め切り日時"
               type="datetime-local"
               value={values.closesAt}
               onChange={(e) => update("closesAt", e.target.value)}
               className={`${inputClass} max-w-72 ${borderFor(errors.closesAt)}`}
               {...describedBy(f("closesAt"), true, errors.closesAt)}
             />
-          </Field>
+          </OptionalField>
 
           <fieldset
             className="flex flex-col gap-2"
@@ -332,11 +426,11 @@ export function AdminTaskNewPage() {
 
           <div className="flex flex-wrap items-center gap-4">
             <Button type="submit" aria-disabled={submit.status === "loading"}>
-              {submit.status === "loading" ? "作成中…" : "タスクを作成する"}
+              {submit.status === "loading" ? "投稿中…" : "投稿"}
             </Button>
-            <ButtonLink to="/admin" variant="text">
-              運営画面のホームへ戻る
-            </ButtonLink>
+            <Button variant="text" onClick={goBack}>
+              戻る
+            </Button>
           </div>
         </form>
       </Card>

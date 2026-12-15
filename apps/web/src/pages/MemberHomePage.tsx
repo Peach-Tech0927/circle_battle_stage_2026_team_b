@@ -2,7 +2,7 @@ import { type HealthResponse, healthResponseSchema } from "@app/shared";
 import { useState } from "react";
 import { client } from "../api";
 import { useMe } from "../auth";
-import { Button } from "../components/Button";
+import { Button, ButtonLink } from "../components/Button";
 import { Card } from "../components/Card";
 import { Notice } from "../components/Notice";
 import { PageTitle } from "../components/PageTitle";
@@ -34,6 +34,13 @@ export function MemberHomePage() {
   return (
     <>
       <PageTitle title="ホーム">ようこそ、{me.name ?? me.githubUsername} さん。</PageTitle>
+
+      {/* 運営の人にだけ出す。本当の権限チェックは API 側で行っている */}
+      {me.isAdmin && (
+        <div>
+          <ButtonLink to="/admin/tasks/new">タスク作成</ButtonLink>
+        </div>
+      )}
 
       <Card title="アカウント">
         {/* 狭い画面では縦に並べる。長い名前は枠の中で折り返す */}
