@@ -76,7 +76,12 @@ async function fetchGitHubUser(
   if (!userRes.ok) return null;
   const user = (await userRes.json()) as Partial<GitHubUser>;
   if (typeof user.id !== "number" || typeof user.login !== "string") return null;
-  return { id: user.id, login: user.login, name: user.name ?? null, avatar_url: user.avatar_url ?? null };
+  return {
+    id: user.id,
+    login: user.login,
+    name: user.name ?? null,
+    avatar_url: user.avatar_url ?? null,
+  };
 }
 
 export const authRoutes = new Hono<AppEnv>()
@@ -148,12 +153,23 @@ export const authRoutes = new Hono<AppEnv>()
 async function saveUserAndStartSession(c: Context<AppEnv>, github: GitHubUser): Promise<void> {
   {
     const now = new Date().toISOString();
-    const profile = { githubUsername: github.login, name: github.name, avatarUrl: github.avatar_url, updatedAt: now };
+    const profile = {
+      githubUsername: github.login,
+      name: github.name,
+      avatarUrl: github.avatar_url,
+      updatedAt: now,
+    };
     // 設定に書いてある人は運営にする。書いていない人の運営フラグは変えない
     const grantAdmin = adminIds(c.env.ADMIN_GITHUB_IDS).has(github.id);
     const [user] = await drizzle(c.env.DB)
       .insert(users)
-      .values({ id: crypto.randomUUID(), githubId: github.id, isAdmin: grantAdmin, createdAt: now, ...profile })
+      .values({
+        id: crypto.randomUUID(),
+        githubId: github.id,
+        isAdmin: grantAdmin,
+        createdAt: now,
+        ...profile,
+      })
       .onConflictDoUpdate({
         target: users.githubId,
         set: grantAdmin ? { ...profile, isAdmin: true } : profile,

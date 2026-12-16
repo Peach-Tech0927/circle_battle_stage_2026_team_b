@@ -8,7 +8,8 @@ import { authRoutes } from "./auth/routes";
 import { loadUser, requireAdmin, sameOriginOnly } from "./auth/session";
 import { healthChecks } from "./db/schema";
 import type { AppEnv } from "./env";
-import { adminTaskRoutes } from "./tasks/routes";
+import { taskRoutes } from "./tasks/routes";
+import { adminTaskRoutes } from "./tasks/admin-routes";
 
 export type { Bindings } from "./env";
 
@@ -43,7 +44,8 @@ const api = new Hono<AppEnv>()
     return c.json(await readHealth(c.env.DB));
   })
   .route("/auth", authRoutes)
-  .route("/admin", adminRoutes);
+  .route("/admin", adminRoutes)
+  .route("/tasks", taskRoutes);
 
 export const app = new Hono<AppEnv>()
   .onError((error, c) => {
@@ -55,10 +57,7 @@ export const app = new Hono<AppEnv>()
       return error.getResponse();
     }
     console.error(error);
-    return c.json(
-      { ok: false, error: "internal_server_error" },
-      500,
-    );
+    return c.json({ ok: false, error: "internal_server_error" }, 500);
   })
   .route("/api", api)
   // /api 以下の知らないパスは、HTML ではなく JSON の 404 を返す
