@@ -88,8 +88,12 @@ export const progress = sqliteTable(
   "progress",
   {
     id: text("id").primaryKey(),
-    taskId: text("task_id").notNull().references(() => tasks.id, { onDelete: "restrict" }),
-    userId: text("user_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+    taskId: text("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "restrict" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
     status: text("status", { enum: ["in_progress", "submitted", "completed", "released"] })
       .notNull()
       .default("in_progress"),
@@ -105,7 +109,7 @@ export const progress = sqliteTable(
     uniqueIndex("progress_active_task_user_unique")
       .on(table.taskId, table.userId)
       .where(sql`${table.status} != 'released'`),
-      check(
+    check(
       "progress_awarded_points_range",
       sql`typeof(${table.awardedPoints}) = 'integer' and ${table.awardedPoints} between 1 and 10000`,
     ),
