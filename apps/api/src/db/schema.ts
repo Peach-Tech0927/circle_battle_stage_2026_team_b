@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { check, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { check, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import { TASK_STATUSES } from "@app/shared";
 
 /** CHECK に埋める文字列の一覧を作る。sql`` に配列をそのまま入れると ? になるため */
@@ -83,5 +83,47 @@ export const tasks = sqliteTable(
   ],
 );
 
+/** 参加ごとの記録。辞退・非承認後も履歴を残し、再参加時は新しい行を作る */
+export const progress = sqliteTable(
+  "progress",
+  {
+    id: text("id").primaryKey(),
+    taskId: text("task_id").notNull().references(() => tasks.id, { onDelete: "restrict" }),
+    userId: text("user_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+    status: text("status", { enum: ["in_progress", "submitted", "completed", "released"] })
+      .notNull()
+      .default("in_progress"),
+    /** 本人による辞退か、運営による非承認か */
+    releasedReason: text("released_reason", { enum: ["member", "admin"] }),
+    awardedPoints: integer("awarded_points"),
+    completedAt: text("completed_at"),
+    approvedBy: text("approved_by").references(() => users.id, { onDelete: "set null" }),
+    /** ISO 8601, UTC（ミリ秒付き）。辞退・非承認の日時としても使う */
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("progress_active_task_user_unique")
+      .on(table.taskId, table.userId)
+      .where(sql`${table.status} != 'released'`),
+      check(
+      "progress_awarded_points_range",
+      sql`typeof(${table.awardedPoints}) = 'integer' and ${table.awardedPoints} between 1 and 10000`,
+    ),
+    check(
+      "progress_status_values",
+      sql`${table.status} in ('in_progress', 'submitted', 'completed', 'released')`,
+    ),
+    check(
+      "progress_released_reason",
+      sql`(${table.status} = 'released' and ${table.releasedReason} is not null and ${table.releasedReason} in ('member', 'admin')) or (${table.status} != 'released' and ${table.releasedReason} is null)`,
+    ),
+    check(
+      "progress_completion_fields",
+      sql`(${table.status} = 'completed' and ${table.awardedPoints} is not null and typeof(${table.awardedPoints}) = 'integer' and ${table.awardedPoints} between 1 and 10000 and ${table.completedAt} is not null) or (${table.status} != 'completed' and ${table.awardedPoints} is null and ${table.completedAt} is null and ${table.approvedBy} is null)`,
+    ),
+  ],
+);
+
 export type UserRow = typeof users.$inferSelect;
 export type TaskRow = typeof tasks.$inferSelect;
+export type ProgressRow = typeof progress.$inferSelect;
