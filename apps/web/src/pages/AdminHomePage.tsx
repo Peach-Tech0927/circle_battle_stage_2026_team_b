@@ -2,12 +2,12 @@ import { ButtonLink } from "../components/Button";
 import { Card } from "../components/Card";
 import { PageTitle } from "../components/PageTitle";
 
-// 運営画面のホーム。運営の人だけが開ける。中身はこれから作る。
+// 運営画面のホーム。運営の人だけが開ける。
 export function AdminHomePage() {
   return (
     <>
       <PageTitle title="運営画面">
-        運営の人だけが開けるページです。タスクの作成や承認は、ここに作っていきます。
+        運営の人だけが開けるページです。タスクの作成など、運営用の操作はここから行います。
       </PageTitle>
 
       <Card title="タスク">

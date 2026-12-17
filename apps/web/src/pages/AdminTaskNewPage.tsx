@@ -39,6 +39,37 @@ const emptyValues: FormValues = {
 
 type FieldErrors = Partial<Record<FieldName, string>>;
 
+/** 入力欄の中身の名前から、エラーを出す項目の名前を引く（「あり / なし」は、その入力欄のエラーとして扱う） */
+function fieldOf(name: keyof FormValues): FieldName {
+  if (name === "hasCapacity") return "capacity";
+  if (name === "hasClosesAt") return "closesAt";
+  return name;
+}
+
+/** 一緒に扱う入力欄のまとまり。「あり / なし」とその入力欄は、片方だけを空に戻さない */
+const fieldGroups: (keyof FormValues)[][] = [
+  ["title"],
+  ["description"],
+  ["rewardPoints"],
+  ["hasCapacity", "capacity"],
+  ["hasClosesAt", "closesAt"],
+];
+
+/**
+ * 送信に成功したあとのフォーム。送った時点から変わっていないまとまりだけを空に戻し、
+ * 応答を待つあいだに書き換えられたまとまりは残す。
+ * （送信済みの内容がフォームに丸ごと残ると、もう一度「投稿」を押したときに同じタスクができるため）
+ */
+function clearSent(current: FormValues, sent: FormValues): FormValues {
+  const next = { ...current };
+  for (const group of fieldGroups) {
+    if (group.every((key) => current[key] === sent[key])) {
+      for (const key of group) Object.assign(next, { [key]: emptyValues[key] });
+    }
+  }
+  return next;
+}
+
 type Submit =
   | { status: "idle" }
   | { status: "loading" }
@@ -224,7 +255,7 @@ export function AdminTaskNewPage() {
   function update<K extends keyof FormValues>(name: K, value: FormValues[K]) {
     setValues((prev) => ({ ...prev, [name]: value }));
     // 直しはじめた項目のエラーは消す
-    setErrors((prev) => ({ ...prev, [name]: undefined }));
+    setErrors((prev) => ({ ...prev, [fieldOf(name)]: undefined }));
   }
 
   function goBack() {
@@ -261,8 +292,7 @@ export function AdminTaskNewPage() {
       const res = await client.api.admin.tasks.$post({ json: parsed.data });
       if (res.status === 201) {
         const task = await res.json();
-        // 待つあいだに書き足された内容は消さない
-        setValues((current) => (current === sent ? emptyValues : current));
+        setValues((current) => clearSent(current, sent));
         setSubmit({ status: "ok", title: task.title });
         return;
       }
@@ -355,10 +385,7 @@ export function AdminTaskNewPage() {
           hint="日本時間で入力してください"
           error={errors.closesAt}
           enabled={values.hasClosesAt}
-          onToggle={(enabled) => {
-            update("hasClosesAt", enabled);
-            setErrors((prev) => ({ ...prev, closesAt: undefined }));
-          }}
+          onToggle={(enabled) => update("hasClosesAt", enabled)}
         >
           <input
             id={f("closesAt")}
@@ -378,10 +405,7 @@ export function AdminTaskNewPage() {
           hint="1〜500 の整数"
           error={errors.capacity}
           enabled={values.hasCapacity}
-          onToggle={(enabled) => {
-            update("hasCapacity", enabled);
-            setErrors((prev) => ({ ...prev, capacity: undefined }));
-          }}
+          onToggle={(enabled) => update("hasCapacity", enabled)}
         >
           <input
             id={f("capacity")}
