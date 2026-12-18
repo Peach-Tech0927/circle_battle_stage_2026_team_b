@@ -83,6 +83,7 @@ ADMIN_GITHUB_IDS=
 書き換えたら `pnpm dev` を起動し直してください。
 
 - 自分の数値 ID は、`https://api.github.com/users/（自分のユーザー名）` を開いて `"id"` を見ると分かります。
+- `ADMIN_GITHUB_IDS` の値は、半角の数字だけのものを読みます。`1e3` や `0x10` のような値は無視されます。
 - `ADMIN_GITHUB_IDS` に書いた人は、次にログインしたときに運営になります。一度運営になった人は、ここから消しても運営のままです。運営から外すときは、ここから ID を消したうえで、DB の `users.is_admin` を 0 にします（ここに残っていると、次のログインでまた運営になります）。
 - OAuth App のコールバック URL は `http://localhost:5173/api/auth/callback` です。
 

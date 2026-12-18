@@ -22,12 +22,19 @@ function callbackUrl(requestUrl: string): string {
   return `${new URL(requestUrl).origin}/api/auth/callback`;
 }
 
-function adminIds(raw: string | undefined): Set<number> {
+/**
+ * ADMIN_GITHUB_IDS（カンマ区切りの GitHub の数値 ID）を読む。
+ * Number() は "1e3"・"0x10"・"1.0" なども数として読んでしまうので、前後の空白を除いたうえで、
+ * 半角の数字だけの値を採る。0 と、桁が多すぎて正確に表せない値も採らない
+ */
+export function adminIds(raw: string | undefined): Set<number> {
   return new Set(
     (raw ?? "")
       .split(",")
-      .map((s) => Number(s.trim()))
-      .filter((n) => Number.isInteger(n) && n > 0),
+      .map((s) => s.trim())
+      .filter((s) => /^\d+$/.test(s))
+      .map(Number)
+      .filter((n) => Number.isSafeInteger(n) && n > 0),
   );
 }
 
