@@ -246,6 +246,16 @@ describe("point_entries", () => {
         (s) => ({ userId: s.userId, points: -10, reason: "reversal", progressId: s.progressId }),
       ],
       [
+        "reversal で progress_id がない",
+        (s) => ({
+          userId: s.userId,
+          points: -10,
+          reason: "reversal",
+          progressId: null,
+          reversesEntryId: "x",
+        }),
+      ],
+      [
         "adjustment で 0 点",
         (s) => ({ userId: s.userId, points: 0, reason: "adjustment", progressId: null }),
       ],
@@ -258,6 +268,51 @@ describe("point_entries", () => {
         await expect(insertEntry(build(setup))).rejects.toThrow(/point_entries_reason_fields/);
       });
     }
+  });
+
+  test("不正な reason は断る", async () => {
+    const { userId, progressId } = await setupGrantable();
+    await expect(insertEntry({ userId, points: 10, reason: "bonus", progressId })).rejects.toThrow(
+      /point_entries_reason_values/,
+    );
+  });
+
+  test("task でタスク名が空文字のものは断る", async () => {
+    const { userId, progressId } = await setupGrantable();
+    await expect(
+      insertEntry({ userId, points: 10, reason: "task", progressId, taskTitle: "" }),
+    ).rejects.toThrow(/point_entries_task_title/);
+  });
+
+  test("存在しない付与の行を取り消すものは断る", async () => {
+    const { userId, progressId } = await setupGrantable();
+    await expect(
+      insertEntry({
+        userId,
+        points: -10,
+        reason: "reversal",
+        progressId,
+        reversesEntryId: newId(),
+      }),
+    ).rejects.toThrow(/FOREIGN KEY constraint failed/);
+  });
+
+  test("adjustment は進捗なし・タスク名が空文字でも入る", async () => {
+    const userId = await insertUser();
+    const adminId = await insertUser({ isAdmin: true });
+    const id = await insertEntry({
+      userId,
+      points: -3,
+      reason: "adjustment",
+      progressId: null,
+      taskTitle: "",
+      createdBy: adminId,
+    });
+    const row = await first<{ points: number; progress_id: string | null; task_title: string }>(
+      "SELECT points, progress_id, task_title FROM point_entries WHERE id = ?",
+      id,
+    );
+    expect(row).toEqual({ points: -3, progress_id: null, task_title: "" });
   });
 
   test("小数の点数は断る", async () => {
@@ -347,6 +402,15 @@ describe("tasks", () => {
 
   test("growth で定員・締め切りなしは入る", async () => {
     await expect(insertTask({ type: "growth" })).resolves.toEqual(expect.any(String));
+  });
+
+  test("定員のある contribution のタスクを growth に変えるのは断る", async () => {
+    const taskId = await insertTask({ type: "contribution", capacity: 3 });
+    await expect(run("UPDATE tasks SET type = 'growth' WHERE id = ?", taskId)).rejects.toThrow(
+      /tasks_growth_unlimited/,
+    );
+    const row = await first<{ type: string }>("SELECT type FROM tasks WHERE id = ?", taskId);
+    expect(row?.type).toBe("contribution");
   });
 
   test("不正な type は断る", async () => {

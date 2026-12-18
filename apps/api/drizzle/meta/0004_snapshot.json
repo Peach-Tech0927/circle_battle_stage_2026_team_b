@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "917e8992-768c-4de6-bae9-a260ceb378bc",
+  "id": "d96f1411-8445-41f2-a913-d46bdf2a3ae3",
   "prevId": "30383c6c-5d0d-42b9-980a-407869db6361",
   "tables": {
     "health_checks": {
@@ -117,18 +117,20 @@
           ],
           "isUnique": true
         },
-        "point_entries_created_at_idx": {
-          "name": "point_entries_created_at_idx",
+        "point_entries_created_at_id_idx": {
+          "name": "point_entries_created_at_id_idx",
           "columns": [
-            "created_at"
+            "created_at",
+            "id"
           ],
           "isUnique": false
         },
-        "point_entries_user_id_created_at_idx": {
-          "name": "point_entries_user_id_created_at_idx",
+        "point_entries_user_id_created_at_id_idx": {
+          "name": "point_entries_user_id_created_at_id_idx",
           "columns": [
             "user_id",
-            "created_at"
+            "created_at",
+            "id"
           ],
           "isUnique": false
         },
@@ -278,6 +280,13 @@
           ],
           "isUnique": true,
           "where": "\"progress\".\"status\" != 'released'"
+        },
+        "progress_task_id_idx": {
+          "name": "progress_task_id_idx",
+          "columns": [
+            "task_id"
+          ],
+          "isUnique": false
         }
       },
       "foreignKeys": {

@@ -135,6 +135,8 @@ export const progress = sqliteTable(
     uniqueIndex("progress_active_task_user_unique")
       .on(table.taskId, table.userId)
       .where(sql`${table.status} != 'released'`),
+    // タスクの削除と有効な付与の判定では、外れた行も含めてタスクごとに探す。上の索引は released を除くので使えない
+    index("progress_task_id_idx").on(table.taskId),
     check("progress_status_values", sql`${table.status} in (${sqlStringList(PROGRESS_STATUSES)})`),
     check(
       "progress_released_reason",
@@ -184,10 +186,10 @@ export const pointEntries = sqliteTable(
     uniqueIndex("point_entries_dedupe_key_unique").on(table.dedupeKey),
     // 1 つの付与は 1 回しか取り消せない。付与の行は NULL なので、SQLite では何行あってもよい
     uniqueIndex("point_entries_reverses_entry_id_unique").on(table.reversesEntryId),
-    // タイムライン（新しい順）と週ごとの集計に使う
-    index("point_entries_created_at_idx").on(table.createdAt),
-    // その人の合計・獲得履歴に使う
-    index("point_entries_user_id_created_at_idx").on(table.userId, table.createdAt),
+    // タイムライン（新しい順）と週ごとの集計に使う。続きは created_at と id のカーソルで取るので id も含める
+    index("point_entries_created_at_id_idx").on(table.createdAt, table.id),
+    // その人の合計・獲得履歴に使う。履歴も created_at と id のカーソルで取る
+    index("point_entries_user_id_created_at_id_idx").on(table.userId, table.createdAt, table.id),
     // タスクを削除できるか（台帳に記録があるか）の判定に使う
     index("point_entries_progress_id_idx").on(table.progressId),
     check(

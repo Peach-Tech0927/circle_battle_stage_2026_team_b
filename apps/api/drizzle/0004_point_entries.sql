@@ -53,6 +53,7 @@ DROP TABLE `tasks`;--> statement-breakpoint
 ALTER TABLE `__new_tasks` RENAME TO `tasks`;--> statement-breakpoint
 ALTER TABLE `__new_progress` RENAME TO `progress`;--> statement-breakpoint
 CREATE UNIQUE INDEX `progress_active_task_user_unique` ON `progress` (`task_id`,`user_id`) WHERE "progress"."status" != 'released';--> statement-breakpoint
+CREATE INDEX `progress_task_id_idx` ON `progress` (`task_id`);--> statement-breakpoint
 CREATE TABLE `point_entries` (
 	`id` text PRIMARY KEY NOT NULL,
 	`user_id` text NOT NULL,
@@ -76,6 +77,6 @@ CREATE TABLE `point_entries` (
 --> statement-breakpoint
 CREATE UNIQUE INDEX `point_entries_dedupe_key_unique` ON `point_entries` (`dedupe_key`);--> statement-breakpoint
 CREATE UNIQUE INDEX `point_entries_reverses_entry_id_unique` ON `point_entries` (`reverses_entry_id`);--> statement-breakpoint
-CREATE INDEX `point_entries_created_at_idx` ON `point_entries` (`created_at`);--> statement-breakpoint
-CREATE INDEX `point_entries_user_id_created_at_idx` ON `point_entries` (`user_id`,`created_at`);--> statement-breakpoint
+CREATE INDEX `point_entries_created_at_id_idx` ON `point_entries` (`created_at`,`id`);--> statement-breakpoint
+CREATE INDEX `point_entries_user_id_created_at_id_idx` ON `point_entries` (`user_id`,`created_at`,`id`);--> statement-breakpoint
 CREATE INDEX `point_entries_progress_id_idx` ON `point_entries` (`progress_id`);
