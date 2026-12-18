@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: avatar-url-review
+expected_outcome: |
+  URL を表示に使う危険と、このリポジトリの仕組みに沿った対策を挙げている

@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: ranking-page-ux
+expected_outcome: |
+  画面の状態・文言・幅などを具体的に点検している
