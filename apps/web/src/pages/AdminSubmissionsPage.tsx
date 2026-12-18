@@ -1,0 +1,233 @@
+import {
+  type AdminRecentGrant,
+  type AdminSubmission,
+  TASK_TYPE_LABELS,
+  adminRecentGrantsResponseSchema,
+  adminSubmissionsResponseSchema,
+} from "@app/shared";
+import { Link } from "react-router";
+import { client } from "../api";
+import { useMe } from "../auth";
+import { Button, focusRing } from "../components/Button";
+import { Card } from "../components/Card";
+import { Notice } from "../components/Notice";
+import { PageTitle } from "../components/PageTitle";
+import {
+  ActionButton,
+  ActionResult,
+  RowConfirm,
+  type RowActions,
+  UserBadge,
+  displayName,
+  formatJst,
+  useAdminAction,
+  useLatestLoad,
+} from "./adminApproval";
+
+// 運営の承認画面（/admin/submissions）。承認待ちの一覧から承認・非承認し、最近の承認を取り消せる。
+
+type Lists = { submissions: AdminSubmission[]; recent: AdminRecentGrant[] };
+
+/** 承認待ちと最近の承認を、同時に読む */
+async function fetchLists(): Promise<Lists> {
+  const [submissionsRes, recentRes] = await Promise.all([
+    client.api.admin.submissions.$get(),
+    client.api.admin["recent-grants"].$get(),
+  ]);
+  if (!submissionsRes.ok || !recentRes.ok) {
+    throw new Error(`API が ${submissionsRes.status} / ${recentRes.status} を返しました`);
+  }
+  return {
+    submissions: adminSubmissionsResponseSchema.parse(await submissionsRes.json()).items,
+    recent: adminRecentGrantsResponseSchema.parse(await recentRes.json()).items,
+  };
+}
+
+const linkClass = `rounded-4 text-key-900 underline hover:text-key-1000 ${focusRing}`;
+
+export function AdminSubmissionsPage() {
+  const me = useMe();
+  const { state, setState, reload } = useLatestLoad(fetchLists);
+  const { result, ...actions } = useAdminAction((target, ok) => {
+    // 成功した行は、読み直しを待たずに一覧から外す（応答を待つあいだに同じ行をもう一度押させない）
+    if (ok) {
+      setState((current) =>
+        current.status === "ready"
+          ? {
+              status: "ready",
+              data: {
+                submissions: current.data.submissions.filter(
+                  (item) => target.kind === "reverse" || item.progressId !== target.id,
+                ),
+                recent: current.data.recent.filter(
+                  (item) => target.kind !== "reverse" || item.entryId !== target.id,
+                ),
+              },
+            }
+          : current,
+      );
+    }
+    reload();
+  });
+
+  return (
+    <>
+      <PageTitle title="承認待ち">
+        メンバーから判定の依頼が届いた参加の一覧です。Discord
+        で提出物を確認してから、承認か非承認を選びます。
+      </PageTitle>
+
+      <ActionResult result={result} />
+
+      {state.status === "loading" && <p className="text-std-16N-170">読み込み中…</p>}
+      {state.status === "error" && (
+        <>
+          <Notice kind="error" title="一覧を読み込めませんでした">
+            通信の状態か、サーバーに問題がある可能性があります。少し待ってから、もう一度お試しください。
+          </Notice>
+          <div>
+            <Button variant="outline" onClick={() => reload()}>
+              もう一度読み込む
+            </Button>
+          </div>
+        </>
+      )}
+
+      {state.status === "ready" && (
+        <>
+          <Card title={`承認待ち（${state.data.submissions.length} 件）`}>
+            {state.data.submissions.length === 0 ? (
+              <p>承認待ちの参加はありません。</p>
+            ) : (
+              <ul className="flex w-full flex-col divide-y divide-solid-gray-420">
+                {state.data.submissions.map((item) => (
+                  <SubmissionRow
+                    key={item.progressId}
+                    item={item}
+                    mine={item.user.id === me.id}
+                    actions={actions}
+                  />
+                ))}
+              </ul>
+            )}
+          </Card>
+
+          <Card title="最近の承認">
+            <p>間違えて承認したときは、ここから取り消せます。取り消すと承認待ちに戻ります。</p>
+            {state.data.recent.length === 0 ? (
+              <p>まだ承認したものはありません。</p>
+            ) : (
+              <ul className="flex w-full flex-col divide-y divide-solid-gray-420">
+                {state.data.recent.map((item) => (
+                  <RecentGrantRow
+                    key={item.entryId}
+                    item={item}
+                    mine={item.user.id === me.id}
+                    actions={actions}
+                  />
+                ))}
+              </ul>
+            )}
+          </Card>
+        </>
+      )}
+    </>
+  );
+}
+
+type RowProps<T> = {
+  item: T;
+  /** 自分の参加か。自分の分は操作できないので、ボタンの代わりに理由を出す */
+  mine: boolean;
+  actions: RowActions;
+};
+
+function SubmissionRow({ item, mine, actions }: RowProps<AdminSubmission>) {
+  const label = `${displayName(item.user)} さんの「${item.task.title}」`;
+  return (
+    <li className="flex flex-col gap-3 py-4 first:pt-0 last:pb-0">
+      <UserBadge user={item.user} />
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1">
+        <dt className="text-std-16B-170">タスク</dt>
+        <dd className="break-all">
+          <Link to={`/admin/tasks/${item.task.id}/participants`} className={linkClass}>
+            {item.task.title}
+          </Link>
+        </dd>
+        <dt className="text-std-16B-170">種類</dt>
+        <dd>{TASK_TYPE_LABELS[item.task.type]}</dd>
+        <dt className="text-std-16B-170">配点</dt>
+        <dd>{item.task.rewardPoints} ポイント</dd>
+        <dt className="text-std-16B-170">依頼の日時</dt>
+        <dd>{formatJst(item.submittedAt)}</dd>
+      </dl>
+      {mine ? (
+        <p className="text-solid-gray-600">
+          自分の分は承認できません。ほかの運営に依頼してください。
+        </p>
+      ) : (
+        <>
+          <div className="flex flex-wrap gap-4">
+            <ActionButton
+              variant="outline"
+              actions={actions}
+              target={{
+                kind: "approve",
+                id: item.progressId,
+                label,
+                points: item.task.rewardPoints,
+              }}
+            >
+              承認する
+            </ActionButton>
+            <ActionButton
+              variant="text"
+              actions={actions}
+              target={{ kind: "reject", id: item.progressId, label }}
+            >
+              非承認にする
+            </ActionButton>
+          </div>
+          <RowConfirm ids={[item.progressId]} actions={actions} />
+        </>
+      )}
+    </li>
+  );
+}
+
+function RecentGrantRow({ item, mine, actions }: RowProps<AdminRecentGrant>) {
+  const label = `${displayName(item.user)} さんの「${item.taskTitle}」`;
+  return (
+    <li className="flex flex-col gap-3 py-4 first:pt-0 last:pb-0">
+      <UserBadge user={item.user} />
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1">
+        <dt className="text-std-16B-170">タスク</dt>
+        <dd className="break-all">
+          <Link to={`/admin/tasks/${item.taskId}/participants`} className={linkClass}>
+            {item.taskTitle}
+          </Link>
+        </dd>
+        <dt className="text-std-16B-170">付けたポイント</dt>
+        <dd>{item.points} ポイント</dd>
+        <dt className="text-std-16B-170">承認の日時</dt>
+        <dd>{formatJst(item.createdAt)}</dd>
+      </dl>
+      {mine ? (
+        <p className="text-solid-gray-600">自分の分は取り消せません。</p>
+      ) : (
+        <>
+          <div>
+            <ActionButton
+              variant="text"
+              actions={actions}
+              target={{ kind: "reverse", id: item.entryId, label, points: item.points }}
+            >
+              承認を取り消す
+            </ActionButton>
+          </div>
+          <RowConfirm ids={[item.entryId]} actions={actions} />
+        </>
+      )}
+    </li>
+  );
+}

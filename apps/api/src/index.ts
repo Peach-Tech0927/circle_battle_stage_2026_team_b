@@ -10,6 +10,7 @@ import { healthChecks } from "./db/schema";
 import type { AppEnv } from "./env";
 import { taskRoutes } from "./tasks/routes";
 import { adminTaskRoutes } from "./tasks/admin-routes";
+import { adminApprovalRoutes } from "./tasks/admin-approval-routes";
 import { rankingRoutes, timelineRoutes } from "./points/routes";
 import { meRoutes, userRoutes } from "./users/routes";
 
@@ -29,7 +30,9 @@ const adminRoutes = new Hono<AppEnv>()
       githubUsername: c.var.user?.githubUsername ?? null,
     }),
   )
-  .route("/tasks", adminTaskRoutes);
+  .route("/tasks", adminTaskRoutes)
+  // 承認・非承認・取り消しと、運営が見る一覧（/api/admin/submissions など）
+  .route("/", adminApprovalRoutes);
 
 const api = new Hono<AppEnv>()
   .use(sameOriginOnly)

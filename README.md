@@ -110,15 +110,17 @@ ADMIN_GITHUB_IDS=
 
 ## 画面の構成
 
-| URL              | 画面                                 | 開ける人                                         |
-| ---------------- | ------------------------------------ | ------------------------------------------------ |
-| `/login`         | ログインページ                       | 誰でも（ログイン済みの人が開くと、ホームに移る） |
-| `/`              | メンバー画面のホーム（みんなの獲得） | ログインした人（運営も含む）                     |
-| `/ranking`       | ランキング（急上昇・今週・累計）     | ログインした人（運営も含む）                     |
-| `/me`            | マイページ                           | ログインした人（運営も含む）                     |
-| `/users/:userId` | ほかのユーザーのページ               | ログインした人（運営も含む）                     |
-| `/admin`         | 運営画面のホーム                     | 運営の人                                         |
-| `/admin/…`       | 運営用のページ（これから足す）       | 運営の人                                         |
+| URL                                 | 画面                                                 | 開ける人                                         |
+| ----------------------------------- | ---------------------------------------------------- | ------------------------------------------------ |
+| `/login`                            | ログインページ                                       | 誰でも（ログイン済みの人が開くと、ホームに移る） |
+| `/`                                 | メンバー画面のホーム（みんなの獲得）                 | ログインした人（運営も含む）                     |
+| `/ranking`                          | ランキング（急上昇・今週・累計）                     | ログインした人（運営も含む）                     |
+| `/me`                               | マイページ                                           | ログインした人（運営も含む）                     |
+| `/users/:userId`                    | ほかのユーザーのページ                               | ログインした人（運営も含む）                     |
+| `/admin`                            | 運営画面のホーム                                     | 運営の人                                         |
+| `/admin/submissions`                | 承認待ちの一覧と最近の承認（承認・非承認・取り消し） | 運営の人                                         |
+| `/admin/tasks/:taskId/participants` | タスクごとの参加者（承認・非承認・取り消し）         | 運営の人                                         |
+| `/admin/tasks/new`                  | タスクの作成                                         | 運営の人                                         |
 
 - ログインしていない人がページを開くと、ログインページに移ります。
 - メンバー画面のヘッダーには「ランキング」「マイページ」へのリンクが出ます（運営画面では出しません）。
@@ -167,6 +169,24 @@ ADMIN_GITHUB_IDS=
 
 - 週は日本時間の月曜 0:00 から次の月曜 0:00 の手前までです（`apps/api/src/points/week.ts`）。
 - 続きを取るときは、応答の `nextCursor` をそのまま `cursor` に渡します。`nextCursor` が `null` なら続きはありません。
+
+## 運営の承認 API
+
+運営が判定の依頼（承認待ち）を承認・非承認し、間違えた承認を取り消すための API です。URL は `/api/admin/` 以下で、運営以外は断られます（未ログインは 401、メンバーは 403）。応答の形は `packages/shared/src/index.ts` の `adminSubmissionsResponseSchema` などにあり、ルートは `apps/api/src/tasks/admin-approval-routes.ts` にあります。
+
+| URL                                              | すること                                                                                   |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------ |
+| `GET /api/admin/submissions`                     | 承認待ちの参加を、判定の依頼が古い順に返す（誰が・どのタスク・いつ参加・いつ依頼）         |
+| `GET /api/admin/recent-grants`                   | 最近の承認（取り消されていない付与）を新しい順に 20 件。取り消しに使う付与の行の ID を含む |
+| `GET /api/admin/tasks/:taskId/participants`      | タスクの参加者（参加中・承認待ち・完了）。完了には有効な付与の行の ID と点数を付ける       |
+| `POST /api/admin/progress/:progressId/approve`   | 承認。承認待ちだけを完了にし、台帳にその時点の配点で付与の行を足す                         |
+| `POST /api/admin/progress/:progressId/reject`    | 非承認。参加中・承認待ちを外れ（`released`、理由は `admin`）にする。台帳には触らない       |
+| `POST /api/admin/point-entries/:entryId/reverse` | 承認の取り消し。指定した付与の行の符号を反転した行を足し、進捗を承認待ちに戻す             |
+
+- 断るときは `{ ok: false, error }` を返します。`error` は、対象がない `not_found`（404）、自分の分の `own_progress`（403）、状態が変わっていた `invalid_state`（409）、同じ人・同じタスクに有効な付与がある `already_granted`（409）、取り消し済みの `already_reversed`（409）、付与ではない行を指定した `not_reversible`（409）です。
+- 運営は、自分の分を承認・非承認・取り消しできません。
+- 承認と取り消しは、「条件付きで台帳に行を足す → 足せたときだけ進捗を変える」を 1 回の `batch()` で行います。2 人が同時に押しても、台帳に入るのは 1 行だけで、もう 1 人には 409 が返ります。
+- 判定の依頼の日時は `progress.updated_at` です。承認を取り消して承認待ちに戻った参加では、取り消した日時になります。
 
 ## コマンド
 
@@ -243,7 +263,7 @@ const list = await send("GET", "/api/tasks", member.cookie);
 - `loginAsMember()` と `loginAsAdmin()` は、呼ぶたびにユーザーを 1 人作ってログインした状態にし、`cookie`（そのまま Cookie ヘッダーに入れる値）と `user`（作ったユーザーの行）を返します。
 - `sendJson` は `Content-Type: application/json` を自動で付けます。自分で `request` を使って JSON を送るときは、これを忘れると 400 になります。
 - DB を直接見たいときは、`import { env } from "cloudflare:workers"` の `env.DB` を Drizzle に渡します。
-- 進捗や台帳の行は、まだ作る API がないので、`helpers.ts` の `insertProgress`（進捗）、`insertGrant`（付与）、`insertReversal`（取り消し）で DB に直接入れて用意します。`insertGrant` と `insertReversal` は、最後の引数で `createdAt`（日時）を指定できます。
+- 進捗の行は、参加の API がまだないので、`helpers.ts` の `insertProgress` で DB に直接入れて用意します。台帳の行は、承認・取り消しの API で作るほか、`insertGrant`（付与）、`insertReversal`（取り消し）で直接入れることもできます。`insertGrant` と `insertReversal` は、最後の引数で `createdAt`（日時）を指定できます。
 - 日時で結果が変わる API（ランキングなど）は、`points-helpers.ts` の `freezeTime` で「いま」を固定して試します。`login()` より先に呼びます（セッションの期限が「いま」から決まるため）。
 - テストの設定は `apps/api/vitest.config.ts` にあります。`apps/web/wrangler.jsonc` の `compatibility_date` などを変えたときは、こちらも合わせます。
 
