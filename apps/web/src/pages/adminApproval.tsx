@@ -1,6 +1,7 @@
 import { type PublicUser, adminApproveResponseSchema } from "@app/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { client } from "../api";
+import { Avatar } from "../components/Avatar";
 import { Button, focusRing } from "../components/Button";
 import { Notice } from "../components/Notice";
 
@@ -28,13 +29,8 @@ export const displayName = (user: PublicUser) => user.name ?? user.githubUsernam
 export function UserBadge({ user }: { user: PublicUser }) {
   return (
     <span className="flex min-w-0 items-center gap-2">
-      {user.avatarUrl ? (
-        // 名前を隣に出しているので、画像は読み上げない
-        <img src={user.avatarUrl} alt="" className="size-8 shrink-0 rounded-full" />
-      ) : (
-        <span aria-hidden="true" className="size-8 shrink-0 rounded-full bg-solid-gray-200" />
-      )}
-      <span className="min-w-0 break-all">{displayName(user)}</span>
+      <Avatar url={user.avatarUrl} name={displayName(user)} />
+      <span className="min-w-0 font-bold break-all">{displayName(user)}</span>
     </span>
   );
 }
@@ -303,7 +299,7 @@ export function ActionResult({ result }: { result: Result | null }) {
   }, [result]);
   if (!result) return null;
   return (
-    <div ref={box} tabIndex={-1} className={`rounded-12 ${focusRing}`}>
+    <div ref={box} tabIndex={-1} className={`rounded-2xl ${focusRing}`}>
       <Notice kind={result.kind} title={result.title}>
         {result.message}
       </Notice>

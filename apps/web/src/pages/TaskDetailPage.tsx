@@ -1,5 +1,5 @@
 import { type MemberTask, TASK_TYPE_LABELS, memberTaskSchema } from "@app/shared";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router";
 import { client, failureOf, type LoadFailure, responseError } from "../api";
 import { useMe } from "../auth";
@@ -80,31 +80,31 @@ function callAction(action: Action, taskId: string) {
   }
 }
 
+/** 詳細の項目 1 つ。小さな札の中に、項目名と値を縦に置く */
+function Fact({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1 rounded-2xl bg-sand-50 px-4 py-3">
+      <dt className="text-xs font-bold text-ink-muted">{label}</dt>
+      <dd className="min-w-0 break-all">{children}</dd>
+    </div>
+  );
+}
+
 /** 詳細の項目を並べる */
 function TaskFacts({ task }: { task: MemberTask }) {
   return (
-    <dl className="grid w-full grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-[auto_minmax(0,1fr)]">
-      <dt className="text-std-16B-170">種類</dt>
-      <dd>{TASK_TYPE_LABELS[task.type]}</dd>
-      <dt className="text-std-16B-170">ポイント</dt>
-      <dd>{formatPoints(task.rewardPoints)}</dd>
-      <dt className="text-std-16B-170">募集</dt>
-      <dd>
+    <dl className="grid w-full grid-cols-2 gap-2 sm:grid-cols-3">
+      <Fact label="種類">{TASK_TYPE_LABELS[task.type]}</Fact>
+      <Fact label="ポイント">
+        <span className="font-num text-xl font-semibold">{formatPoints(task.rewardPoints)}</span>
+      </Fact>
+      <Fact label="募集">
         <Badge tone={recruitmentTone(task)}>{recruitmentLabel(task)}</Badge>
-      </dd>
-      <dt className="text-std-16B-170">参加人数</dt>
-      <dd>{participantLabel(task)}</dd>
+      </Fact>
+      <Fact label="参加人数">{participantLabel(task)}</Fact>
       {/* 成長タスクは締め切りを持たないので出さない */}
-      {task.type !== "growth" && (
-        <>
-          <dt className="text-std-16B-170">締め切り</dt>
-          <dd>{closesAtLabel(task)}</dd>
-        </>
-      )}
-      <dt className="text-std-16B-170">作成者</dt>
-      <dd className="min-w-0 break-all">
-        {task.creator === null ? "—" : <UserLink user={task.creator} />}
-      </dd>
+      {task.type !== "growth" && <Fact label="締め切り">{closesAtLabel(task)}</Fact>}
+      <Fact label="作成者">{task.creator === null ? "—" : <UserLink user={task.creator} />}</Fact>
     </dl>
   );
 }
@@ -255,7 +255,8 @@ function TaskDetail({ taskId }: { taskId: string }) {
 
   const back = (
     <div>
-      <ButtonLink to="/tasks" variant="outline" size="sm">
+      <ButtonLink to="/tasks" variant="text" size="sm" className="-ml-3">
+        <span aria-hidden="true">←</span>
         タスク一覧へ戻る
       </ButtonLink>
     </div>
@@ -322,7 +323,7 @@ function TaskDetail({ taskId }: { taskId: string }) {
 
       <Card title="説明">
         {/* 改行をそのまま見せる */}
-        <p className="w-full break-all whitespace-pre-wrap">{task.description}</p>
+        <p className="w-full leading-relaxed break-all whitespace-pre-wrap">{task.description}</p>
       </Card>
 
       <Card title="あなたの状態">

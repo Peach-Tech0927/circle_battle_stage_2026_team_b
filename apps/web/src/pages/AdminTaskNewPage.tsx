@@ -147,16 +147,18 @@ function toFieldErrors(issues: readonly { path: readonly unknown[]; message: str
 const INVALID_INPUT_MESSAGE = "入力内容を確認してください";
 const FAILED_MESSAGE = "処理に失敗しました。もう一度お試しください";
 
-const inputClass = `w-full rounded-8 border bg-white px-4 py-3 text-std-16N-170 text-solid-gray-800 ${focusRing}`;
+const inputClass = `w-full rounded-2xl border bg-white px-4 py-3 text-ink ${focusRing}`;
 
 function borderFor(error: string | undefined) {
-  return error ? "border-error-1" : "border-solid-gray-600 hover:border-black";
+  return error ? "border-2 border-red-700" : "border-sand-300 hover:border-sand-500";
 }
 
 /** 項目名の横に付ける「※必須 / 任意」の印 */
 function RequirementMark({ required = false }: { required?: boolean }) {
   return (
-    <span className={`ml-2 text-oln-14B-100 ${required ? "text-error-1" : "text-solid-gray-600"}`}>
+    <span
+      className={`ml-2 rounded-full px-2 py-0.5 text-xs font-bold ${required ? "bg-red-50 text-red-700" : "bg-sand-100 text-ink-muted"}`}
+    >
       {required ? "※必須" : "任意"}
     </span>
   );
@@ -180,18 +182,18 @@ function Field({
 }) {
   return (
     <div className="flex w-full flex-col gap-2">
-      <label htmlFor={id} className="text-std-16B-170 text-solid-gray-900">
+      <label htmlFor={id} className="font-bold text-ink">
         {label}
         <RequirementMark required={required} />
       </label>
       {hint && (
-        <p id={`${id}-hint`} className="text-std-16N-170 text-solid-gray-600">
+        <p id={`${id}-hint`} className="text-sm text-ink-muted">
           {hint}
         </p>
       )}
       {children}
       {error && (
-        <p id={`${id}-error`} className="text-std-16N-170 text-error-1">
+        <p id={`${id}-error`} className="text-sm font-bold text-red-700">
           ＊{error}
         </p>
       )}
@@ -217,14 +219,14 @@ function RadioOptions<T>({
   return (
     <div className="flex flex-wrap gap-x-6 gap-y-2">
       {options.map((option) => (
-        <label key={option.label} className="flex items-center gap-2 text-std-16N-170">
+        <label key={option.label} className="flex min-h-11 cursor-pointer items-center gap-2">
           <input
             type="radio"
             name={name}
             checked={selected === option.value}
             onChange={() => onSelect(option.value)}
             aria-invalid={invalid || undefined}
-            className={`size-6 accent-key-900 ${focusRing}`}
+            className={`size-5 accent-pink-700 ${focusRing}`}
           />
           {option.label}
         </label>
@@ -262,7 +264,7 @@ function TypeField({
       className="flex w-full flex-col gap-2"
       aria-describedby={describedBy(id, hint, error)["aria-describedby"]}
     >
-      <legend className="text-std-16B-170 text-solid-gray-900">
+      <legend className="font-bold text-ink">
         種類
         <RequirementMark required />
       </legend>
@@ -274,12 +276,12 @@ function TypeField({
         invalid={Boolean(error)}
       />
       {hint && (
-        <p id={`${id}-hint`} className="text-std-16N-170 text-solid-gray-600">
+        <p id={`${id}-hint`} className="text-sm text-ink-muted">
           成長タスクは常時解放なので、定員と締め切りはありません
         </p>
       )}
       {error && (
-        <p id={`${id}-error`} className="text-std-16N-170 text-error-1">
+        <p id={`${id}-error`} className="text-sm font-bold text-red-700">
           ＊{error}
         </p>
       )}
@@ -307,7 +309,7 @@ function OptionalField({
 }) {
   return (
     <fieldset className="flex w-full flex-col gap-2">
-      <legend className="text-std-16B-170 text-solid-gray-900">
+      <legend className="font-bold text-ink">
         {label}
         <RequirementMark />
       </legend>
@@ -319,12 +321,12 @@ function OptionalField({
       />
       {enabled && (
         <>
-          <p id={`${id}-hint`} className="text-std-16N-170 text-solid-gray-600">
+          <p id={`${id}-hint`} className="text-sm text-ink-muted">
             {hint}
           </p>
           {children}
           {error && (
-            <p id={`${id}-error`} className="text-std-16N-170 text-error-1">
+            <p id={`${id}-error`} className="text-sm font-bold text-red-700">
               ＊{error}
             </p>
           )}
@@ -438,7 +440,8 @@ export function AdminTaskNewPage() {
   return (
     <>
       <div>
-        <Button variant="outline" size="sm" onClick={goBack}>
+        <Button variant="text" size="sm" onClick={goBack} className="-ml-3">
+          <span aria-hidden="true">←</span>
           戻る
         </Button>
       </div>
@@ -456,7 +459,11 @@ export function AdminTaskNewPage() {
         </Notice>
       )}
 
-      <form noValidate onSubmit={onSubmit} className="flex w-full flex-col gap-6">
+      <form
+        noValidate
+        onSubmit={onSubmit}
+        className="flex w-full flex-col gap-6 rounded-3xl bg-white p-5 shadow-soft sm:p-7"
+      >
         {/* 種類によって出す欄が変わるので、いちばん上に置く */}
         <TypeField id={f("type")} value={values.type} error={errors.type} onSelect={selectType} />
 

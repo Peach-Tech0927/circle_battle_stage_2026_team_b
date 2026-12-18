@@ -66,8 +66,8 @@ function MeContent({ data }: { data: MySummaryResponse }) {
         <div className="flex min-w-0 items-center gap-4">
           <Avatar url={data.user.avatarUrl} name={name} size="lg" />
           <div className="min-w-0">
-            <p className="text-std-20B-150 break-all text-solid-gray-900">{name}</p>
-            <p className="break-all">@{data.user.githubUsername}</p>
+            <p className="text-xl font-black break-all">{name}</p>
+            <p className="text-sm break-all text-ink-muted">@{data.user.githubUsername}</p>
           </div>
         </div>
         <PointStanding {...data} />
@@ -75,26 +75,26 @@ function MeContent({ data }: { data: MySummaryResponse }) {
 
       <Card title="取り組み中のタスク">
         {data.activeTasks.length === 0 ? (
-          <p>取り組み中のタスクはありません。</p>
+          <p className="text-ink-muted">取り組み中のタスクはありません。</p>
         ) : (
           <ul aria-label="取り組み中のタスク" className="flex w-full flex-col gap-2">
             {data.activeTasks.map((active) => (
               <li
                 key={active.progressId}
-                className="flex flex-col gap-1 rounded-8 border border-solid-gray-420 px-4 py-3"
+                className="flex flex-col gap-1 rounded-2xl bg-sand-50 px-4 py-3"
               >
                 <div className="flex flex-wrap items-center gap-2">
                   <TextLink
                     to={`/tasks/${encodeURIComponent(active.task.id)}`}
-                    className="text-std-17B-170 break-all"
+                    className="break-all"
                   >
                     {active.task.title}
                   </TextLink>
-                  <Badge tone={active.status === "submitted" ? "key" : "neutral"}>
+                  <Badge tone={active.status === "submitted" ? "waiting" : "outline"}>
                     {ACTIVE_STATUS_LABELS[active.status]}
                   </Badge>
                 </div>
-                <p>
+                <p className="text-sm text-ink-muted">
                   {TASK_TYPE_LABELS[active.task.type]}・{formatPoints(active.task.rewardPoints)}
                 </p>
               </li>
@@ -113,11 +113,11 @@ function MeContent({ data }: { data: MySummaryResponse }) {
 function MyHistoryList({ first }: { first: Page<MyHistoryItem> }) {
   const list = usePagedList(first, fetchHistory);
   if (list.items.length === 0) {
-    return <p>まだ、ポイントを獲得していません。</p>;
+    return <p className="text-ink-muted">まだ、ポイントを獲得していません。</p>;
   }
   return (
     <>
-      <ol aria-label="獲得履歴" className="flex w-full flex-col divide-y divide-solid-gray-420">
+      <ol aria-label="獲得履歴" className="flex w-full flex-col divide-y divide-sand-200">
         {list.items.map((item) => (
           <MyHistoryRow key={item.id} item={item} />
         ))}
@@ -139,7 +139,7 @@ function MyHistoryList({ first }: { first: Page<MyHistoryItem> }) {
 function MyHistoryRow({ item }: { item: MyHistoryItem }) {
   const reversedGrant = item.reason === "task" && item.reversed;
   return (
-    <li className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1 py-3 first:pt-0">
+    <li className="flex items-start justify-between gap-4 py-3 first:pt-0 last:pb-0">
       <div className="flex min-w-0 flex-col gap-1">
         <p className="flex flex-wrap items-center gap-2">
           {item.reason === "reversal" && <Badge tone="neutral">取り消し</Badge>}
@@ -147,15 +147,21 @@ function MyHistoryRow({ item }: { item: MyHistoryItem }) {
           {item.reason === "adjustment" && <Badge tone="neutral">運営による修正</Badge>}
           <span className="break-all">『{item.taskTitle}』</span>
         </p>
-        {item.reason === "reversal" && <p>承認が取り消されたため、ポイントを差し引きました。</p>}
-        {reversedGrant && <p>この獲得は、あとで承認が取り消されました。</p>}
-        <p className="text-solid-gray-700">
+        {item.reason === "reversal" && (
+          <p className="text-sm text-ink-muted">
+            承認が取り消されたため、ポイントを差し引きました。
+          </p>
+        )}
+        {reversedGrant && (
+          <p className="text-sm text-ink-muted">この獲得は、あとで承認が取り消されました。</p>
+        )}
+        <p className="text-xs text-ink-muted">
           <time dateTime={item.createdAt}>{formatDateTime(item.createdAt)}</time>
         </p>
       </div>
       <p
-        className={`text-std-18B-160 ${
-          reversedGrant ? "text-solid-gray-700 line-through" : "text-solid-gray-900"
+        className={`shrink-0 font-num text-lg font-semibold ${
+          reversedGrant ? "text-ink-muted line-through" : "text-ink"
         }`}
       >
         {formatSignedPoints(item.points)}

@@ -1,85 +1,116 @@
-import { type HealthResponse, healthResponseSchema } from "@app/shared";
-import { useState } from "react";
-import { client } from "../api";
+import { type MySummaryResponse, mySummaryResponseSchema } from "@app/shared";
+import { client, responseError } from "../api";
 import { useMe } from "../auth";
 import { Button, ButtonLink } from "../components/Button";
-import { Card } from "../components/Card";
-import { Notice } from "../components/Notice";
+import { Loading } from "../components/LoadState";
 import { PageTitle } from "../components/PageTitle";
+import { WeekRankingPanel } from "../components/WeekRankingPanel";
+import { displayName } from "../format";
+import { useLoad } from "../useLoad";
 import { TimelineSection } from "./TimelineSection";
 
-type Health =
-  | { status: "idle" }
-  | { status: "loading" }
-  | { status: "ok"; data: HealthResponse }
-  | { status: "error"; message: string };
+// メンバー画面のホーム。ログインした全員（運営も含む）が使う。
+// 上にあいさつと自分の数字（今週・累計のポイント、参加中・承認待ちの件数）、下にみんなの獲得と今週のランキングを出す。
 
-// メンバー画面のホーム。ログインした全員（運営も含む）が使う。みんなの獲得（タイムライン）を出す。
-export function MemberHomePage() {
+async function fetchSummary(): Promise<MySummaryResponse> {
+  const res = await client.api.me.summary.$get();
+  if (!res.ok) throw responseError(res.status);
+  return mySummaryResponseSchema.parse(await res.json());
+}
+
+/** あいさつの帯に並べる数字 1 つ */
+function Stat({ label, value, unit }: { label: string; value: number; unit: string }) {
+  return (
+    <div className="rounded-2xl bg-white px-4 py-3">
+      <dt className="text-xs font-bold text-ink-muted">{label}</dt>
+      <dd className="font-num text-2xl font-semibold">
+        {value}
+        <span className="ml-0.5 text-sm">{unit}</span>
+      </dd>
+    </div>
+  );
+}
+
+/** あいさつと自分の数字。数字を読み込めなくても、あいさつとタスクへの入口は出す */
+function Greeting() {
   const me = useMe();
-  const [health, setHealth] = useState<Health>({ status: "idle" });
-
-  async function checkHealth() {
-    // 確認中にもう一度押されても、重ねて実行しない
-    if (health.status === "loading") return;
-    setHealth({ status: "loading" });
-    try {
-      const res = await client.api.health.$post();
-      if (!res.ok) throw new Error(`API が ${res.status} を返しました`);
-      setHealth({ status: "ok", data: healthResponseSchema.parse(await res.json()) });
-    } catch (e) {
-      setHealth({ status: "error", message: e instanceof Error ? e.message : String(e) });
-    }
-  }
+  const summary = useLoad(fetchSummary);
+  const data = summary.state.status === "ok" ? summary.state.data : null;
+  const name = displayName(me);
 
   return (
-    <>
-      <PageTitle title="ホーム">ようこそ、{me.name ?? me.githubUsername} さん。</PageTitle>
-
-      {/* 運営の人にだけ出す。本当の権限チェックは API 側で行っている */}
-      {me.isAdmin && (
+    <section
+      aria-label="あいさつ"
+      className="flex flex-col gap-5 rounded-[2rem] bg-pink-100 p-5 sm:p-7 lg:flex-row lg:items-center lg:justify-between"
+    >
+      <div className="flex min-w-0 flex-col gap-3">
         <div>
-          <ButtonLink to="/admin/tasks/new">タスク作成</ButtonLink>
+          <p className="text-sm font-bold text-pink-800">おかえりなさい</p>
+          <p className="mt-1 text-xl font-black break-all sm:text-2xl">
+            {name} さん
+            {data && data.weekRank !== null && `、今週は ${data.weekRank}位 です`}
+          </p>
+          <p className="mt-1 text-sm break-all text-ink-muted">
+            <span className="sr-only">GitHub のユーザー名 </span>@{me.githubUsername}
+            <span aria-hidden="true">・</span>
+            <span className="sr-only">権限 </span>
+            {me.isAdmin ? "運営" : "メンバー"}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <ButtonLink to="/tasks" size="sm">
+            タスクを見る
+          </ButtonLink>
+          {/* 運営の人にだけ出す。本当の権限チェックは API 側で行っている */}
+          {me.isAdmin && (
+            <ButtonLink to="/admin/tasks/new" variant="outline" size="sm">
+              タスク作成
+            </ButtonLink>
+          )}
+        </div>
+      </div>
+
+      {summary.state.status === "loading" && <Loading />}
+      {summary.state.status === "error" && (
+        <div className="flex flex-wrap items-center gap-2 text-sm text-ink-muted">
+          <p>あなたのポイントを読み込めませんでした。</p>
+          <Button variant="text" size="sm" onClick={summary.retry}>
+            もう一度読み込む
+          </Button>
         </div>
       )}
-
-      <Card title="タスク">
-        <p>タスクに取り組んで、ポイントを貯めましょう。</p>
-        <ButtonLink to="/tasks" variant="outline">
-          タスクを見る
-        </ButtonLink>
-      </Card>
-
-      <Card title="アカウント">
-        {/* 狭い画面では縦に並べる。長い名前は枠の中で折り返す */}
-        <dl className="grid w-full grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-[auto_minmax(0,1fr)]">
-          <dt className="text-std-16B-170">GitHub のユーザー名</dt>
-          <dd className="min-w-0 break-all">@{me.githubUsername}</dd>
-          <dt className="text-std-16B-170">権限</dt>
-          <dd>{me.isAdmin ? "運営" : "メンバー"}</dd>
+      {data && (
+        <dl
+          aria-label="あなたの数字"
+          className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:w-[28rem] lg:shrink-0"
+        >
+          <Stat label="今週" value={data.weekPoints} unit="pt" />
+          <Stat label="累計" value={data.totalPoints} unit="pt" />
+          <Stat
+            label="参加中"
+            value={data.activeTasks.filter((task) => task.status === "in_progress").length}
+            unit="件"
+          />
+          <Stat
+            label="承認待ち"
+            value={data.activeTasks.filter((task) => task.status === "submitted").length}
+            unit="件"
+          />
         </dl>
-      </Card>
+      )}
+    </section>
+  );
+}
 
-      <TimelineSection />
-
-      {/* 雛形の確認用。本物の機能ができたら消してよい */}
-      <Card title="DB との接続（確認用）">
-        <p>ボタンを押すと、API 経由で DB に 1 行書き込み、件数を読み出します。</p>
-        <Button variant="outline" onClick={checkHealth}>
-          接続を確認する
-        </Button>
-        {health.status === "loading" && <p role="status">確認中…</p>}
-        {health.status === "ok" && (
-          <Notice kind="success" title="つながっています">
-            これまでの確認回数: {health.data.count} 回（{health.data.checkedAt}）
-          </Notice>
-        )}
-        {health.status === "error" && (
-          <Notice kind="error" title="接続できませんでした">
-            {health.message}
-          </Notice>
-        )}
-      </Card>
+export function MemberHomePage() {
+  return (
+    <>
+      <PageTitle title="ホーム" hidden />
+      <Greeting />
+      <div className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1fr)_18rem] lg:items-start">
+        <TimelineSection />
+        <WeekRankingPanel />
+      </div>
     </>
   );
 }

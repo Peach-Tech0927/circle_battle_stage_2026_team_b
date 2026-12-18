@@ -1,4 +1,5 @@
 import type { ClosedReason, MemberTask, ProgressStatus, TaskType } from "@app/shared";
+import type { BadgeTone } from "./components/Badge";
 import { formatDateTime } from "./format";
 
 // タスクの一覧・詳細で共通に使う、タスク固有の言葉の決まり。日時やポイントの書き方は format.ts のものを使う。
@@ -22,9 +23,12 @@ export function closesAtLabel(task: Pick<MemberTask, "closesAt">): string {
   return task.closesAt === null ? "なし" : formatDateTime(task.closesAt);
 }
 
-/** 募集の状態のラベルの色。募集中だけを目立たせる */
-export function recruitmentTone(task: Pick<MemberTask, "closedReasons">): "key" | "neutral" {
-  return task.closedReasons.length === 0 ? "key" : "neutral";
+/** 募集の状態のラベルの色。募集中は緑、満員は橙、募集終了は灰色（言葉は recruitmentLabel と同じ決まり） */
+export function recruitmentTone(task: Pick<MemberTask, "closedReasons">): BadgeTone {
+  const label = recruitmentLabel(task);
+  if (label === "募集中") return "success";
+  if (label === "満員") return "full";
+  return "neutral";
 }
 
 /** 進捗の状態の名前 */
@@ -40,9 +44,18 @@ export function myStatusLabel(myProgress: MemberTask["myProgress"]): string {
   return myProgress === null ? "未参加" : progressStatusLabels[myProgress.status];
 }
 
-/** 自分の状態のラベルの色。マイページと同じく、承認待ちを目立たせる */
-export function myStatusTone(myProgress: MemberTask["myProgress"]): "key" | "neutral" {
-  return myProgress?.status === "submitted" ? "key" : "neutral";
+/** 自分の状態のラベルの色。承認待ちは黄、参加中は線、完了は緑、未参加は灰色 */
+export function myStatusTone(myProgress: MemberTask["myProgress"]): BadgeTone {
+  switch (myProgress?.status) {
+    case "submitted":
+      return "waiting";
+    case "in_progress":
+      return "outline";
+    case "completed":
+      return "success";
+    default:
+      return "neutral";
+  }
 }
 
 /** 参加のボタンの文言。成長タスクは「挑戦する」 */
