@@ -1,8 +1,8 @@
 import type { UserProfileResponse } from "@app/shared";
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, test } from "vitest";
-import { callsTo, me, mockApi, publicUser, renderApp } from "../../test/fake-api";
+import { expect, test, vi } from "vitest";
+import { callsTo, deferred, me, mockApi, publicUser, renderApp } from "../../test/fake-api";
 
 function profile(fields: Partial<UserProfileResponse> = {}): UserProfileResponse {
   return {
@@ -92,4 +92,72 @@ test("履歴の「もっと見る」は、そのユーザーの history に next
   expect(
     callsTo(fetchMock, "/api/users/u1/history").map((url) => url.searchParams.get("cursor")),
   ).toEqual(["cursor-1"]);
+});
+
+test("別のユーザーへ移ったあとに、前のユーザーの応答が遅れて届いても混ざらない", async () => {
+  const first = deferred<Response>();
+  mockApi({
+    "GET /api/users/u1": () => first.promise,
+    "GET /api/users/u2": () =>
+      Response.json(
+        profile({ user: publicUser("u2", "ぼたん"), history: { items: [], nextCursor: null } }),
+      ),
+  });
+  const { navigate } = renderApp("/users/u1");
+
+  navigate("/users/u2");
+  expect(
+    await screen.findByRole("heading", { name: "ぼたん さんのページ", level: 1 }),
+  ).toBeTruthy();
+
+  first.resolve(Response.json(profile()));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(screen.getByRole("heading", { name: "ぼたん さんのページ", level: 1 })).toBeTruthy();
+  expect(screen.queryByText("『README を書く』をクリア")).toBeNull();
+});
+
+test("前のユーザーの「もっと見る」の応答が、移ったあとに届いても、新しいユーザーの履歴に足さない", async () => {
+  const errors = vi.spyOn(console, "error");
+  const more = deferred<Response>();
+  mockApi({
+    "GET /api/users/u1": () =>
+      Response.json(profile({ history: { ...profile().history, nextCursor: "cursor-1" } })),
+    "GET /api/users/u1/history": () => more.promise,
+    "GET /api/users/u2": () =>
+      Response.json(
+        profile({
+          user: publicUser("u2", "ぼたん"),
+          history: {
+            items: [
+              {
+                id: "x1",
+                taskTitle: "写真を撮る",
+                points: 5,
+                createdAt: "2026-12-18T09:30:00.000Z",
+              },
+            ],
+            nextCursor: null,
+          },
+        }),
+      ),
+  });
+  const { navigate } = renderApp("/users/u1");
+
+  await userEvent.click(await screen.findByRole("button", { name: "もっと見る" }));
+  navigate("/users/u2");
+  expect(await screen.findByText("『写真を撮る』をクリア")).toBeTruthy();
+
+  more.resolve(
+    Response.json({
+      items: [
+        { id: "e0", taskTitle: "古いタスク", points: 5, createdAt: "2026-12-17T09:30:00.000Z" },
+      ],
+      nextCursor: null,
+    }),
+  );
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const rows = within(screen.getByRole("list", { name: "獲得履歴" })).getAllByRole("listitem");
+  expect(rows).toHaveLength(1);
+  expect(screen.queryByText(/古いタスク/)).toBeNull();
+  expect(errors).not.toHaveBeenCalled();
 });

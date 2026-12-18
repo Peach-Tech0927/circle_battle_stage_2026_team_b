@@ -156,3 +156,44 @@ test("読み込めなかったら、エラーとやり直しのボタンを出�
   await userEvent.click(screen.getByRole("button", { name: "もう一度読み込む" }));
   expect(await screen.findByRole("list", { name: "みんなの獲得" })).toBeTruthy();
 });
+
+test("画面を離れたあとに応答が届いても、警告や例外を出さない", async () => {
+  const errors = vi.spyOn(console, "error");
+  const warns = vi.spyOn(console, "warn");
+  const firstPage = deferred<Response>();
+  const nextPage = deferred<Response>();
+  mockApi({
+    "GET /api/timeline": (url) =>
+      url.searchParams.has("cursor") ? nextPage.promise : firstPage.promise,
+  });
+
+  // 最初の読み込みを待っているあいだに離れる
+  const first = render(
+    <MemoryRouter>
+      <TimelineSection />
+    </MemoryRouter>,
+  );
+  first.unmount();
+  firstPage.resolve(Response.json({ items: [item("1")], nextCursor: "cursor-1" }));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  // 「もっと見る」の応答を待っているあいだに離れる
+  const firstAgain = deferred<Response>();
+  mockApi({
+    "GET /api/timeline": (url) =>
+      url.searchParams.has("cursor") ? nextPage.promise : firstAgain.promise,
+  });
+  const second = render(
+    <MemoryRouter>
+      <TimelineSection />
+    </MemoryRouter>,
+  );
+  firstAgain.resolve(Response.json({ items: [item("1")], nextCursor: "cursor-1" }));
+  await userEvent.click(await screen.findByRole("button", { name: "もっと見る" }));
+  second.unmount();
+  nextPage.resolve(Response.json({ items: [item("2")], nextCursor: null }));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  expect(errors).not.toHaveBeenCalled();
+  expect(warns).not.toHaveBeenCalled();
+});

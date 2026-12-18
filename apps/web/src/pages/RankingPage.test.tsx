@@ -2,7 +2,7 @@ import type { RankingPeriod, RankingResponse, RisingResponse } from "@app/shared
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
-import { callsTo, me, mockApi, publicUser, renderApp } from "../../test/fake-api";
+import { callsTo, deferred, me, mockApi, publicUser, renderApp } from "../../test/fake-api";
 
 // 日本時間の 2026-12-14（月）0:00 〜 2026-12-21（月）0:00 の手前
 const week = { weekStart: "2026-12-13T15:00:00.000Z", nextWeekStart: "2026-12-20T15:00:00.000Z" };
@@ -153,3 +153,38 @@ test("急上昇を読み込めなくても、ランキングは出す", async ()
   expect(await screen.findByText("急上昇を読み込めませんでした")).toBeTruthy();
   expect(await screen.findByRole("list", { name: "今週のランキング" })).toBeTruthy();
 });
+
+test.each([
+  ["成功", () => Response.json(ranking("week", [], { rank: null, points: 0 }))],
+  ["失敗", () => new Response(null, { status: 500 })],
+])(
+  "期間を切り替えたあとに、前の期間の応答（%s）が遅れて届いても、表示は新しい期間のまま",
+  async (_, late) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const week = deferred<Response>();
+    mockApi({
+      "GET /api/ranking": (url) =>
+        url.searchParams.get("period") === "week"
+          ? week.promise
+          : Response.json(
+              ranking("total", [{ rank: 1, user: publicUser("a", "あおい"), points: 500 }], {
+                rank: null,
+                points: 0,
+              }),
+            ),
+      "GET /api/ranking/rising": () => Response.json(noRising),
+    });
+    renderApp("/ranking");
+
+    await userEvent.click(await screen.findByRole("link", { name: "累計" }));
+    expect(await screen.findByRole("list", { name: "累計のランキング" })).toBeTruthy();
+
+    week.resolve(late());
+    // 古い応答の処理が終わるのを待ってから確かめる
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.getByRole("list", { name: "累計のランキング" })).toBeTruthy();
+    expect(screen.getByText("500pt")).toBeTruthy();
+    expect(screen.queryByText("ランキングを読み込めませんでした")).toBeNull();
+    expect(screen.queryByText("今週はまだ、ポイントを獲得した人がいません。")).toBeNull();
+  },
+);
