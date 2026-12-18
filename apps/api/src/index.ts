@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
+import { secureHeaders } from "hono/secure-headers";
 import { authRoutes } from "./auth/routes";
 import { loadUser, requireAdmin, sameOriginOnly } from "./auth/session";
 import type { AppEnv } from "./env";
@@ -38,6 +39,17 @@ const api = new Hono<AppEnv>()
   .route("/me", meRoutes)
   .route("/users", userRoutes);
 
+/**
+ * /api の応答に付けるセキュリティヘッダー。API は JSON とリダイレクトしか返さないので、CSP は何も読み込ませない形にする。
+ * 画面（HTML）と静的ファイルのヘッダーは apps/web/public/_headers で付ける
+ */
+const apiSecureHeaders = secureHeaders({
+  contentSecurityPolicy: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] },
+  xFrameOptions: "DENY",
+  // 画面（_headers）と同じにする
+  referrerPolicy: "strict-origin-when-cross-origin",
+});
+
 export const app = new Hono<AppEnv>()
   .onError((error, c) => {
     if (error instanceof HTTPException) {
@@ -50,6 +62,8 @@ export const app = new Hono<AppEnv>()
     console.error(error);
     return c.json({ ok: false, error: "internal_server_error" }, 500);
   })
+  // エラーや 404 の応答にも付けるよう、ルートより先に登録する
+  .use("/api/*", apiSecureHeaders)
   .route("/api", api)
   // /api 以下の知らないパスは、HTML ではなく JSON の 404 を返す
   .all("/api/*", (c) => c.json({ ok: false, error: "not_found" }, 404));

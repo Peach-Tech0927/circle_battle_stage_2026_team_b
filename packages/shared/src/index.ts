@@ -1,5 +1,9 @@
 import { z } from "zod";
 
+// zod は、速く検証するために new Function が使えるかを試す。画面の CSP（apps/web/public/_headers）は
+// eval を許していないので、試すたびにブラウザが CSP 違反として報告する。試さずに eval なしで検証させる
+z.config({ jitless: true });
+
 /**
  * 画面に出すアプリ名。変えるときはここだけ直す。
  * （Cloudflare 側のリソース名やパッケージ名には使っていない）
