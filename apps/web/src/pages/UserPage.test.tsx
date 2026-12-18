@@ -1,5 +1,5 @@
 import type { UserProfileResponse } from "@app/shared";
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { callsTo, deferred, me, mockApi, publicUser, renderApp } from "../../test/fake-api";
@@ -87,7 +87,7 @@ test("アプリの中で、いないユーザーのページへ移ったら、�
 
   navigate(`/users/${NOBODY}`);
   const heading = await screen.findByRole("heading", { name: "ユーザーが見つかりません" });
-  expect(document.activeElement).toBe(heading);
+  await waitFor(() => expect(document.activeElement).toBe(heading));
 });
 
 test("自分の ID のときは、マイページへの案内を出す", async () => {
@@ -127,7 +127,9 @@ test("履歴の「もっと見る」は、そのユーザーの history に next
   ).toEqual(["cursor-1"]);
   // 最後のページを読んでボタンが消えたら、読み切ったことを出し、フォーカスを body に落とさずそこへ移す
   expect(screen.queryByRole("button", { name: "もっと見る" })).toBeNull();
-  expect(document.activeElement).toBe(screen.getByText("すべて表示しました。"));
+  await waitFor(() =>
+    expect(document.activeElement).toBe(screen.getByText("すべて表示しました。")),
+  );
 });
 
 test("最初から続きがない履歴では、「すべて表示しました。」は出さない", async () => {

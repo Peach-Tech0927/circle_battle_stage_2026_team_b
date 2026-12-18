@@ -1,5 +1,5 @@
 import type { MemberTask } from "@app/shared";
-import { act, screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import { type Handler, deferred, me, renderApp } from "../../test/fake-api";
@@ -183,7 +183,7 @@ describe("操作", () => {
     expect(await screen.findByText("参加しました")).toBeTruthy();
     expect(await screen.findByRole("button", { name: "判定をお願いする" })).toBeTruthy();
     // 押した「やります」は消えるので、フォーカスは body に落とさず結果の表示へ移す
-    expect(document.activeElement?.textContent).toContain("参加しました");
+    await waitFor(() => expect(document.activeElement?.textContent).toContain("参加しました"));
     expect(callsOf(fetchMock)).toEqual([
       `GET /api/tasks/${T1}`,
       `POST /api/tasks/${T1}/participation`,
@@ -279,7 +279,7 @@ describe("操作", () => {
     expect(await screen.findByText("辞退しました")).toBeTruthy();
     expect(await screen.findByRole("button", { name: "やります" })).toBeTruthy();
     // 確認も「辞退する」も消えるので、フォーカスは結果の表示へ移す
-    expect(document.activeElement?.textContent).toContain("辞退しました");
+    await waitFor(() => expect(document.activeElement?.textContent).toContain("辞退しました"));
     expect(callsOf(fetchMock)).toEqual([
       `GET /api/tasks/${T1}`,
       `DELETE /api/tasks/${T1}/participation`,

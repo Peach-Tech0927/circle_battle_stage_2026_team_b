@@ -235,7 +235,7 @@ test("非承認は行の中に確認を出し、やめると API を呼ばず、
   const notice = await screen.findByRole("status");
   expect(notice.textContent).toContain("非承認にしました");
   // 押した行は消えるので、フォーカスは結果の表示に移す
-  expect(notice.parentElement).toBe(document.activeElement);
+  await waitFor(() => expect(notice.parentElement).toBe(document.activeElement));
   expect(calls.filter((c) => c.startsWith("POST"))).toEqual(["POST /api/admin/progress/p1/reject"]);
   await waitFor(() => expect(screen.queryByText("桃 花子")).toBeNull());
 });
@@ -424,6 +424,6 @@ test("操作で 401 が返ったら、ログインし直す案内を出してそ
   const alert = await screen.findByRole("alert");
   expect(alert.textContent).toContain("ログインの期限が切れました");
   const relogin = screen.getByRole("button", { name: "ログインし直す" });
-  expect(document.activeElement?.contains(relogin)).toBe(true);
+  await waitFor(() => expect(document.activeElement?.contains(relogin)).toBe(true));
   expect(countOf("GET /api/admin/submissions")).toBe(1);
 });

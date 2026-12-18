@@ -267,7 +267,7 @@ describe("エラーの要約とフォーカス", () => {
     await userEvent.click(screen.getByRole("button", { name: "投稿" }));
 
     const alert = await screen.findByRole("alert");
-    expect(alert.parentElement).toBe(document.activeElement);
+    await waitFor(() => expect(alert.parentElement).toBe(document.activeElement));
     expect(
       within(alert).getByRole("link", { name: "締め切りは現在より後の日時にしてください" }),
     ).toBeTruthy();
@@ -386,7 +386,7 @@ describe("成功したとき", () => {
 
     const status = await screen.findByRole("status");
     expect(status.textContent).toContain("タスクを作成しました");
-    expect(status.parentElement).toBe(document.activeElement);
+    await waitFor(() => expect(status.parentElement).toBe(document.activeElement));
     expect(
       within(status).getByRole("link", { name: "作成したタスクを見る" }).getAttribute("href"),
     ).toBe("/tasks/task-1");
