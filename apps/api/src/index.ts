@@ -48,6 +48,9 @@ const apiSecureHeaders = secureHeaders({
   xFrameOptions: "DENY",
   // 画面（_headers）と同じにする
   referrerPolicy: "strict-origin-when-cross-origin",
+  // HSTS は一度配ると長く残り、includeSubDomains は独自ドメインのサブドメインにも及ぶ。
+  // 本番のドメインが決まるまでは付けない（画面の _headers にも入れていない）
+  strictTransportSecurity: false,
 });
 
 export const app = new Hono<AppEnv>()

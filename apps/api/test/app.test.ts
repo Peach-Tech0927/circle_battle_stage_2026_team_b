@@ -28,6 +28,8 @@ describe("/api のセキュリティヘッダー", () => {
     expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
     expect(res.headers.get("X-Frame-Options")).toBe("DENY");
     expect(res.headers.get("Referrer-Policy")).toBe("strict-origin-when-cross-origin");
+    // 本番のドメインが決まるまで HSTS は付けない
+    expect(res.headers.get("Strict-Transport-Security")).toBeNull();
   };
 
   // 成功だけでなく、断るとき・エラーのとき・リダイレクトにも付く
