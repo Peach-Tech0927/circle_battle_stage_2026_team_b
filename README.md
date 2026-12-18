@@ -112,10 +112,10 @@ ADMIN_GITHUB_IDS=
 
 Discord のチャンネルに、Webhook で通知を送ります（#28 の 7 節）。設定しなくても、ほかの機能はそのまま動きます（未設定の通知だけ送りません）。
 
-| 変数                         | 入れるもの                              | 送るとき                                                  |
-| ---------------------------- | --------------------------------------- | --------------------------------------------------------- |
-| `DISCORD_MEMBER_WEBHOOK_URL` | メンバー向けチャンネルの Webhook の URL | 運営が承認してポイントが確定したとき                      |
-| `DISCORD_ADMIN_WEBHOOK_URL`  | 運営向けチャンネルの Webhook の URL     | 「判定をお願いする」が押されたとき（判定依頼の API 待ち） |
+| 変数                         | 入れるもの                              | 送るとき                             |
+| ---------------------------- | --------------------------------------- | ------------------------------------ |
+| `DISCORD_MEMBER_WEBHOOK_URL` | メンバー向けチャンネルの Webhook の URL | 運営が承認してポイントが確定したとき |
+| `DISCORD_ADMIN_WEBHOOK_URL`  | 運営向けチャンネルの Webhook の URL     | 「判定をお願いする」が押されたとき   |
 
 文面は次のとおりです。メンションは付けません（名前に `@everyone` などが入っていても通知は飛びません）。
 
@@ -147,13 +147,15 @@ URL は `https://discord.com/api/webhooks/（ID）/（トークン）` の形で
 | `/ranking`                          | ランキング（急上昇・今週・累計）                     | ログインした人（運営も含む）                     |
 | `/me`                               | マイページ                                           | ログインした人（運営も含む）                     |
 | `/users/:userId`                    | ほかのユーザーのページ                               | ログインした人（運営も含む）                     |
+| `/tasks`                            | タスク一覧（種類ごと）                               | ログインした人（運営も含む）                     |
+| `/tasks/:taskId`                    | タスク詳細と、参加・判定依頼・取り下げ・辞退の操作   | ログインした人（運営も含む）                     |
 | `/admin`                            | 運営画面のホーム                                     | 運営の人                                         |
 | `/admin/submissions`                | 承認待ちの一覧と最近の承認（承認・非承認・取り消し） | 運営の人                                         |
 | `/admin/tasks/:taskId/participants` | タスクごとの参加者（承認・非承認・取り消し）         | 運営の人                                         |
 | `/admin/tasks/new`                  | タスクの作成                                         | 運営の人                                         |
 
 - ログインしていない人がページを開くと、ログインページに移ります。
-- メンバー画面のヘッダーには「ランキング」「マイページ」へのリンクが出ます（運営画面では出しません）。
+- メンバー画面のヘッダーには「タスク」「ランキング」「マイページ」へのリンクが出ます（運営画面では出しません）。
 - 運営の人には、右上に「運営画面へ」「メンバー画面へ」の切り替えが出ます。運営でない人が `/admin` を開くと、メンバー画面に戻されます。
 - ページを足すときは `apps/web/src/pages/` にファイルを作り、`apps/web/src/App.tsx` の一覧に足します。
 - 運営用のページは、`App.tsx` の `<Route path="/admin" ...>` の中に足します。たとえば `/admin/tasks` なら、`<Route path="tasks" element={<AdminTasksPage />} />` を `index` の行の下に書きます。外に書くと、運営でない人にも表示されてしまいます。
@@ -218,6 +220,26 @@ URL は `https://discord.com/api/webhooks/（ID）/（トークン）` の形で
 - 承認と取り消しは、「条件付きで台帳に行を足す → 足せたときだけ進捗を変える」を 1 回の `batch()` で行います。2 人が同時に押しても、台帳に入るのは 1 行だけで、もう 1 人には 409 が返ります。
 - 承認が成功すると、メンバー向けの Discord チャンネルに通知を送ります（「Discord 通知の設定」）。
 - 判定の依頼の日時は `progress.updated_at` です。承認を取り消して承認待ちに戻った参加では、取り消した日時になります。
+
+## タスクの参加の流れ（メンバーの API）
+
+どれもログインが必要です（未ログインは 401）。運営もメンバーとして参加できます。ルートは `apps/api/src/tasks/routes.ts`、参加と状態の変更は `apps/api/src/tasks/participation.ts` にあります。
+
+| 操作                   | API                                                  | 押せる状態                         | 成功したとき                     |
+| ---------------------- | ---------------------------------------------------- | ---------------------------------- | -------------------------------- |
+| 一覧                   | `GET /api/tasks`                                     | —                                  | タスクの配列（新しい順）         |
+| 詳細                   | `GET /api/tasks/:taskId`                             | —                                  | タスク 1 件                      |
+| やります / 挑戦する    | `POST /api/tasks/:taskId/participation`              | 未参加（外れたあとも可）で、募集中 | 201。自分の進捗（`in_progress`） |
+| 判定をお願いする       | `POST /api/tasks/:taskId/participation/submission`   | 参加中                             | 自分の進捗（`submitted`）        |
+| 判定の依頼を取り下げる | `DELETE /api/tasks/:taskId/participation/submission` | 承認待ち                           | 自分の進捗（`in_progress`）      |
+| 辞退する               | `DELETE /api/tasks/:taskId/participation`            | 参加中・承認待ち                   | 自分の進捗（`released`・本人）   |
+
+- 一覧・詳細は `packages/shared` の `memberTaskSchema` の形で返します。タスクの項目に加えて、参加人数 `participantCount`（参加中・承認待ち・完了の合計）、募集の状態 `recruitmentStatus`（`open` / `closed`）とその理由 `closedReasons`（`manual` 手動で終了 / `deadline_passed` 締め切りを過ぎた / `capacity_reached` 満員）、自分の外れていない進捗 `myProgress`（参加の API が返すのと同じ形。外れたあと・未参加なら `null`）、作成者 `creator` が入ります。
+- 参加などの操作の応答は自分の進捗（`myProgressSchema`）だけです。画面は、成功したら詳細を読み直して参加人数や募集の状態を更新します。
+- 募集中かどうかは、一覧・詳細も参加の API も `closedReasonsOf`（`apps/api/src/tasks/recruitment.ts`）で決めます。参加の SQL の条件（`participation.ts`）と食い違わないことは `apps/api/test/member-tasks.test.ts` で確かめています。片方を変えたら、もう片方も合わせます。
+- 募集終了・締め切り・満員で止まるのは新しい参加だけです。参加済みの人の判定依頼・取り下げ・辞退は続けられます。
+- 判定依頼が成功すると（取り下げてから依頼し直したときも）、運営向けの Discord チャンネルに通知を送ります（「Discord 通知の設定」）。409 で状態が変わらなかったときは送りません。
+- 断るときは `{ "ok": false, "error": "…" }` を返します。404 は `not_found`。409 は `already_participating`（参加中・承認待ち。`status` つき）、`already_completed`（完了済み）、`not_recruiting`（募集していない。`closedReasons` つき）、`not_participating`（参加していない）、`invalid_transition`（いまの状態ではできない操作。`status` つき）です。
 
 ## コマンド
 
@@ -294,7 +316,7 @@ const list = await send("GET", "/api/tasks", member.cookie);
 - `loginAsMember()` と `loginAsAdmin()` は、呼ぶたびにユーザーを 1 人作ってログインした状態にし、`cookie`（そのまま Cookie ヘッダーに入れる値）と `user`（作ったユーザーの行）を返します。
 - `sendJson` は `Content-Type: application/json` を自動で付けます。自分で `request` を使って JSON を送るときは、これを忘れると 400 になります。
 - DB を直接見たいときは、`import { env } from "cloudflare:workers"` の `env.DB` を Drizzle に渡します。
-- 進捗の行は、参加の API がまだないので、`helpers.ts` の `insertProgress` で DB に直接入れて用意します。台帳の行は、承認・取り消しの API で作るほか、`insertGrant`（付与）、`insertReversal`（取り消し）で直接入れることもできます。`insertGrant` と `insertReversal` は、最後の引数で `createdAt`（日時）を指定できます。
+- 進捗の行は、メンバーの API（`/api/tasks/:taskId/participation` など）で作るほか、`helpers.ts` の `insertProgress` で DB に直接入れることもできます（完了など、メンバーの API だけでは作れない状態から始めるとき）。台帳の行は、承認・取り消しの API で作るほか、`insertGrant`（付与）、`insertReversal`（取り消し）で直接入れることもできます。`insertGrant` と `insertReversal` は、最後の引数で `createdAt`（日時）を指定できます。
 - 日時で結果が変わる API（ランキングなど）は、`points-helpers.ts` の `freezeTime` で「いま」を固定して試します。`login()` より先に呼びます（セッションの期限が「いま」から決まるため）。
 - テスト用の bindings には Discord の Webhook の URL を入れていないので、承認のテストから通知は送られません。通知を試すときは、`apps/api/test/discord-approval-notify.test.ts` のように、リクエストごとに URL を足した env を渡し、`globalThis.fetch` を `vi.spyOn` で差し替えます。本物の Discord には送らないでください。
 - テストの設定は `apps/api/vitest.config.ts` にあります。`apps/web/wrangler.jsonc` の `compatibility_date` などを変えたときは、こちらも合わせます。
@@ -305,6 +327,7 @@ const list = await send("GET", "/api/tasks", member.cookie);
 - 入力やクリックは `@testing-library/user-event` で行います。
 - `useNavigate` などを使うページは、`<MemoryRouter>` で囲んで表示します。
 - 本物の API には届かないので、API を呼ぶ処理を試すときは `fetch` を `vi.spyOn` で差し替えます。ログインが必要なページは、`apps/web/test/fake-api.tsx` の `mockApi`（「GET /api/ranking」のようにパスごとに応答を決める）と `renderApp`（ログイン済みの状態でアプリ全体を指定の URL から表示する）を使うと手早く書けます。
+- 同じ API が何度も呼ばれ、呼ばれるたびに違う応答を返したいとき（操作のあとに詳細を読み直すなど）は、`apps/web/test/tasks.ts` の `mockApiInOrder` を使います。タスクの応答の見本（`memberTask`・`myProgress`）もここにあります。
 - 見た目（色やクラス）はテストしません。設定は `apps/web/vitest.config.ts` にあります。
 
 ## フォルダ構成
