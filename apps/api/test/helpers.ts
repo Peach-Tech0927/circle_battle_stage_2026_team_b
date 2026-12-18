@@ -1,0 +1,94 @@
+import { env } from "cloudflare:workers";
+import { drizzle } from "drizzle-orm/d1";
+import { randomToken, sha256Hex } from "../src/auth/crypto";
+import { type UserRow, sessions, users } from "../src/db/schema";
+import { app } from "../src/index";
+
+// API のテストで使う道具。D1 は同じテストファイルの中で共有されるので、
+// ここで作るユーザーやタスクは、ほかのテストと値がぶつからないように毎回別の値にする。
+
+/** GitHub の数値 ID は UNIQUE なので、作るたびに 1 ずつ増やす */
+let nextGithubId = 1;
+
+export type LoggedIn = {
+  user: UserRow;
+  /** そのまま Cookie ヘッダーに入れる値（例: `session=xxxx`） */
+  cookie: string;
+};
+
+/**
+ * ユーザーを 1 人作り、ログインした状態にする。
+ * 本物のログインと同じく、Cookie には生の値、sessions.id にはその SHA-256 を入れる（src/auth/session.ts）。
+ */
+export async function login({ isAdmin = false } = {}): Promise<LoggedIn> {
+  const db = drizzle(env.DB);
+  const now = new Date().toISOString();
+  const githubId = nextGithubId++;
+  const [user] = await db
+    .insert(users)
+    .values({
+      id: crypto.randomUUID(),
+      githubId,
+      githubUsername: `${isAdmin ? "admin" : "member"}-${githubId}`,
+      name: null,
+      avatarUrl: null,
+      isAdmin,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .returning();
+  if (!user) throw new Error("テスト用のユーザーを作れませんでした");
+
+  const token = randomToken();
+  await db.insert(sessions).values({
+    id: await sha256Hex(token),
+    userId: user.id,
+    // 期限は UNIX 秒。テストの途中で切れないよう 1 時間先にする
+    expiresAt: Math.floor(Date.now() / 1000) + 60 * 60,
+    createdAt: now,
+  });
+  return { user, cookie: `session=${token}` };
+}
+
+/** メンバー（運営ではない人）としてログインする */
+export const loginAsMember = () => login({ isAdmin: false });
+
+/** 運営としてログインする */
+export const loginAsAdmin = () => login({ isAdmin: true });
+
+/**
+ * API にリクエストを送る。テスト用の D1 などが入った env を毎回渡す。
+ * Origin ヘッダーは付けない（sameOriginOnly は Origin がないリクエストを通す）。
+ * 付けて試すときは、`http://localhost` にすると同じサイトからのリクエストとして扱われる。
+ */
+export function request(path: string, init: RequestInit = {}) {
+  return app.request(path, init, env);
+}
+
+/**
+ * JSON を送る。Content-Type を付けないと、API は本文を JSON として読まず 400 になるので、ここで必ず付ける。
+ * cookie には login() が返した値を渡す。省略すると未ログインになる。
+ * headers には、Origin などほかに付けたいヘッダーを渡す。
+ */
+export function sendJson(
+  method: "POST" | "PATCH" | "PUT",
+  path: string,
+  body: unknown,
+  cookie?: string,
+  headers: Record<string, string> = {},
+) {
+  return request(path, {
+    method,
+    headers: {
+      "Content-Type": "application/json",
+      ...(cookie ? { Cookie: cookie } : {}),
+      ...headers,
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+/** JSON を送らないリクエスト（GET や DELETE）。cookie を省略すると未ログインになる */
+export function send(method: "GET" | "DELETE", path: string, cookie?: string) {
+  return request(path, { method, headers: cookie ? { Cookie: cookie } : {} });
+}

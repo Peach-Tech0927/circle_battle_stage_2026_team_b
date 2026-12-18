@@ -1,0 +1,64 @@
+import type { Task, TaskList } from "@app/shared";
+import { describe, expect, test } from "vitest";
+import { loginAsAdmin, loginAsMember, send, sendJson } from "./helpers";
+
+// メンバー用のタスク API（/api/tasks）の一覧・詳細
+
+/** 運営としてタスクを 1 件作る。一覧・詳細で読むためのデータ */
+async function createTask(title: string) {
+  const { cookie } = await loginAsAdmin();
+  const res = await sendJson(
+    "POST",
+    "/api/admin/tasks",
+    {
+      title,
+      description: "説明",
+      rewardPoints: 10,
+      status: "open",
+      capacity: null,
+      closesAt: null,
+    },
+    cookie,
+  );
+  expect(res.status).toBe(201);
+  return (await res.json()) as Task;
+}
+
+describe("GET /api/tasks（一覧）", () => {
+  test("未ログインは 401", async () => {
+    const res = await send("GET", "/api/tasks");
+    expect(res.status).toBe(401);
+  });
+
+  test("メンバーは一覧を見られる", async () => {
+    const task = await createTask("一覧に出るタスク");
+    const { cookie } = await loginAsMember();
+    const res = await send("GET", "/api/tasks", cookie);
+    expect(res.status).toBe(200);
+    // 同じファイルのほかのテストで作ったタスクも入るので、件数ではなく「含まれる」で確かめる
+    const list = (await res.json()) as TaskList;
+    expect(list).toContainEqual(task);
+  });
+});
+
+describe("GET /api/tasks/:taskId（詳細）", () => {
+  test("未ログインは 401", async () => {
+    const task = await createTask("詳細を見るタスク");
+    const res = await send("GET", `/api/tasks/${task.id}`);
+    expect(res.status).toBe(401);
+  });
+
+  test("メンバーは詳細を見られる", async () => {
+    const task = await createTask("詳細を見るタスク");
+    const { cookie } = await loginAsMember();
+    const res = await send("GET", `/api/tasks/${task.id}`, cookie);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual(task);
+  });
+
+  test("存在しないタスクは 404", async () => {
+    const { cookie } = await loginAsMember();
+    const res = await send("GET", "/api/tasks/00000000-0000-4000-8000-000000000000", cookie);
+    expect(res.status).toBe(404);
+  });
+});
