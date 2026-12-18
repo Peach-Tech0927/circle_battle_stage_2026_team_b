@@ -8,3 +8,11 @@ GITHUB_CLIENT_SECRET=
 # 運営にする人の GitHub の数値 ID（カンマ区切り）。ログインしたときに運営になる。
 # 自分の ID は https://api.github.com/users/（自分のユーザー名） の "id" で分かる
 ADMIN_GITHUB_IDS=
+
+# Discord の Webhook の URL（#28 の 7 節）。空なら、その通知は送らない。
+# URL を知っていれば誰でもそのチャンネルに投稿できるので、ここ（.dev.vars）以外に書かない。
+# 形は https://discord.com/api/webhooks/（ID）/（トークン）。作り方は README の「Discord 通知の設定」
+# メンバー向け: 承認でポイントが確定したときに送る
+DISCORD_MEMBER_WEBHOOK_URL=
+# 運営向け: 「判定をお願いする」が押されたときに送る（送る処理は判定依頼の API ができてからつなぐ）
+DISCORD_ADMIN_WEBHOOK_URL=
