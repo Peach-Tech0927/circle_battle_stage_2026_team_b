@@ -6,8 +6,11 @@ import { Notice } from "./components/Notice";
 import { AdminHomePage } from "./pages/AdminHomePage";
 import { AdminTaskNewPage } from "./pages/AdminTaskNewPage";
 import { LoginPage } from "./pages/LoginPage";
+import { MePage } from "./pages/MePage";
 import { MemberHomePage } from "./pages/MemberHomePage";
 import { NotFoundPage } from "./pages/NotFoundPage";
+import { RankingPage } from "./pages/RankingPage";
+import { UserPage } from "./pages/UserPage";
 
 // ページの一覧と、誰が開けるかの決まり。
 //   /login    … 誰でも
@@ -58,6 +61,9 @@ export function App() {
           <Route path="/login" element={<LoginPage />} />
           <Route element={<RequireUser />}>
             <Route path="/" element={<MemberHomePage />} />
+            <Route path="/ranking" element={<RankingPage />} />
+            <Route path="/me" element={<MePage />} />
+            <Route path="/users/:userId" element={<UserPage />} />
             {/* 運営用のページは、必ずこの中に足す（中に入れたものは、すべて運営チェックを通る） */}
             <Route path="/admin" element={<RequireAdmin />}>
               <Route index element={<AdminHomePage />} />

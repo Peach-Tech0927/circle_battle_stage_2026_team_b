@@ -5,7 +5,7 @@ import { useAuth } from "../auth";
 import { Button, ButtonLink, focusRing } from "./Button";
 import { Notice } from "./Notice";
 
-// 全ページ共通の枠。上にヘッダー（アプリ名、ログイン中の人、画面の切り替え、ログアウト）を置く。
+// 全ページ共通の枠。上にヘッダー（アプリ名、ページへのリンク、ログイン中の人、画面の切り替え、ログアウト）を置く。
 
 export function Layout() {
   const { me, logout } = useAuth();
@@ -13,6 +13,8 @@ export function Layout() {
   const [logoutError, setLogoutError] = useState<string | null>(null);
   // ページの出し分け（App.tsx）と同じ決まりで判定する
   const inAdmin = useMatch("/admin/*") !== null;
+  const onRanking = useMatch("/ranking") !== null;
+  const onMe = useMatch("/me") !== null;
 
   async function onLogout() {
     setLogoutError(null);
@@ -42,6 +44,28 @@ export function Layout() {
               </span>
             )}
           </div>
+
+          {/* メンバー画面の主なページへのリンク。運営画面では、運営用の操作の邪魔をしないよう出さない */}
+          {me && !inAdmin && (
+            <nav aria-label="メイン" className="flex flex-wrap items-center gap-x-2 gap-y-3">
+              <ButtonLink
+                to="/ranking"
+                variant="text"
+                size="sm"
+                aria-current={onRanking ? "page" : undefined}
+              >
+                ランキング
+              </ButtonLink>
+              <ButtonLink
+                to="/me"
+                variant="text"
+                size="sm"
+                aria-current={onMe ? "page" : undefined}
+              >
+                マイページ
+              </ButtonLink>
+            </nav>
+          )}
 
           {me && (
             <nav aria-label="アカウント" className="flex flex-wrap items-center gap-x-4 gap-y-3">
