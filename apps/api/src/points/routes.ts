@@ -8,7 +8,13 @@ import { drizzle } from "drizzle-orm/d1";
 import { Hono } from "hono";
 import { requireUser } from "../auth/session";
 import type { AppEnv } from "../env";
-import { selectRanking, selectRising, selectStanding, selectTimeline, toPage } from "./queries";
+import {
+  selectRanking,
+  selectRising,
+  selectMyPeriodPoints,
+  selectTimeline,
+  toPage,
+} from "./queries";
 import { cursorOf, validPageQuery, validQuery } from "./validate";
 import { weekRange } from "./week";
 
@@ -25,11 +31,11 @@ export const rankingRoutes = new Hono<AppEnv>()
     const db = drizzle(c.env.DB);
     const week = weekRange(new Date());
     // 一覧と本人の合計を同じ時点の台帳から読む
-    const [entries, [standing]] = await db.batch([
+    const [entries, [mine]] = await db.batch([
       selectRanking(db, period, week),
-      selectStanding(db, user.id, week),
+      selectMyPeriodPoints(db, user.id, period, week),
     ]);
-    const myPoints = (period === "week" ? standing?.weekPoints : standing?.totalPoints) ?? 0;
+    const myPoints = mine?.points ?? 0;
     // 一覧には合計 1 以上の全員が載るので、本人の順位は一覧から引ける
     const myRank = entries.find((entry) => entry.user.id === user.id)?.rank ?? null;
     const response = rankingResponseSchema.parse({

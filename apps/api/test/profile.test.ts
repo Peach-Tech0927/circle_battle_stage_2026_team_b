@@ -5,7 +5,10 @@ import type {
   UserHistoryResponse,
   UserProfileResponse,
 } from "@app/shared";
+import { env } from "cloudflare:workers";
+import { drizzle } from "drizzle-orm/d1";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { pointEntries } from "../src/db/schema";
 import {
   insertGrant,
   insertProgress,
@@ -284,6 +287,36 @@ describe("GET /api/users/:userId", () => {
     );
   });
 
+  test("合計がマイナスの人の順位は null", async () => {
+    freezeTime("2026-12-16T03:00:00.000Z");
+    const minus = await loginAsMember();
+    const viewer = await loginAsMember();
+    // 運営の修正（adjustment）で累計も今週もマイナスにする。作る API はまだないので DB に直接入れる
+    await drizzle(env.DB)
+      .insert(pointEntries)
+      .values({
+        id: crypto.randomUUID(),
+        userId: minus.user.id,
+        points: -5,
+        reason: "adjustment",
+        taskTitle: "",
+        dedupeKey: `adjust:${crypto.randomUUID()}`,
+        createdAt: "2026-12-15T00:00:00.000Z",
+      });
+    const profile = await getJson<UserProfileResponse>(
+      `/api/users/${minus.user.id}`,
+      viewer.cookie,
+    );
+    expect(profile).toMatchObject({
+      totalPoints: -5,
+      weekPoints: -5,
+      totalRank: null,
+      weekRank: null,
+    });
+    // adjustment はタスクの獲得ではないので、ほかの人の履歴には出ない
+    expect(profile.history).toEqual({ items: [], nextCursor: null });
+  });
+
   test("同じ累計の 2 人は同じ順位", async () => {
     const a = await loginAsMember();
     const b = await loginAsMember();
@@ -377,5 +410,25 @@ describe("獲得履歴のページ分け", () => {
     // 最初のページも /api/me/history で取れる
     const first = await getJson<MyHistoryResponse>("/api/me/history", member.cookie);
     expect(first).toEqual(summary.history);
+  });
+
+  test("本人の履歴: 同じ created_at の行がページの境目をまたいでも、重複も抜けもない", async () => {
+    const member = await loginAsMember();
+    const rows: { id: string; createdAt: string }[] = [];
+    // 35 行すべて同じ日時。並びと区切りは id だけで決まる
+    for (let i = 0; i < 35; i++) {
+      rows.push(await grantTo(member.user.id, 1, "2026-04-05T00:00:00.000Z"));
+    }
+    rows.sort((a, b) => (a.id < b.id ? 1 : -1));
+
+    const first = await getJson<MyHistoryResponse>("/api/me/history", member.cookie);
+    expect(first.items.map((item) => item.id)).toEqual(rows.slice(0, 30).map((r) => r.id));
+    expect(first.nextCursor).not.toBeNull();
+    const rest = await getJson<MyHistoryResponse>(
+      `/api/me/history?cursor=${encodeURIComponent(first.nextCursor ?? "")}`,
+      member.cookie,
+    );
+    expect(rest.items.map((item) => item.id)).toEqual(rows.slice(30).map((r) => r.id));
+    expect(rest.nextCursor).toBeNull();
   });
 });

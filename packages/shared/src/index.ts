@@ -217,7 +217,13 @@ export const pointCursorSchema = z
   .regex(
     /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z_[0-9A-Za-z-]{1,64}$/,
     "カーソルが正しくありません",
-  );
+  )
+  // 形が合っていても 2026-02-30 のような実在しない日時は断る。Date に直して同じ文字列に戻るかで確かめる
+  .refine((value) => {
+    const createdAt = value.slice(0, value.indexOf("_"));
+    const time = Date.parse(createdAt);
+    return !Number.isNaN(time) && new Date(time).toISOString() === createdAt;
+  }, "カーソルが正しくありません");
 
 /** 続きを取る API のクエリ。cursor を省くと最初のページ */
 export const pointPageQuerySchema = z.object({ cursor: pointCursorSchema.optional() });

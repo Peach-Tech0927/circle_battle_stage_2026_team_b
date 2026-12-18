@@ -50,6 +50,9 @@ describe("GET /api/timeline", () => {
       "2026-01-01T00:00:00Z_id",
       "2026-01-01_id",
       "2026-01-01T00:00:00.000Z_a'b",
+      // 形は合っていても実在しない日時
+      "2026-99-99T99:99:99.999Z_id",
+      "2026-02-30T00:00:00.000Z_id",
     ]) {
       const res = await send("GET", `/api/timeline?cursor=${encodeURIComponent(cursor)}`, cookie);
       expect(res.status).toBe(400);
