@@ -1,0 +1,167 @@
+import type { ClosedReason, MyProgress, ProgressStatus } from "@app/shared";
+import type { D1Database } from "@cloudflare/workers-types";
+import { closedReasonsOf } from "./recruitment";
+
+// メンバー本人の、参加・判定依頼・取り下げ・辞退（#10、仕様は #28 の「3. 完了までの流れ」）。
+//
+//   操作               いまの状態              変わったあと
+//   参加する           未参加（募集中）        in_progress
+//   判定をお願いする   in_progress             submitted
+//   判定の依頼を取り下げる submitted           in_progress
+//   辞退する           in_progress・submitted  released（理由は member）
+//
+// どの操作も「いまの状態がこれなら変える」という条件付きの 1 文で書き込む。
+// 同時に押されて 1 行も変わらなかったときは成功にせず、なぜ変わらなかったかを 409 で返す。
+// ポイントは運営の承認でだけ付く（#28）ので、ここでは台帳に触らない。
+//
+// 外れた人（released）を除くと、同じ人・同じタスクの進捗は 1 行まで（索引 progress_active_task_user_unique）。
+// なので「本人の進捗」は task_id と user_id で 1 行に決まる。
+
+/** 操作がうまくいかなかった理由。route でそのまま HTTP の応答にする */
+export type ParticipationError =
+  /** タスクがない */
+  | { error: "not_found" }
+  /** すでに参加中か承認待ち */
+  | { error: "already_participating"; status: ProgressStatus }
+  /** すでに完了している（同じタスクでポイントを得られるのは、取り消されていない付与 1 件まで） */
+  | { error: "already_completed" }
+  /** 募集していない。当てはまる理由をすべて返す */
+  | { error: "not_recruiting"; closedReasons: ClosedReason[] }
+  /** 参加していない（外れたあとも含む） */
+  | { error: "not_participating" }
+  /** いまの状態からは、その操作はできない */
+  | { error: "invalid_transition"; status: ProgressStatus };
+
+export type ParticipationResult = { ok: true; progress: MyProgress } | ParticipationError;
+
+/** D1 が返す progress の 1 行（列名は DB のまま） */
+type ProgressDbRow = {
+  id: string;
+  task_id: string;
+  status: ProgressStatus;
+  released_reason: "member" | "admin" | null;
+  created_at: string;
+  updated_at: string;
+};
+
+function toMyProgress(row: ProgressDbRow): MyProgress {
+  return {
+    id: row.id,
+    taskId: row.task_id,
+    status: row.status,
+    releasedReason: row.released_reason,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+/** 外れた人を除く参加者の数（参加中・承認待ち・完了の合計）を数える SQL。定員はこれで数える */
+const ACTIVE = "status != 'released'";
+
+/** batch の n 文目が返した行。batch は流した文の数だけ結果を返すが、型の上ではないこともあるので、ここでならす */
+function rowsOf(results: readonly { results: unknown[] }[], n: number): unknown[] {
+  return results[n]?.results ?? [];
+}
+
+/** 失敗の理由を調べるための読み取り。書き込みと同じ batch（＝同じトランザクション）で流し、書き込みの直後の状態を読む */
+function diagnose(db: D1Database, taskId: string, userId: string) {
+  return [
+    db
+      .prepare(
+        `SELECT status, capacity, closes_at,
+           (SELECT count(*) FROM progress WHERE task_id = ?1 AND ${ACTIVE}) AS participant_count
+         FROM tasks WHERE id = ?1`,
+      )
+      .bind(taskId),
+    db
+      .prepare(`SELECT status FROM progress WHERE task_id = ?1 AND user_id = ?2 AND ${ACTIVE}`)
+      .bind(taskId, userId),
+  ] as const;
+}
+
+type TaskState = {
+  status: string;
+  capacity: number | null;
+  closes_at: string | null;
+  participant_count: number;
+};
+
+/** 参加する。募集中で、まだ参加していなければ in_progress の進捗を作る。外れたあとの再参加も、新しい行を作る */
+export async function join(
+  db: D1Database,
+  taskId: string,
+  userId: string,
+  now: string,
+): Promise<ParticipationResult> {
+  const results = await db.batch([
+    // 募集中か（手動で終了していない・締め切り前・定員に空きがある）と、まだ参加していないかを、
+    // 書き込む文の条件に入れる。D1 は書き込みを 1 つずつ流すので、最後の 1 枠に 2 人が同時に来ても、入るのは 1 人だけ
+    db
+      .prepare(
+        `INSERT INTO progress (id, task_id, user_id, status, released_reason, created_at, updated_at)
+         SELECT ?1, t.id, ?2, 'in_progress', NULL, ?3, ?3
+         FROM tasks t
+         WHERE t.id = ?4
+           AND t.status = 'open'
+           AND (t.closes_at IS NULL OR t.closes_at > ?3)
+           AND (t.capacity IS NULL
+             OR (SELECT count(*) FROM progress p WHERE p.task_id = t.id AND p.${ACTIVE}) < t.capacity)
+           AND NOT EXISTS (
+             SELECT 1 FROM progress p WHERE p.task_id = t.id AND p.user_id = ?2 AND p.${ACTIVE})
+         RETURNING *`,
+      )
+      .bind(crypto.randomUUID(), userId, now, taskId),
+    ...diagnose(db, taskId, userId),
+  ]);
+
+  const row = rowsOf(results, 0)[0] as ProgressDbRow | undefined;
+  if (row) return { ok: true, progress: toMyProgress(row) };
+
+  const task = rowsOf(results, 1)[0] as TaskState | undefined;
+  if (!task) return { error: "not_found" };
+  // 参加済みなら、募集の状態より先にそれを伝える（満員のタスクに参加済みの人が押した場合など）
+  const current = (rowsOf(results, 2)[0] as { status: ProgressStatus } | undefined)?.status;
+  if (current === "completed") return { error: "already_completed" };
+  if (current) return { error: "already_participating", status: current };
+  return {
+    error: "not_recruiting",
+    closedReasons: closedReasonsOf(
+      { status: task.status, capacity: task.capacity, closesAt: task.closes_at },
+      task.participant_count,
+      now,
+    ),
+  };
+}
+
+/**
+ * 本人の進捗の状態を from から to に変える。判定依頼・取り下げ・辞退で使う。
+ * 募集の状態は見ない（募集終了後も、参加済みの人の操作は続けられる。#28）
+ */
+export async function transition(
+  db: D1Database,
+  taskId: string,
+  userId: string,
+  from: readonly ProgressStatus[],
+  to: { status: ProgressStatus; releasedReason: "member" | null },
+  now: string,
+): Promise<ParticipationResult> {
+  const fromList = from.map((_, i) => `?${i + 6}`).join(", ");
+  const results = await db.batch([
+    db
+      .prepare(
+        `UPDATE progress SET status = ?1, released_reason = ?2, updated_at = ?3
+         WHERE task_id = ?4 AND user_id = ?5 AND status IN (${fromList})
+         RETURNING *`,
+      )
+      .bind(to.status, to.releasedReason, now, taskId, userId, ...from),
+    ...diagnose(db, taskId, userId),
+  ]);
+
+  const row = rowsOf(results, 0)[0] as ProgressDbRow | undefined;
+  if (row) return { ok: true, progress: toMyProgress(row) };
+
+  if (rowsOf(results, 1).length === 0) return { error: "not_found" };
+  const current = (rowsOf(results, 2)[0] as { status: ProgressStatus } | undefined)?.status;
+  if (!current) return { error: "not_participating" };
+  return { error: "invalid_transition", status: current };
+}

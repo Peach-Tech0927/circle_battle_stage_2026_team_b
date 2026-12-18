@@ -109,6 +109,30 @@ export const PROGRESS_RELEASED_REASONS = ["member", "admin"] as const;
  */
 export const POINT_ENTRY_REASONS = ["task", "reversal", "adjustment"] as const;
 
+export const progressStatusSchema = z.enum(PROGRESS_STATUSES);
+export type ProgressStatus = z.infer<typeof progressStatusSchema>;
+
+/**
+ * 新しく参加できない理由。manual は運営が手動で終了した、deadline_passed は締め切りを過ぎた、
+ * capacity_reached は定員に達した。当てはまるものをすべて返す
+ */
+export const CLOSED_REASONS = ["manual", "deadline_passed", "capacity_reached"] as const;
+export type ClosedReason = (typeof CLOSED_REASONS)[number];
+
+/** 参加・判定依頼・取り下げの API が返す、自分の進捗 */
+export const myProgressSchema = z.object({
+  id: z.string(),
+  taskId: z.string(),
+  status: progressStatusSchema,
+  /** 外れた理由。released のときだけ入る */
+  releasedReason: z.enum(PROGRESS_RELEASED_REASONS).nullable(),
+  /** 参加した日時（ISO 8601, UTC、ミリ秒付き） */
+  createdAt: z.string(),
+  /** 状態が最後に変わった日時（ISO 8601, UTC、ミリ秒付き） */
+  updatedAt: z.string(),
+});
+export type MyProgress = z.infer<typeof myProgressSchema>;
+
 /** APIで返すタスク1件のデータ */
 export const taskSchema = z.object({
   id: z.string(),
