@@ -13,6 +13,7 @@ export function ConfirmAction({
   question,
   detail,
   confirmLabel,
+  cancelLabel = "やめる",
   opener,
   busy = false,
   size = "sm",
@@ -22,6 +23,8 @@ export function ConfirmAction({
   question: string;
   detail?: ReactNode;
   confirmLabel: string;
+  /** やめるボタンの文。既定は「やめる」 */
+  cancelLabel?: string;
   /** 確認を開いたボタン。やめたときにフォーカスを戻す。確認のあいだも画面に残しておくこと */
   opener: HTMLElement | null;
   /** 応答を待っているあいだは確定のボタンを押せない見た目にする。送信の二重防止は呼び出し側で行う */
@@ -65,7 +68,7 @@ export function ConfirmAction({
           {confirmLabel}
         </Button>
         <Button variant="text" size={size} onClick={cancel}>
-          やめる
+          {cancelLabel}
         </Button>
       </div>
     </div>
