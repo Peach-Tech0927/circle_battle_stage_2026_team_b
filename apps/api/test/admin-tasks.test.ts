@@ -19,13 +19,17 @@ import { isForeignKeyError } from "../src/tasks/admin-routes";
 
 // 運営用のタスク API（/api/admin/tasks）の作成・編集・削除
 
+const DAY = 24 * 60 * 60 * 1000;
+/** いまから days 日後（UTC のミリ秒付き ISO 8601）。締め切りは作成時にいまより後でないと断られるので、いまからの相対で作る */
+const daysLater = (days: number) => new Date(Date.now() + days * DAY).toISOString();
+
 const validInput = {
   title: "部室の掃除",
   description: "机と床をきれいにする",
   rewardPoints: 100,
   status: "open",
   capacity: 3,
-  closesAt: "2026-12-31T09:00:00.000Z",
+  closesAt: daysLater(7),
   type: "contribution",
 };
 
@@ -102,7 +106,7 @@ describe("POST /api/admin/tasks（作成）", () => {
 
   test.each([
     ["定員", { capacity: 3 }, "capacity"],
-    ["締め切り", { closesAt: "2026-12-31T09:00:00.000Z" }, "closesAt"],
+    ["締め切り", { closesAt: daysLater(7) }, "closesAt"],
   ])("成長タスクに%sを付けると 400 で、どの項目かが返る", async (_, override, path) => {
     const { cookie } = await loginAsAdmin();
     const res = await sendJson("POST", "/api/admin/tasks", { ...growthInput, ...override }, cookie);
@@ -110,6 +114,109 @@ describe("POST /api/admin/tasks（作成）", () => {
     const body = (await res.json()) as { error: string; issues: { path: string[] }[] };
     expect(body.error).toBe("invalid_input");
     expect(body.issues.map((issue) => issue.path[0])).toEqual([path]);
+  });
+
+  test.each([
+    ["いまより前", () => new Date(Date.now() - DAY).toISOString()],
+    ["2000 年 1 月 1 日", () => "2000-01-01T00:00:00.000Z"],
+  ])("締め切りが%sなら 400 で、締め切りのエラーが返り、タスクは作られない", async (_, closesAt) => {
+    const { cookie } = await loginAsAdmin();
+    const title = `過去の締め切り ${crypto.randomUUID()}`;
+    const res = await sendJson(
+      "POST",
+      "/api/admin/tasks",
+      { ...validInput, title, closesAt: closesAt() },
+      cookie,
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      ok: false,
+      error: "invalid_input",
+      issues: [
+        {
+          code: "custom",
+          path: ["closesAt"],
+          message: "締め切りは現在より後の日時にしてください",
+        },
+      ],
+    });
+    const row = await env.DB.prepare("SELECT id FROM tasks WHERE title = ?").bind(title).first();
+    expect(row).toBeNull();
+  });
+
+  test("締め切りの年が 2000 年より前なら 400", async () => {
+    const { cookie } = await loginAsAdmin();
+    const res = await sendJson(
+      "POST",
+      "/api/admin/tasks",
+      { ...validInput, closesAt: "0000-01-01T00:00:00.000Z" },
+      cookie,
+    );
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { issues: { path: string[]; message: string }[] };
+    expect(body.issues).toEqual([
+      expect.objectContaining({
+        path: ["closesAt"],
+        message: "締め切り日時は2000年以降にしてください",
+      }),
+    ]);
+  });
+
+  test("タイトル・説明は前後の空白を取り、NFC に正規化して保存する", async () => {
+    const { cookie } = await loginAsAdmin();
+    const task = await createTask(cookie, {
+      ...validInput,
+      title: "  Cafe\u0301の掃除\u3000",
+      description: "1. 机\r\n2. 床",
+    });
+    expect(task).toMatchObject({ title: "Caf\u00e9の掃除", description: "1. 机\n2. 床" });
+    const row = await env.DB.prepare("SELECT title, description FROM tasks WHERE id = ?")
+      .bind(task.id)
+      .first();
+    expect(row).toEqual({ title: "Caf\u00e9の掃除", description: "1. 机\n2. 床" });
+  });
+
+  test.each([
+    ["Content-Type なし", undefined],
+    ["text/plain", "text/plain"],
+    ["application/x-www-form-urlencoded", "application/x-www-form-urlencoded"],
+  ])("本文が JSON でない（%s）なら 415 で、タスクは作られない", async (_, contentType) => {
+    const { cookie } = await loginAsAdmin();
+    const title = `415 ${crypto.randomUUID()}`;
+    const res = await request("/api/admin/tasks", {
+      method: "POST",
+      headers: { Cookie: cookie, ...(contentType ? { "Content-Type": contentType } : {}) },
+      body: JSON.stringify({ ...validInput, title }),
+    });
+    expect(res.status).toBe(415);
+    expect(await res.json()).toEqual({ ok: false, error: "unsupported_media_type" });
+    const row = await env.DB.prepare("SELECT id FROM tasks WHERE title = ?").bind(title).first();
+    expect(row).toBeNull();
+  });
+
+  test("Content-Type に charset が付いていても JSON として受け付ける", async () => {
+    const { cookie } = await loginAsAdmin();
+    const res = await request("/api/admin/tasks", {
+      method: "POST",
+      headers: { Cookie: cookie, "Content-Type": "application/json; charset=utf-8" },
+      body: JSON.stringify(validInput),
+    });
+    expect(res.status).toBe(201);
+  });
+
+  test("Content-Type が違っても、未ログインは 401・メンバーは 403 が先に返る", async () => {
+    const member = await loginAsMember();
+    for (const [cookie, status] of [
+      [undefined, 401],
+      [member.cookie, 403],
+    ] as const) {
+      const res = await request("/api/admin/tasks", {
+        method: "POST",
+        headers: { "Content-Type": "text/plain", ...(cookie ? { Cookie: cookie } : {}) },
+        body: JSON.stringify(validInput),
+      });
+      expect(res.status).toBe(status);
+    }
   });
 
   test("JSON として読めない本文は 400", async () => {
@@ -291,12 +398,8 @@ describe("PATCH /api/admin/tasks/:taskId（編集）", () => {
 
   test.each([
     ["定員", { capacity: 3 }, ["capacity"]],
-    ["締め切り", { closesAt: "2026-12-31T09:00:00.000Z" }, ["closesAt"]],
-    [
-      "定員と締め切り",
-      { capacity: 3, closesAt: "2026-12-31T09:00:00.000Z" },
-      ["capacity", "closesAt"],
-    ],
+    ["締め切り", { closesAt: daysLater(7) }, ["closesAt"]],
+    ["定員と締め切り", { capacity: 3, closesAt: daysLater(7) }, ["capacity", "closesAt"]],
   ])("成長タスクに%sを入れると 400 で、タスクは変わらない", async (_, override, paths) => {
     const { cookie } = await loginAsAdmin();
     const task = await createTask(cookie, growthInput);
@@ -323,10 +426,53 @@ describe("PATCH /api/admin/tasks/:taskId（編集）", () => {
     expect(await res.json()).toMatchObject({ ...edited, type: "growth" });
   });
 
+  test("編集では締め切りを過去にでき（その場で締め切る）、メンバーには締め切り後として見える", async () => {
+    const { cookie } = await loginAsAdmin();
+    const task = await createTask(cookie);
+    const past = new Date(Date.now() - DAY).toISOString();
+    const res = await sendJson(
+      "PATCH",
+      `/api/admin/tasks/${task.id}`,
+      { ...edited, closesAt: past },
+      cookie,
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ closesAt: past });
+
+    const after = await send("GET", `/api/tasks/${task.id}`, cookie);
+    expect(await after.json()).toMatchObject({ closedReasons: ["deadline_passed"] });
+  });
+
+  test("編集でも、締め切りの年が 2000 年より前なら 400", async () => {
+    const { cookie } = await loginAsAdmin();
+    const task = await createTask(cookie);
+    const res = await sendJson(
+      "PATCH",
+      `/api/admin/tasks/${task.id}`,
+      { ...edited, closesAt: "1999-12-31T23:59:59.999Z" },
+      cookie,
+    );
+    expect(res.status).toBe(400);
+  });
+
+  test("本文が JSON でなければ 415 で、タスクは変わらない", async () => {
+    const { cookie } = await loginAsAdmin();
+    const task = await createTask(cookie);
+    const res = await request(`/api/admin/tasks/${task.id}`, {
+      method: "PATCH",
+      headers: { Cookie: cookie, "Content-Type": "text/plain" },
+      body: JSON.stringify(edited),
+    });
+    expect(res.status).toBe(415);
+    expect(await res.json()).toEqual({ ok: false, error: "unsupported_media_type" });
+    const after = await send("GET", `/api/tasks/${task.id}`, cookie);
+    expect(await after.json()).toMatchObject({ title: validInput.title });
+  });
+
   test("貢献タスクには、これまでどおり定員と締め切りを入れられる", async () => {
     const { cookie } = await loginAsAdmin();
     const task = await createTask(cookie, { ...validInput, capacity: null, closesAt: null });
-    const withLimits = { ...edited, capacity: 5, closesAt: "2027-01-31T09:00:00.000Z" };
+    const withLimits = { ...edited, capacity: 5, closesAt: daysLater(30) };
     const res = await sendJson("PATCH", `/api/admin/tasks/${task.id}`, withLimits, cookie);
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ ...withLimits, type: "contribution" });
