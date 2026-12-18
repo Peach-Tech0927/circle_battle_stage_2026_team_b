@@ -386,12 +386,24 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
       const [inserted, completed, [state]] = await db.batch([
         insertGrant,
         complete,
-        selectProgressState(db, progressId),
+        // 0 件だったときの理由と、通知に出す名前を読む。users.id は選ばない（progress.user_id と同じ列名にしないため）
+        db
+          .select({
+            status: progress.status,
+            userId: progress.userId,
+            name: users.name,
+            githubUsername: users.githubUsername,
+          })
+          .from(progress)
+          .innerJoin(users, eq(users.id, progress.userId))
+          .where(eq(progress.id, progressId))
+          .limit(1),
       ]);
       const [entry] = inserted;
       if (entry && completed.length > 0) {
         // TODO(#28 の 7 節): ここでメンバー向けの Discord 通知を送る（c.executionCtx.waitUntil で、応答を返したあとに）。
-        // 誰が = entry.userId、どのタスクで = entry.taskTitle（付与した時点の名前）、何点 = entry.points
+        // 誰が = state.name ?? state.githubUsername（ID は entry.userId）、どのタスクで = entry.taskTitle（付与した時点の名前）、
+        // 何点 = entry.points
         return c.json(
           adminApproveResponseSchema.parse({ ok: true, progressId, status: "completed", entry }),
           200,

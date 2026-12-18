@@ -2,6 +2,8 @@ import { describe, expect, test } from "vitest";
 import {
   adminApproveResponseSchema,
   adminParticipantsResponseSchema,
+  adminRecentGrantsResponseSchema,
+  adminRejectResponseSchema,
   adminReverseResponseSchema,
   adminSubmissionsResponseSchema,
 } from "./index";
@@ -82,4 +84,29 @@ describe("承認・取り消しの応答", () => {
     };
     expect(adminReverseResponseSchema.safeParse(value).success).toBe(true);
   });
+});
+
+describe("adminRecentGrantsResponseSchema", () => {
+  test("最近の承認は、取り消しに使う付与の行の ID と、付与した時点のタスク名を持つ", () => {
+    const item = {
+      entryId: "e1",
+      points: 10,
+      createdAt: "2026-12-19T00:00:00.000Z",
+      progressId: "p1",
+      taskId: "t1",
+      taskTitle: "部室の掃除",
+      user,
+    };
+    expect(adminRecentGrantsResponseSchema.safeParse({ items: [item] }).success).toBe(true);
+    const { entryId: _, ...withoutId } = item;
+    expect(adminRecentGrantsResponseSchema.safeParse({ items: [withoutId] }).success).toBe(false);
+  });
+});
+
+test("非承認の応答は status が released", () => {
+  const value = { ok: true, progressId: "p1", status: "released" };
+  expect(adminRejectResponseSchema.safeParse(value).success).toBe(true);
+  expect(adminRejectResponseSchema.safeParse({ ...value, status: "completed" }).success).toBe(
+    false,
+  );
 });
