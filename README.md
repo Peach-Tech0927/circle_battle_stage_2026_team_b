@@ -127,7 +127,8 @@ ADMIN_GITHUB_IDS=
 
 見た目は[デジタル庁デザインシステム](https://design.digital.go.jp/dads/)を参考にしています。Tailwind CSS と、デジタル庁公式の Tailwind 用テーマ（`@digital-go-jp/tailwind-theme-plugin`）を使っています。
 
-- **色・角丸・文字の大きさは、テーマのクラスを使う**: `bg-key-900`（主な青）、`text-solid-gray-800`（本文の文字色）、`rounded-8`（角丸）、`text-std-16N-170`（本文の文字）など。自分で色コードを書かないでください。
+- **色・角丸・文字の大きさは、テーマのクラスを使う**: `bg-key-900`（主なピンク）、`text-solid-gray-800`（本文の文字色）、`rounded-8`（角丸）、`text-std-16N-170`（本文の文字）など。自分で色コードを書かないでください。
+- **キーカラーはピンクに差し替えている**: テーマの `key` の色（もとは青）を `apps/web/src/index.css` で上書きしています。指定のピンク `#F29FC2` は `key-300` に置き、白い文字を載せる `key-900` には同じ色合いの濃いピンクを使っています。
 - **部品は `apps/web/src/components/` のものを使う**: `Button`（ボタン）、`Card`（枠）、`Notice`（結果や注意の表示）、`PageTitle`（ページの見出し）。
 - **ボタンの使い分け**: 塗り（`solid`）はそのページでいちばん大事な操作に 1 つだけ。その次はアウトライン（`outline`）、補助的な操作はテキスト（`text`）。
 - **色だけで伝えない**: エラーや成功は、色に加えて言葉でも伝えます（`Notice` の `title`）。
