@@ -8,6 +8,7 @@ import { taskRoutes } from "./tasks/routes";
 import { adminTaskRoutes } from "./tasks/admin-routes";
 import { adminApprovalRoutes } from "./tasks/admin-approval-routes";
 import { rankingRoutes, timelineRoutes } from "./points/routes";
+import { adminMemberRoutes } from "./users/admin-member-routes";
 import { meRoutes, userRoutes } from "./users/routes";
 
 export type { Bindings } from "./env";
@@ -22,6 +23,8 @@ const adminRoutes = new Hono<AppEnv>()
     }),
   )
   .route("/tasks", adminTaskRoutes)
+  // メンバーの一覧と、無効化・解除
+  .route("/members", adminMemberRoutes)
   // 承認・非承認・取り消しと、運営が見る一覧（/api/admin/submissions など）
   .route("/", adminApprovalRoutes);
 
