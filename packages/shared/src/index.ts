@@ -218,10 +218,11 @@ const FORBIDDEN_MULTI_LINE =
 
 /**
  * 見えない文字だけの値（空も含む）。空白、書式文字（\p{Cf}: ゼロ幅スペース U+200B・ZWJ・BOM など）、
- * 異体字セレクタ（\p{Variation_Selector}: U+FE00〜FE0F、U+E0100〜E01EF など）、ハングルの空白文字だけでできていれば当たる。
+ * 表示しなくてよい文字（\p{Default_Ignorable_Code_Point}: 異体字セレクタ、U+034F、ハングルの空白文字など）、
+ * 点字の空白（U+2800）だけでできていれば当たる。
  * trim() は U+200B を取らないので、trim のあとにこれで確かめる
  */
-const INVISIBLE_ONLY = /^[\s\p{Cf}\p{Variation_Selector}\u115f\u1160\u3164\uffa0]*$/u;
+const INVISIBLE_ONLY = /^[\s\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]*$/u;
 
 /** 説明の改行を \n にそろえる（Windows の \r\n、古い Mac の \r） */
 const normalizeNewlines = (value: string) => value.replace(/\r\n?/g, "\n");
@@ -253,6 +254,8 @@ function taskTextProblem(value: string, label: string, max: number, multiLine: b
 /**
  * タイトル・説明の文字列のスキーマ。（説明だけ）改行をそろえる → 前後の空白を取る → NFC の順に整えてから、taskTextProblem で確かめる。
  * 単独サロゲートは trim・NFC で変わらないので、整えたあとに確かめても結果は同じ。
+ * NFC は互換漢字（U+F900 台の「神」U+FA19 など）を標準の字（U+795E）に変えて保存する。
+ * 異体字セレクタ付きの字はそのまま残る。人名など字形を変えてはいけない欄に使い回すときは考え直す。
  * 1 項目にエラーが 2 件出ないよう、確かめるのは 1 か所にまとめている
  * （refine の abort で止めると、createTaskSchema の superRefine（成長タスクの定員・締め切り）まで止まるため）
  */
