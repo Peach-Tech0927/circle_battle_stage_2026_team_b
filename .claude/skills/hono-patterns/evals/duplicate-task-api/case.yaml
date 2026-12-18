@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: duplicate-task-api
+expected_outcome: |
+  既存の部品とこのリポジトリの流儀に沿った案になっている
