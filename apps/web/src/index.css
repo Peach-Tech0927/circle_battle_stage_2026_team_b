@@ -1,26 +1,70 @@
-/* Tailwind CSS と、デジタル庁デザインシステムのテーマ（色・角丸・文字スタイルなど）を読み込む */
 @import "tailwindcss";
-@import "@digital-go-jp/tailwind-theme-plugin/v4";
 
 /*
- * キーカラー（主な色）を、テーマの青からピンクに差し替える。
- * 部品（Button など）は bg-key-900 のようにテーマの色名を使っているので、ここで色の定義だけを上書きする。
- * テーマの読み込みより後に書くことで、こちらの値が使われる。
- * 指定のピンク #F29FC2 は明るく、白い文字を載せると読みにくい（コントラスト比 約 2.0）ため、明るい段の key-300 に置いた。
- * ボタンの塗りやリンクの文字に使う key-900 は、同じ色合いの濃いピンクにして、白い文字とのコントラスト比 4.5 以上を保っている。
+ * 見た目の土台（色・文字・影）。部品やページは、ここで決めた名前（bg-pink-300、text-ink など）を使い、色コードを直接書かない。
+ * 色は団体のロゴの 3 色（ピンク #F09DC1・緑 #3FB585・黄 #FFE898）をもとにしている。
+ * 文字に使う色は、白・背景色の上でコントラスト比 4.5 以上になる濃さにしてある（ロゴの色そのものは塗りと飾りに使う）。
  */
 @theme {
-  --color-key-50: #faf0f4;
-  --color-key-100: #fbe0eb;
-  --color-key-200: #fbcadd;
-  --color-key-300: #f29fc2;
-  --color-key-400: #f681b6;
-  --color-key-500: #f75faa;
-  --color-key-600: #e9529e;
-  --color-key-700: #dc4592;
-  --color-key-800: #cb3383;
-  --color-key-900: #ba1f76;
-  --color-key-1000: #9a1660;
-  --color-key-1100: #811150;
-  --color-key-1200: #620a3c;
+  /* Tailwind の標準の色は使わず、ここで決めた色だけを使う */
+  --color-*: initial;
+  --color-white: #ffffff;
+  --color-transparent: transparent;
+  --color-current: currentColor;
+
+  /* 文字の色。ink は本文と見出し、ink-muted は補足（どちらも白と cream の上で 4.5 以上） */
+  --color-ink: #3b2a22;
+  --color-ink-muted: #6e5a50;
+
+  /* 背景と、白い面の区切りに使う、あたたかみのある灰色 */
+  --color-cream: #fff8fa;
+  --color-sand-50: #fbf6f2;
+  --color-sand-100: #f6efea;
+  --color-sand-200: #efe7e1;
+  --color-sand-300: #e2d6ce;
+  --color-sand-500: #a8968b;
+
+  /* ロゴのピンク。300 がロゴの色。700 以上は文字に使える濃さ */
+  --color-pink-50: #fff3f8;
+  --color-pink-100: #fde4ef;
+  --color-pink-200: #fbcfe2;
+  --color-pink-300: #f09dc1;
+  --color-pink-400: #ea86b3;
+  --color-pink-700: #a3245f;
+  --color-pink-800: #861c4d;
+  --color-pink-900: #3a1426;
+
+  /* ロゴの緑。完了・募集中など、うまくいっている状態に使う */
+  --color-mint-100: #dff5ea;
+  --color-mint-300: #3fb585;
+  --color-mint-700: #1f6e4f;
+
+  /* ロゴの黄。承認待ちなど、待っている状態と 1 位の印に使う */
+  --color-butter-100: #fff0c7;
+  --color-butter-300: #ffe898;
+  --color-butter-800: #6b4e00;
+
+  /* 満員など、もう入れない状態 */
+  --color-amber-100: #ffebd1;
+  --color-amber-800: #8a4b00;
+
+  /* エラー */
+  --color-red-50: #fdf0ee;
+  --color-red-200: #f6c6bf;
+  --color-red-700: #b42318;
+
+  /* 日本語は丸みのある Zen Maru Gothic、数字は Fredoka（index.html で読み込む）。読めないときは端末の文字 */
+  --font-sans:
+    "Zen Maru Gothic", "Hiragino Maru Gothic ProN", "Hiragino Sans", "Noto Sans JP", sans-serif;
+  --font-num: "Fredoka", "Zen Maru Gothic", "Hiragino Sans", sans-serif;
+
+  /* 白い面を浮かせる影。soft はふだん、lift は押せる面に乗ったとき */
+  --shadow-soft: 0 1px 2px rgb(120 40 80 / 0.06), 0 8px 24px rgb(120 40 80 / 0.06);
+  --shadow-lift: 0 2px 4px rgb(120 40 80 / 0.06), 0 14px 32px rgb(120 40 80 / 0.12);
+}
+
+@layer base {
+  body {
+    @apply bg-cream font-sans text-ink antialiased;
+  }
 }
