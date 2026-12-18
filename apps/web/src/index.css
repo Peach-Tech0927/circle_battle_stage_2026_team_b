@@ -1,3 +1,26 @@
 /* Tailwind CSS と、デジタル庁デザインシステムのテーマ（色・角丸・文字スタイルなど）を読み込む */
 @import "tailwindcss";
 @import "@digital-go-jp/tailwind-theme-plugin/v4";
+
+/*
+ * キーカラー（主な色）を、テーマの青からピンクに差し替える。
+ * 部品（Button など）は bg-key-900 のようにテーマの色名を使っているので、ここで色の定義だけを上書きする。
+ * テーマの読み込みより後に書くことで、こちらの値が使われる。
+ * 指定のピンク #F29FC2 は明るく、白い文字を載せると読みにくい（コントラスト比 約 2.0）ため、明るい段の key-300 に置いた。
+ * ボタンの塗りやリンクの文字に使う key-900 は、同じ色合いの濃いピンクにして、白い文字とのコントラスト比 4.5 以上を保っている。
+ */
+@theme {
+  --color-key-50: #faf0f4;
+  --color-key-100: #fbe0eb;
+  --color-key-200: #fbcadd;
+  --color-key-300: #f29fc2;
+  --color-key-400: #f681b6;
+  --color-key-500: #f75faa;
+  --color-key-600: #e9529e;
+  --color-key-700: #dc4592;
+  --color-key-800: #cb3383;
+  --color-key-900: #ba1f76;
+  --color-key-1000: #9a1660;
+  --color-key-1100: #811150;
+  --color-key-1200: #620a3c;
+}
