@@ -6,6 +6,7 @@ import { Button, ButtonLink } from "../components/Button";
 import { Card } from "../components/Card";
 import { Notice } from "../components/Notice";
 import { PageTitle } from "../components/PageTitle";
+import { TimelineSection } from "./TimelineSection";
 
 type Health =
   | { status: "idle" }
@@ -13,7 +14,7 @@ type Health =
   | { status: "ok"; data: HealthResponse }
   | { status: "error"; message: string };
 
-// メンバー画面のホーム。ログインした全員（運営も含む）が使う。中身はこれから作る。
+// メンバー画面のホーム。ログインした全員（運営も含む）が使う。みんなの獲得（タイムライン）を出す。
 export function MemberHomePage() {
   const me = useMe();
   const [health, setHealth] = useState<Health>({ status: "idle" });
@@ -51,6 +52,8 @@ export function MemberHomePage() {
           <dd>{me.isAdmin ? "運営" : "メンバー"}</dd>
         </dl>
       </Card>
+
+      <TimelineSection />
 
       {/* 雛形の確認用。本物の機能ができたら消してよい */}
       <Card title="DB との接続（確認用）">
