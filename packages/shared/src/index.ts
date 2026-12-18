@@ -45,6 +45,57 @@ export type TaskStatus = z.infer<typeof taskStatusSchema>;
  * 増やすときはここを変更し、pnpm db:generate を実行する
  */
 export const TASK_TYPES = ["growth", "contribution", "real"] as const;
+export const taskTypeSchema = z.enum(
+  TASK_TYPES,
+  "種類は growth・contribution・real のいずれかです",
+);
+export type TaskType = z.infer<typeof taskTypeSchema>;
+
+/** 作成画面・作成 API で選べる種類。real は判定方法が決まるまで作らない */
+export const CREATABLE_TASK_TYPES = ["growth", "contribution"] as const;
+export const creatableTaskTypeSchema = z.enum(
+  CREATABLE_TASK_TYPES,
+  "種類は成長タスクか貢献タスクを選んでください",
+);
+export type CreatableTaskType = z.infer<typeof creatableTaskTypeSchema>;
+
+/** 画面に出す種類の名前 */
+export const TASK_TYPE_LABELS: Record<TaskType, string> = {
+  growth: "成長タスク",
+  contribution: "貢献タスク",
+  real: "リアルタスク",
+};
+
+/** 成長タスクに定員・締め切りを入れようとしたときの、項目ごとのエラー（zod の issue と同じ形） */
+export type GrowthLimitIssue = {
+  code: "custom";
+  path: ["capacity" | "closesAt"];
+  message: string;
+};
+
+/**
+ * 成長タスクは常時解放なので、定員と締め切りを持たせない（DB の CHECK tasks_growth_unlimited と同じ決まり）。
+ * 作成のスキーマと、DB に保存された種類を見る編集 API の両方で使うため、関数にしている。
+ * 未指定（undefined）は、ほかのエラーで断られるので、ここでは数えない
+ */
+export function growthLimitIssues(input: { capacity?: unknown; closesAt?: unknown }) {
+  const issues: GrowthLimitIssue[] = [];
+  if (input.capacity !== null && input.capacity !== undefined) {
+    issues.push({
+      code: "custom",
+      path: ["capacity"],
+      message: "成長タスクには定員を設定できません",
+    });
+  }
+  if (input.closesAt !== null && input.closesAt !== undefined) {
+    issues.push({
+      code: "custom",
+      path: ["closesAt"],
+      message: "成長タスクには締め切りを設定できません",
+    });
+  }
+  return issues;
+}
 
 /** 進捗の状態。増やすときはここを変更し、pnpm db:generate を実行する */
 export const PROGRESS_STATUSES = ["in_progress", "submitted", "completed", "released"] as const;
@@ -70,6 +121,7 @@ export const taskSchema = z.object({
   status: taskStatusSchema,
   capacity: z.number().int().nullable(),
   closesAt: z.string().nullable(),
+  type: taskTypeSchema,
 });
 
 /** 一覧APIは、タスクの配列を返す */
@@ -79,8 +131,11 @@ export type Task = z.infer<typeof taskSchema>;
 
 export type TaskList = z.infer<typeof taskListSchema>;
 
-/** タスク作成APIで受け取るデータ */
-export const createTaskSchema = z.strictObject({
+/**
+ * 作成・編集で共通の入力項目。
+ * refine を付けたオブジェクトには omit や pick を使えないので、refine なしの土台として分けている
+ */
+const taskFieldsSchema = z.strictObject({
   title: z
     .string("タイトルを入力してください")
     .trim()
@@ -118,8 +173,19 @@ export const createTaskSchema = z.strictObject({
     .nullable(),
 });
 
-/** 今回の仕様では、編集時も作成時と同じ入力項目を受け取る */
-export const updateTaskSchema = createTaskSchema;
+/** タスク作成APIで受け取るデータ。種類は作成時にだけ決める */
+export const createTaskSchema = taskFieldsSchema
+  .extend({ type: creatableTaskTypeSchema })
+  .superRefine((value, ctx) => {
+    if (value.type !== "growth") return;
+    for (const issue of growthLimitIssues(value)) ctx.addIssue(issue);
+  });
+
+/**
+ * タスク編集APIで受け取るデータ。種類は作成後に変えられないので type を含めない（送られてきたら断る）。
+ * 成長タスクに定員・締め切りを入れられないことは、DB に保存された種類を見て API で確かめる
+ */
+export const updateTaskSchema = taskFieldsSchema;
 
 /** スキーマからTypeScriptの型も作る */
 export type CreateTaskInput = z.infer<typeof createTaskSchema>;

@@ -219,6 +219,7 @@ const list = await send("GET", "/api/tasks", member.cookie);
 - `loginAsMember()` と `loginAsAdmin()` は、呼ぶたびにユーザーを 1 人作ってログインした状態にし、`cookie`（そのまま Cookie ヘッダーに入れる値）と `user`（作ったユーザーの行）を返します。
 - `sendJson` は `Content-Type: application/json` を自動で付けます。自分で `request` を使って JSON を送るときは、これを忘れると 400 になります。
 - DB を直接見たいときは、`import { env } from "cloudflare:workers"` の `env.DB` を Drizzle に渡します。
+- 進捗や台帳の行は、まだ作る API がないので、`helpers.ts` の `insertProgress`（進捗）、`insertGrant`（付与）、`insertReversal`（取り消し）で DB に直接入れて用意します。
 - テストの設定は `apps/api/vitest.config.ts` にあります。`apps/web/wrangler.jsonc` の `compatibility_date` などを変えたときは、こちらも合わせます。
 
 ### 画面のテストの書き方

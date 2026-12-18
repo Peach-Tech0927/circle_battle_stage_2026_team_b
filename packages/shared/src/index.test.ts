@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { createTaskSchema } from "./index";
+import { createTaskSchema, updateTaskSchema } from "./index";
 
 // 正しい入力。各テストでは 1 項目だけを変えて、その項目の決まりだけを確かめる
 const valid = {
@@ -9,6 +9,7 @@ const valid = {
   status: "open",
   capacity: 3,
   closesAt: "2026-12-31T09:00:00.000Z",
+  type: "contribution",
 } as const;
 
 function parse(override: Record<string, unknown>) {
@@ -81,8 +82,58 @@ describe("createTaskSchema", () => {
     });
   });
 
+  describe("種類", () => {
+    test.each(["growth", "contribution"])("%s は通る（成長は定員・締め切りなし）", (type) => {
+      expect(parse({ type, capacity: null, closesAt: null }).success).toBe(true);
+    });
+    test.each([
+      ["real（作成画面では選べない）", "real"],
+      ["不正な値", "event"],
+      ["未指定", undefined],
+    ])("%s は断る", (_, type) => {
+      expect(errorPaths({ type })).toEqual(["type"]);
+    });
+    test("成長で定員ありは、定員のエラーとして断る", () => {
+      expect(errorPaths({ type: "growth", capacity: 3, closesAt: null })).toEqual(["capacity"]);
+    });
+    test("成長で締め切りありは、締め切りのエラーとして断る", () => {
+      expect(errorPaths({ type: "growth", capacity: null })).toEqual(["closesAt"]);
+    });
+    test("成長で定員・締め切りの両方ありは、両方の項目のエラーになる", () => {
+      expect(errorPaths({ type: "growth" })).toEqual(["capacity", "closesAt"]);
+    });
+    test("ほかの項目にエラーがあっても、成長の定員のエラーも出る", () => {
+      expect(errorPaths({ type: "growth", title: "", closesAt: null })).toEqual([
+        "title",
+        "capacity",
+      ]);
+    });
+  });
+
   // id や作成日時はサーバー側で決めるので、送られてきたら断る（strictObject）
   test.each(["id", "createdBy", "createdAt", "updatedAt"])("%s を送ると断る", (key) => {
     expect(parse({ [key]: "x" }).success).toBe(false);
+  });
+});
+
+describe("updateTaskSchema", () => {
+  const { type: _type, ...editable } = valid;
+
+  test("type なしの入力は通る", () => {
+    expect(updateTaskSchema.safeParse(editable).success).toBe(true);
+  });
+
+  // 種類は作成後に変えられないので、送られてきたら断る（strictObject）
+  test("type を送ると断る", () => {
+    const result = updateTaskSchema.safeParse({ ...editable, type: "contribution" });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues).toContainEqual(
+      expect.objectContaining({ code: "unrecognized_keys", keys: ["type"] }),
+    );
+  });
+
+  // 成長タスクかどうかは DB に保存された種類で決まるので、ここでは定員・締め切りを断らない（API で確かめる）
+  test("定員・締め切りありも通る", () => {
+    expect(updateTaskSchema.safeParse(editable).data).toMatchObject({ capacity: 3 });
   });
 });

@@ -39,7 +39,7 @@ async function insertUser({ isAdmin = false } = {}) {
 
 type TaskValues = { type?: string; capacity?: number | null; closesAt?: string | null };
 
-/** タスクを 1 件作る。type を渡さないときは、いまの作成 API と同じく列ごと省く */
+/** タスクを 1 件作る。type を渡さないときは、列ごと省いて既定値を使う */
 async function insertTask({ type, capacity = null, closesAt = null }: TaskValues = {}) {
   const id = newId();
   const columns = [
