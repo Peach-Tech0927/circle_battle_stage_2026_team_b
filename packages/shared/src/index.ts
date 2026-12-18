@@ -40,6 +40,11 @@ export const TASK_STATUSES = ["open", "closed"] as const;
 export const taskStatusSchema = z.enum(TASK_STATUSES, "状態は open か closed を指定してください");
 export type TaskStatus = z.infer<typeof taskStatusSchema>;
 
+/** 進捗の状態。増やすときはここを変更し、pnpm db:generate を実行する */
+export const PROGRESS_STATUSES = ["in_progress", "submitted", "completed", "released"] as const;
+/** 参加を外れた理由。member は本人の辞退、admin は運営の非承認 */
+export const PROGRESS_RELEASED_REASONS = ["member", "admin"] as const;
+
 /** APIで返すタスク1件のデータ */
 export const taskSchema = z.object({
   id: z.string(),

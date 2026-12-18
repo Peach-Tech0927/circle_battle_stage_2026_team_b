@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
-import { check, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
-import { TASK_STATUSES } from "@app/shared";
+import { check, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { PROGRESS_RELEASED_REASONS, PROGRESS_STATUSES, TASK_STATUSES } from "@app/shared";
 
 /** CHECK に埋める文字列の一覧を作る。sql`` に配列をそのまま入れると ? になるため */
 const sqlStringList = (values: readonly string[]) =>
@@ -83,5 +83,50 @@ export const tasks = sqliteTable(
   ],
 );
 
+/**
+ * 参加ごとの記録。辞退・非承認後も履歴を残し、再参加時は新しい行を作る。
+ * 付与済みのポイントの記録が消えないよう、タスクと参加者は進捗が残っている間は削除できない（restrict）。
+ */
+export const progress = sqliteTable(
+  "progress",
+  {
+    id: text("id").primaryKey(),
+    taskId: text("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "restrict" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    status: text("status", { enum: PROGRESS_STATUSES }).notNull().default("in_progress"),
+    /** 本人による辞退か、運営による非承認か */
+    releasedReason: text("released_reason", { enum: PROGRESS_RELEASED_REASONS }),
+    /** 承認した時点の tasks.reward_points。あとでタスクのポイントを編集しても変えない */
+    awardedPoints: integer("awarded_points"),
+    /** 承認した日時（ISO 8601, UTC、ミリ秒付き） */
+    completedAt: text("completed_at"),
+    /** 承認した運営。承認者が削除されると null になるので、完了でも必須にしない */
+    approvedBy: text("approved_by").references(() => users.id, { onDelete: "set null" }),
+    /** 参加した日時（ISO 8601, UTC、ミリ秒付き）。初回は更新日時と同じ値にする */
+    createdAt: text("created_at").notNull(),
+    /** ISO 8601, UTC（ミリ秒付き）。辞退・非承認の日時としても使う */
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("progress_active_task_user_unique")
+      .on(table.taskId, table.userId)
+      .where(sql`${table.status} != 'released'`),
+    check("progress_status_values", sql`${table.status} in (${sqlStringList(PROGRESS_STATUSES)})`),
+    check(
+      "progress_released_reason",
+      sql`(${table.status} = 'released' and ${table.releasedReason} is not null and ${table.releasedReason} in (${sqlStringList(PROGRESS_RELEASED_REASONS)})) or (${table.status} != 'released' and ${table.releasedReason} is null)`,
+    ),
+    check(
+      "progress_completion_fields",
+      sql`(${table.status} = 'completed' and ${table.awardedPoints} is not null and typeof(${table.awardedPoints}) = 'integer' and ${table.awardedPoints} between 1 and 10000 and ${table.completedAt} is not null) or (${table.status} != 'completed' and ${table.awardedPoints} is null and ${table.completedAt} is null and ${table.approvedBy} is null)`,
+    ),
+  ],
+);
+
 export type UserRow = typeof users.$inferSelect;
 export type TaskRow = typeof tasks.$inferSelect;
+export type ProgressRow = typeof progress.$inferSelect;
