@@ -1,4 +1,5 @@
 import { screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { mockApi, renderApp } from "../../test/fake-api";
 import { memberTask, myProgress } from "../../test/tasks";
@@ -99,4 +100,52 @@ test("ログインの期限が切れていたら（401）、ログインし直�
   });
   renderApp("/tasks");
   expect((await screen.findByRole("alert")).textContent).toContain("ログインの期限が切れました");
+});
+
+test("上のタブで種類を絞り込め、絞り込みは URL に残る", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  mockApi({
+    "GET /api/tasks": () =>
+      Response.json([
+        memberTask({ id: "c1", title: "イベントの写真" }),
+        memberTask({ id: "g1", title: "GitHub に草を生やす", type: "growth" }),
+      ]),
+    // 横のランキングの小窓は、このテストでは見ない
+    "GET /api/ranking": () => Response.json({ ok: false, error: "x" }, { status: 500 }),
+  });
+  renderApp("/tasks?type=growth");
+
+  expect(await screen.findByRole("link", { name: "GitHub に草を生やす" })).toBeTruthy();
+  // 成長タスクの枠だけを出す
+  expect(screen.queryByRole("heading", { level: 2, name: "貢献タスク" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "イベントの写真" })).toBeNull();
+
+  const filter = screen.getByRole("navigation", { name: "タスクの種類" });
+  expect(
+    within(filter).getByRole("link", { name: "成長タスク" }).getAttribute("aria-current"),
+  ).toBe("page");
+  expect(
+    within(filter).getByRole("link", { name: "すべて" }).getAttribute("aria-current"),
+  ).toBeNull();
+
+  // 「すべて」に戻すと、どの種類も出る
+  await userEvent.click(within(filter).getByRole("link", { name: "すべて" }));
+  expect(await screen.findByRole("link", { name: "イベントの写真" })).toBeTruthy();
+  expect(screen.getByRole("heading", { level: 2, name: "成長タスク" })).toBeTruthy();
+  expect(within(filter).getByRole("link", { name: "すべて" }).getAttribute("aria-current")).toBe(
+    "page",
+  );
+});
+
+test("知らない種類が URL に入っていたら、すべてを出す", async () => {
+  mockApi({
+    "GET /api/tasks": () => Response.json([memberTask({ id: "c1", title: "イベントの写真" })]),
+    "GET /api/ranking": () => Response.json({ ok: false, error: "x" }, { status: 500 }),
+  });
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  renderApp("/tasks?type=unknown");
+
+  expect(await screen.findByRole("link", { name: "イベントの写真" })).toBeTruthy();
+  expect(screen.getByRole("heading", { level: 2, name: "成長タスク" })).toBeTruthy();
+  expect(screen.getByRole("heading", { level: 2, name: "リアルタスク" })).toBeTruthy();
 });
