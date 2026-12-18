@@ -1,17 +1,5 @@
 import { POINT_PAGE_SIZE, type RankingPeriod, type TaskStatus } from "@app/shared";
-import {
-  type SQL,
-  and,
-  asc,
-  desc,
-  eq,
-  exists,
-  gte,
-  inArray,
-  lt,
-  notExists,
-  sql,
-} from "drizzle-orm";
+import { type SQL, and, asc, desc, eq, exists, gte, lt, notExists, sql } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
 import { alias } from "drizzle-orm/sqlite-core";
 import { pointEntries, progress, tasks, users } from "../db/schema";
@@ -103,6 +91,27 @@ export function selectRanking(db: Db, period: RankingPeriod, week: WeekRange) {
     .groupBy(users.id)
     .having(sql`sum(${pointEntries.points}) >= 1`)
     .orderBy(desc(sumPoints), asc(users.id));
+}
+
+/**
+ * 本人の、その期間（今週か累計）の合計。行がなければ 0。
+ * ランキングの順位は一覧から引けるので、ここでは合計だけを本人の行（user_id の索引）から読む
+ */
+export function selectMyPeriodPoints(
+  db: Db,
+  userId: string,
+  period: RankingPeriod,
+  week: WeekRange,
+) {
+  return db
+    .select({ points: sql<number>`coalesce(sum(${pointEntries.points}), 0)`.mapWith(Number) })
+    .from(pointEntries)
+    .where(
+      and(
+        eq(pointEntries.userId, userId),
+        period === "week" ? createdBetween(week.weekStart, week.nextWeekStart) : undefined,
+      ),
+    );
 }
 
 /**
@@ -228,23 +237,29 @@ export function selectMyHistory(db: Db, userId: string, cursor: Cursor | undefin
 
 /** 本人が参加中・承認待ちのタスク。新しく参加した順 */
 export function selectActiveTasks(db: Db, userId: string) {
-  return db
-    .select({
-      progressId: progress.id,
-      status: progress.status,
-      joinedAt: progress.createdAt,
-      // D1 の batch では、結果を列名をキーにしたオブジェクトで受け取るので、同じ名前の列があると
-      // drizzle が値を取り違える。progress と tasks の両方にある id・status は別名にする
-      task: {
-        id: sql<string>`${tasks.id}`.as("task_id"),
-        title: tasks.title,
-        type: tasks.type,
-        rewardPoints: tasks.rewardPoints,
-        status: sql<TaskStatus>`${tasks.status}`.as("task_status"),
-      },
-    })
-    .from(progress)
-    .innerJoin(tasks, eq(tasks.id, progress.taskId))
-    .where(and(eq(progress.userId, userId), inArray(progress.status, ["in_progress", "submitted"])))
-    .orderBy(desc(progress.createdAt), desc(progress.id));
+  return (
+    db
+      .select({
+        progressId: progress.id,
+        status: progress.status,
+        joinedAt: progress.createdAt,
+        // D1 の batch では、結果を列名をキーにしたオブジェクトで受け取るので、同じ名前の列があると
+        // drizzle が値を取り違える。progress と tasks の両方にある id・status は別名にする
+        task: {
+          id: sql<string>`${tasks.id}`.as("task_id"),
+          title: tasks.title,
+          type: tasks.type,
+          rewardPoints: tasks.rewardPoints,
+          status: sql<TaskStatus>`${tasks.status}`.as("task_status"),
+        },
+      })
+      .from(progress)
+      .innerJoin(tasks, eq(tasks.id, progress.taskId))
+      // 状態の条件は索引 progress_user_active_created_at_id_idx の WHERE と同じ文字列で書く。
+      // inArray だと値が ? のバインドになり、SQLite が部分索引を使えると判断できないため
+      .where(
+        and(eq(progress.userId, userId), sql`${progress.status} in ('in_progress', 'submitted')`),
+      )
+      .orderBy(desc(progress.createdAt), desc(progress.id))
+  );
 }

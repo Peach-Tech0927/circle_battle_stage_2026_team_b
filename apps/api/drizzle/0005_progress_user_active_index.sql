@@ -1,0 +1,1 @@
+CREATE INDEX `progress_user_active_created_at_id_idx` ON `progress` (`user_id`,`created_at`,`id`) WHERE "progress"."status" in ('in_progress', 'submitted');
