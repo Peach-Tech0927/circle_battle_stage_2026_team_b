@@ -159,6 +159,36 @@ describe("承認したときのメンバー向けの通知", () => {
     },
   );
 
+  test("送信が終わる前に承認は 200 を返し、そのあと送信が拒否されても台帳と進捗は変わらない", async () => {
+    // 手で解決・拒否する fetch。呼ばれた時点ではまだ終わらない
+    let rejectFetch: (reason: unknown) => void = () => {};
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(
+      () =>
+        new Promise<Response>((_resolve, reject) => {
+          rejectFetch = reject;
+        }),
+    );
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { admin, member, progressRow } = await setUp();
+    const { ctx, pending, settle } = fakeExecutionContext();
+    const res = await app.request(
+      `/api/admin/progress/${progressRow.id}/approve`,
+      { method: "POST", headers: { Cookie: admin.cookie } },
+      { ...env, DISCORD_MEMBER_WEBHOOK_URL: WEBHOOK },
+      ctx,
+    );
+    // fetch はまだ終わっていないが、応答は返っている
+    expect(res.status).toBe(200);
+    expect(pending).toHaveLength(1);
+    await vi.waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
+    rejectFetch(new TypeError(`fetch failed: ${WEBHOOK}`));
+    await settle();
+    const entries = await entriesOf(progressRow.id);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ userId: member.user.id, points: 30, reason: "task" });
+    expect((await progressOf(progressRow.id))?.status).toBe("completed");
+  });
+
   test("URL が未設定なら送らない", async () => {
     const spy = mockFetch();
     const { admin, progressRow } = await setUp();

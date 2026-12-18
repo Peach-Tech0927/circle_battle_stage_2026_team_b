@@ -29,7 +29,7 @@ const ZWSP = "\u200B";
 
 /**
  * 表示名やタスク名を、Discord の本文に埋め込んでも崩れない形にする。
- * 1. 改行などの制御文字を空白にする（行頭の `#` や `>` で見出しや引用にされないよう、1 行に収める）
+ * 1. 改行などの制御文字を空白にする（行頭の `#` や `>` で見出しや引用にされないよう、1 行に収める）。双方向の制御文字は消す
  * 2. 長すぎる名前を切る。エスケープの途中や絵文字の途中で切らないよう、エスケープの前に、文字（コードポイント）単位で切る
  * 3. Markdown の記号を `\` でエスケープする（`<` は `<@id>` などのメンションや `<t:…>` の表示を止める）
  * 4. `https://…` が自動でリンクになるのを、`:` のあとに幅のない空白を挟んで止める（`\` ではリンクを止められない）
@@ -39,6 +39,10 @@ export function sanitizeForDiscord(value: string, limit: number): string {
   const oneLine = value
     // oxlint-disable-next-line no-control-regex -- 制御文字を消すのが目的
     .replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ")
+    // 双方向の制御文字と C1 制御文字は取り除く。文の向きを変えて、ほかの部分を偽って見せられるため。
+    // 絵文字に使う ZWJ（U+200D）と異体字セレクタは残す
+    // oxlint-disable-next-line no-control-regex -- 制御文字を消すのが目的
+    .replace(/[\u0080-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "")
     .replace(/\s+/g, " ")
     .trim();
   const chars = Array.from(oneLine);
@@ -59,9 +63,12 @@ export function sanitizeForDiscord(value: string, limit: number): string {
 
 /** 本文を Discord の上限に収める。名前を切っているので通常は届かないが、念のため最後にも切る */
 function clampContent(content: string): string {
-  return content.length > DISCORD_CONTENT_LIMIT
-    ? `${content.slice(0, DISCORD_CONTENT_LIMIT - 1)}…`
-    : content;
+  if (content.length <= DISCORD_CONTENT_LIMIT) return content;
+  let end = DISCORD_CONTENT_LIMIT - 1;
+  // サロゲートペア（絵文字など）の途中で切らないよう、前半で終わるなら 1 つ手前で切る
+  const last = content.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  return `${content.slice(0, end)}…`;
 }
 
 /** 表示名。名前が空なら GitHub のユーザー名にする */
@@ -98,8 +105,11 @@ export function adminReviewRequestedMessage({ name, taskTitle, origin }: AdminNo
   );
 }
 
+/** Webhook のパス。`/api/webhooks/<数字の ID>/<トークン>` だけを受け付け、余計なパスが続くものは断る */
+const WEBHOOK_PATH = /^\/api\/webhooks\/\d+\/[A-Za-z0-9_-]+$/;
+
 /**
- * Discord の Webhook の URL かどうか。設定の間違いで、ほかの宛先に内容を送らないよう、形を厳しく確かめる。
+ * Discord の Webhook の URL かどうか。`?wait=true` や `?thread_id=` のようなクエリは通す。設定の間違いで、ほかの宛先に内容を送らないよう、形を厳しく確かめる。
  * 間違っていても、値はログに出さない（打ち間違えた本物の URL も秘密なので）
  */
 export function isDiscordWebhookUrl(value: string): boolean {
@@ -115,7 +125,7 @@ export function isDiscordWebhookUrl(value: string): boolean {
     url.port === "" &&
     url.username === "" &&
     url.password === "" &&
-    url.pathname.startsWith("/api/webhooks/")
+    WEBHOOK_PATH.test(url.pathname)
   );
 }
 
@@ -144,9 +154,13 @@ export async function postToDiscord(
         allowed_mentions: { parse: [] },
       }),
       signal: AbortSignal.timeout(timeoutMs),
+      // リダイレクト先には URL の確認がかからないので、たどらずに失敗として扱う。
+      // "error" は Workers では互換性フラグ（fetch_redirect_error）がないと使えないため、"manual" にして 3xx を失敗にする
+      redirect: "manual",
     });
     // 本文は使わないので読まずに捨てる（接続を早く手放すため）
     await res.body?.cancel().catch(() => {});
+    // 3xx は res.ok が false なので、ここで失敗になる
     if (!res.ok) {
       console.error(`Discord への通知に失敗しました（HTTP ${res.status}）`);
       return false;

@@ -8,6 +8,7 @@ import {
   notifyAdminReviewRequested,
   notifyMemberApproved,
   postToDiscord,
+  runAfterResponse,
   sanitizeForDiscord,
 } from "../src/discord/notify";
 
@@ -129,6 +130,15 @@ describe("文面", () => {
     expect(sanitizeForDiscord("member-1", 100)).toBe("member-1");
   });
 
+  test("双方向の制御文字と C1 制御文字は取り除き、絵文字の ZWJ と異体字セレクタは残す", () => {
+    const bidi = "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\u200e\u200f\u061c";
+    const c1 = "\u0080\u0085\u009f";
+    expect(sanitizeForDiscord(`a${bidi}b${c1}c`, 100)).toBe("abc");
+    // 家族の絵文字（ZWJ でつなぐ）と、異体字セレクタ付きのハート
+    const emoji = "👨\u200d👩\u200d👧 ❤\ufe0f";
+    expect(sanitizeForDiscord(emoji, 100)).toBe(emoji);
+  });
+
   test("改行は空白になり、1 行に収まる", () => {
     const message = memberApprovedMessage({
       name: "a\n# 見出し\r\n> 引用",
@@ -162,6 +172,8 @@ describe("URL の形", () => {
   test.each([
     "https://discord.com/api/webhooks/0/token",
     "https://discordapp.com/api/webhooks/0/token",
+    "https://discord.com/api/webhooks/123456/abc_DEF-ghi?wait=true",
+    "https://discord.com/api/webhooks/123456/abc?thread_id=789",
   ])("%s は受け付ける", (url) => {
     expect(isDiscordWebhookUrl(url)).toBe(true);
   });
@@ -174,6 +186,12 @@ describe("URL の形", () => {
     "https://user:pass@discord.com/api/webhooks/0/token",
     "https://discord.com:8443/api/webhooks/0/token",
     "https://discord.com/api/channels/0",
+    "https://discord.com/api/webhooks/0/token/github",
+    "https://discord.com/api/webhooks/0/token/",
+    "https://discord.com/api/webhooks/0",
+    "https://discord.com/api/webhooks/abc/token",
+    "https://discord.com/api/webhooks/0/tok%2Fen",
+    "https://discord.com/api/webhooks/0/../../channels/0",
     "https://evil.discord.com/api/webhooks/0/token",
     "discord.com/api/webhooks/0/token",
     "not a url",
@@ -213,6 +231,8 @@ describe("送信", () => {
     expect(call?.init.method).toBe("POST");
     expect(new Headers(call?.init.headers).get("Content-Type")).toBe("application/json");
     expect(call?.init.signal).toBeInstanceOf(AbortSignal);
+    // リダイレクトはたどらない（Workers では "error" に互換性フラグが要るので "manual"）
+    expect(call?.init.redirect).toBe("manual");
     expect(bodyOf(call)).toEqual({ content: "hello", allowed_mentions: { parse: [] } });
   });
 
@@ -226,6 +246,26 @@ describe("送信", () => {
     const { fn, calls } = fakeFetch();
     await postToDiscord(WEBHOOK, "a".repeat(5000), { fetch: fn });
     expect(bodyOf(calls[0]).content).toHaveLength(DISCORD_CONTENT_LIMIT);
+  });
+
+  test("リダイレクト（3xx）が返ったら、たどらずに失敗として扱う", async () => {
+    const { fn } = fakeFetch(
+      async () =>
+        new Response(null, { status: 307, headers: { Location: "https://evil.example/" } }),
+    );
+    const { text } = captureConsole();
+    await expect(postToDiscord(WEBHOOK, "hello", { fetch: fn })).resolves.toBe(false);
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(text()).toContain("307");
+  });
+
+  test("本文を上限で切るとき、絵文字（サロゲートペア）の途中で切らない", async () => {
+    const { fn, calls } = fakeFetch();
+    await postToDiscord(WEBHOOK, `${"a".repeat(1998)}🎉z`, { fetch: fn });
+    const content = bodyOf(calls[0]).content;
+    expect(content.length).toBeLessThanOrEqual(DISCORD_CONTENT_LIMIT);
+    expect(content).toBe(`${"a".repeat(1998)}…`);
+    expect(content).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
   });
 
   test.each([429, 500, 404])(
@@ -302,5 +342,32 @@ describe("送信", () => {
     expect(bodyOf(calls[1]).content).toBe(
       "桃 さんが『掃除』の判定を待っています\nhttps://example.test/admin/submissions",
     );
+  });
+});
+
+describe("runAfterResponse", () => {
+  test("拒否される Promise を渡しても、未処理の拒否にならず、ログに中身を出さない", async () => {
+    const { text } = captureConsole();
+    const pending: Promise<unknown>[] = [];
+    runAfterResponse(
+      { executionCtx: { waitUntil: (p) => pending.push(p) } },
+      Promise.reject(new Error(WEBHOOK)),
+    );
+    expect(pending).toHaveLength(1);
+    // waitUntil に渡るのは、拒否を受け止めた Promise
+    await expect(pending[0]).resolves.toBeUndefined();
+    expect(text()).toContain("失敗しました");
+    expect(text()).not.toContain(TOKEN);
+  });
+
+  test("executionCtx がなくても例外にならず、拒否も受け止める", async () => {
+    const { logged } = captureConsole();
+    const c = {
+      get executionCtx(): { waitUntil(p: Promise<unknown>): void } {
+        throw new Error("This context has no ExecutionContext");
+      },
+    };
+    expect(() => runAfterResponse(c, Promise.reject(new Error("x")))).not.toThrow();
+    await vi.waitFor(() => expect(logged.length).toBeGreaterThan(0));
   });
 });
