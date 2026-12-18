@@ -149,6 +149,7 @@ ADMIN_GITHUB_IDS=
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | `pnpm bootstrap`        | 最初のセットアップ。依存のインストール、`.dev.vars` の作成、ローカル DB へのテーブル作成                           |
 | `pnpm dev`              | 開発サーバーを起動する。画面・API・ローカルの DB が 1 つのコマンドで立ち上がる                                     |
+| `pnpm test`             | 全パッケージのテストを 1 回実行する（Vitest）。書き方は「テスト」を見てください                                    |
 | `pnpm typecheck`        | 全パッケージの型チェック                                                                                           |
 | `pnpm lint`             | コードの書き方の誤りを調べる（oxlint）                                                                             |
 | `pnpm lint:fix`         | `pnpm lint` の指摘のうち、自動で直せるものを直す                                                                   |
@@ -162,14 +163,15 @@ ADMIN_GITHUB_IDS=
 
 ## lint と整形
 
-PR を作ると、GitHub Actions が `pnpm lint`、`pnpm fmt:check`、`pnpm typecheck` を自動で実行します。どれかが失敗すると、PR に ✕ が付きます。
+PR を作ると、GitHub Actions が `pnpm lint`、`pnpm fmt:check`、`pnpm typecheck`、`pnpm test` を自動で実行します。どれかが失敗すると、PR に ✕ が付きます。
 
-PR を出す前に、手元で次の 3 つを実行しておくと確実です。`main` を取り込んだあとは、衝突があれば先に直し、`pnpm install` を実行してから行います。
+PR を出す前に、手元で次の 4 つを実行しておくと確実です。`main` を取り込んだあとは、衝突があれば先に直し、`pnpm install` を実行してから行います。
 
 ```sh
 pnpm fmt
 pnpm lint
 pnpm typecheck
+pnpm test
 ```
 
 - **`fmt:check` が失敗したとき**: `pnpm fmt` を実行して、変わったファイルをコミットします。
@@ -177,6 +179,54 @@ pnpm typecheck
 - **VS Code を使う場合**: リポジトリのフォルダをそのまま開くと、推奨の拡張機能（Oxc）を入れるよう表示されます。入れると、保存したときに自動で整形されます。
 
 設定は `.oxlintrc.json`（lint）と `.oxfmtrc.json`（整形）にあります。oxlint と oxfmt はバージョンを固定しています。上げるときは、専用の PR で `pnpm fmt` と `pnpm lint` をやり直します。
+
+## テスト
+
+テストには [Vitest](https://vitest.dev/) を使っています。`pnpm test` で全パッケージのテストが 1 回ずつ走り、終わると結果が表示されます。開発サーバー（`pnpm dev`）を起動しておく必要はありません。
+
+1 つのパッケージだけ動かすときは、`pnpm --filter @app/api test` のようにパッケージ名を付けます。ファイルを保存するたびに動かし直したいときは、そのパッケージのフォルダで `pnpm exec vitest` を実行します（Ctrl + C で止まります）。
+
+### どこに置くか
+
+| 何のテスト                          | 置き場所                                     | 動く環境                           |
+| ----------------------------------- | -------------------------------------------- | ---------------------------------- |
+| 共有のスキーマ（`packages/shared`） | テストしたいファイルの隣に `◯◯.test.ts`      | Node.js                            |
+| API（`apps/api`）                   | `apps/api/test/◯◯.test.ts`                   | Workers と同じ環境 + テスト用の D1 |
+| 画面（`apps/web`）                  | テストしたい部品やページの隣に `◯◯.test.tsx` | jsdom（ブラウザの代わり）          |
+
+ファイル名が `.test.ts`（画面は `.test.tsx` も）で終わっていないと、テストとして読み込まれません。
+
+### API のテストの書き方
+
+- テスト用の D1 は、テストファイルごとに空の状態から始まり、`apps/api/drizzle/` のマイグレーションが自動で流れます。手元の開発用の DB（`apps/web/.wrangler/`）には触りません。
+- 同じファイルの中のテストは、DB を共有します。前のテストで作ったデータが残るので、一覧のテストでは件数ではなく「作ったものが含まれるか」で確かめます。
+- API は `apps/api/test/helpers.ts` の道具で呼びます。
+
+```ts
+import { loginAsAdmin, loginAsMember, send, sendJson } from "./helpers";
+
+// 運営としてログインし、タスクを作る
+const { cookie } = await loginAsAdmin();
+const res = await sendJson("POST", "/api/admin/tasks", { title: "…" /* ほかの項目 */ }, cookie);
+expect(res.status).toBe(201);
+
+// メンバーとして一覧を見る。cookie を渡さなければ未ログインになる
+const member = await loginAsMember();
+const list = await send("GET", "/api/tasks", member.cookie);
+```
+
+- `loginAsMember()` と `loginAsAdmin()` は、呼ぶたびにユーザーを 1 人作ってログインした状態にし、`cookie`（そのまま Cookie ヘッダーに入れる値）と `user`（作ったユーザーの行）を返します。
+- `sendJson` は `Content-Type: application/json` を自動で付けます。自分で `request` を使って JSON を送るときは、これを忘れると 400 になります。
+- DB を直接見たいときは、`import { env } from "cloudflare:workers"` の `env.DB` を Drizzle に渡します。
+- テストの設定は `apps/api/vitest.config.ts` にあります。`apps/web/wrangler.jsonc` の `compatibility_date` などを変えたときは、こちらも合わせます。
+
+### 画面のテストの書き方
+
+- [React Testing Library](https://testing-library.com/docs/react-testing-library/intro/) で画面を組み立て、ボタンの名前やラベルなど、利用者に見えるもので要素を探します（`screen.getByRole("button", { name: "投稿" })` など）。
+- 入力やクリックは `@testing-library/user-event` で行います。
+- `useNavigate` などを使うページは、`<MemoryRouter>` で囲んで表示します。
+- 本物の API には届かないので、API を呼ぶ処理を試すときは `fetch` を `vi.spyOn` で差し替えます。
+- 見た目（色やクラス）はテストしません。設定は `apps/web/vitest.config.ts` にあります。
 
 ## フォルダ構成
 

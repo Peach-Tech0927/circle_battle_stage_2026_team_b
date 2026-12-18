@@ -1,4 +1,4 @@
-# PR と main への push のたびに、lint・整形・型チェックを実行する
+# PR と main への push のたびに、lint・整形・型チェック・テストを実行する
 name: check
 
 on:
@@ -24,3 +24,4 @@ jobs:
       - run: pnpm lint
       - run: pnpm fmt:check
       - run: pnpm typecheck
+      - run: pnpm test

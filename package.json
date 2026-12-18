@@ -12,7 +12,8 @@
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
     "db:generate": "pnpm --filter @app/api db:generate",
-    "db:migrate:local": "node scripts/migrate-local.mjs"
+    "db:migrate:local": "node scripts/migrate-local.mjs",
+    "test": "pnpm -r --no-bail test"
   },
   "devDependencies": {
     "oxfmt": "0.82.0",
