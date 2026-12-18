@@ -159,7 +159,7 @@ URL は `https://discord.com/api/webhooks/（ID）/（トークン）` の形で
 - 運営の人には、右上に「運営画面へ」「メンバー画面へ」の切り替えが出ます。運営でない人が `/admin` を開くと、メンバー画面に戻されます。
 - ページを足すときは `apps/web/src/pages/` にファイルを作り、`apps/web/src/App.tsx` の一覧に足します。
 - 運営用のページは、`App.tsx` の `<Route path="/admin" ...>` の中に足します。たとえば `/admin/tasks` なら、`<Route path="tasks" element={<AdminTasksPage />} />` を `index` の行の下に書きます。外に書くと、運営でない人にも表示されてしまいます。
-- 各ページの先頭には `PageTitle` を 1 つ置きます。ブラウザのタブの名前も、ここで決まります。
+- 各ページの先頭には `PageTitle` を 1 つ置きます。ブラウザのタブの名前も、ここで決まります。別のページへ移ったとき（URL のパスが変わったとき）は、見出しにフォーカスを移します。読み込みが終わって見出しの文が変わったときや、クエリだけが変わったときは動かしません。
 
 ## 見た目の作り方
 
@@ -167,8 +167,9 @@ URL は `https://discord.com/api/webhooks/（ID）/（トークン）` の形で
 
 - **色・角丸・文字の大きさは、テーマのクラスを使う**: `bg-key-900`（主なピンク）、`text-solid-gray-800`（本文の文字色）、`rounded-8`（角丸）、`text-std-16N-170`（本文の文字）など。自分で色コードを書かないでください。
 - **キーカラーはピンクに差し替えている**: テーマの `key` の色（もとは青）を `apps/web/src/index.css` で上書きしています。指定のピンク `#F29FC2` は `key-300` に置き、白い文字を載せる `key-900` には同じ色合いの濃いピンクを使っています。
-- **部品は `apps/web/src/components/` のものを使う**: `Button`（ボタン）、`Card`（枠）、`Notice`（結果や注意の表示）、`PageTitle`（ページの見出し）、`Badge`（状態や種類の小さなラベル）、`Avatar`（ユーザーのアイコン。画像がない人は名前の 1 文字目）、`UserLink`（アイコンと、ユーザーのページへの名前のリンク）、`TextLink`（文中のリンク）、`PointStanding`（累計・今週のポイントと順位）、`Loading`・`LoadError`・`LoadMore`（読み込み中・読み込みの失敗・「もっと見る」。`LoadState.tsx`）。
-- **日時・ポイント・順位の書き方は `apps/web/src/format.ts` の関数を使う**: 日時は端末に関係なく日本時間で出します（`formatDateTime`）。順位がないときの「—」もここで決めています。
+- **部品は `apps/web/src/components/` のものを使う**: `Button`（ボタン）、`Card`（枠）、`Notice`（結果や注意の表示）、`PageTitle`（ページの見出し）、`Badge`（状態や種類の小さなラベル）、`Avatar`（ユーザーのアイコン。画像がない人は名前の 1 文字目）、`UserLink`（アイコンと、ユーザーのページへの名前のリンク）、`TextLink`（文中のリンク）、`PointStanding`（累計・今週のポイントと順位）、`Loading`・`LoadError`・`LoadMore`（読み込み中・読み込みの失敗・「もっと見る」。`LoadState.tsx`）、`ConfirmAction`（取り消せない操作の前の、その場の確認）、`ActionResult`（ボタンで行った操作の結果。出たらそこへフォーカスを移す）。
+- **日時・ポイント・順位・名前の書き方は `apps/web/src/format.ts` の関数を使う**: 日時は端末に関係なく日本時間で出します（`formatDateTime`）。順位がないときの「—」もここで決めています。名前は `displayName` を通します（表示名が空・空白だけならユーザー名にし、文字の向きを変える制御文字を取り除きます）。
+- **URL から来た ID は `apps/web/src/ids.ts` の `isId` で形を確かめてから API に渡す**: hono の `hc` は `param` をエンコードせずにパスへ埋め込むので、`..%2F` のような値で別の API を呼べてしまいます。形が違えば API を呼ばずに「見つかりません」を出します。
 - **API から読む処理は `useLoad`、「もっと見る」は `usePagedList` を使う**（`apps/web/src/`）: 読み込み中・失敗・古い応答の扱いと、二重送信の防止をまとめています。API の失敗は `api.ts` の `responseError` で例外にすると、401（ログインの期限切れ）のときに `LoadError`・`LoadMore` が「ログインし直す」案内を出します。
 - **ボタンの使い分け**: 塗り（`solid`）はそのページでいちばん大事な操作に 1 つだけ。その次はアウトライン（`outline`）、補助的な操作はテキスト（`text`）。
 - **色だけで伝えない**: エラーや成功は、色に加えて言葉でも伝えます（`Notice` の `title`）。
