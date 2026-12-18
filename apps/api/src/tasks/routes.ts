@@ -10,9 +10,13 @@ import { displayName, notifyAdminReviewRequested, runAfterResponse } from "../di
 import { selectMemberTasks } from "./member-tasks";
 import { join, type ParticipationError, transition } from "./participation";
 
-/** 操作に失敗したときの応答。タスクがなければ 404、状態が合わなければ 409 */
+/**
+ * 操作に失敗したときの応答。タスクがなければ 404、状態が合わなければ 409。
+ * リクエストの途中で本人が無効にされていたら、ログインしていないのと同じ 401（requireUser と同じ形）
+ */
 function participationError(c: Context<AppEnv>, result: ParticipationError) {
   const { error, ...detail } = result;
+  if (error === "unauthorized") return c.json({ ok: false as const, error }, 401);
   if (error === "not_found") return c.json({ ok: false as const, error }, 404);
   return c.json({ ok: false as const, error, ...detail }, 409);
 }
