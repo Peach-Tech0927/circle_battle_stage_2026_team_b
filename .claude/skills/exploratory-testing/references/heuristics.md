@@ -88,7 +88,8 @@ SKILL.md の観点ごとの具体的な試し方と、このアプリの画面�
 
 ### 画面幅
 
-- `resize_window` で 375px（スマホ）と 768px。`window.innerWidth` で実際の幅を確かめる。
+- `resize_window` で 375px（スマホ）と 768px。そのあと必ず `window.innerWidth` で実際の幅を確かめる。ブラウザのウィンドウには最小の幅があり、指定より広いままのことも、まったく変わらないこともある。
+- 幅が変わらなかったときは、「3. ブラウザで使える小技」の、同じページを指定の幅の枠（iframe）の中に開く方法を試す。それもできなければ、その幅は「未確認」と報告する。確かめていない幅で「崩れない」と書かない。
 - 横スクロールが出ないか（`document.documentElement.scrollWidth > innerWidth`）。
 - 長いタスク名・長い英数字の名前・大きなポイントで、見出し・表・ボタンが崩れないか。
 - タッチターゲット（ボタン）が小さすぎないか。
@@ -145,6 +146,24 @@ document.activeElement?.outerHTML.slice(0, 200);
 // 画面の幅
 window.innerWidth;
 ```
+
+`resize_window` で幅が変わらないときは、いまのページを指定の幅の枠の中に開いて確かめる。枠の中では、Tailwind の `sm:` などの切り替えも枠の幅で決まる。同じオリジンなので Cookie もそのまま使われる。再読み込みすれば消える。
+
+```js
+// 375px の枠を重ねて開く
+const f = document.createElement("iframe");
+f.src = location.href;
+f.id = "exp-narrow";
+f.style.cssText =
+  "position:fixed;top:0;left:0;width:375px;height:100vh;border:0;background:#fff;z-index:2147483647";
+document.body.append(f);
+// 読み込みが終わってから: 枠の中の幅と、横スクロールが出ているか
+const w = document.getElementById("exp-narrow").contentWindow;
+[w.innerWidth, w.document.documentElement.scrollWidth > w.innerWidth];
+```
+
+- 枠の中が空のままなら、ヘッダー（`X-Frame-Options`、CSP の `frame-ancestors`）で埋め込みが止められている。その場合はこの方法は使えないので、「未確認」と報告する。
+- 枠の中を操作するときは、スクリーンショットで位置を確かめてからクリックする。
 
 - 証拠には、スクリーンショットに加えて、ネットワークのリクエストの URL・状態コード・応答の本文を文字で残す。画像だけだと、あとで検索できない。
 - 一連の操作は `gif_creator` で録画しておくと、再現手順の確認に使える。

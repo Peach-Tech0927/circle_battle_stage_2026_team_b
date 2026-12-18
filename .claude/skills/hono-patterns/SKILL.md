@@ -1,6 +1,6 @@
 ---
 name: hono-patterns
-description: "このリポジトリ（apps/api の Hono + Cloudflare Workers + D1/drizzle、apps/web の hono/client）で API を書く・直す・レビューするときの決まりと既存の部品をまとめたもの。ルートの置き場所、AppEnv と c.var.user、requireUser・requireAdmin・sameOriginOnly、hono/validator と packages/shared のスキーマでの検証、{ ok: false, error } の応答とステータスコードの使い分け、hc で型を共有するルートの書き方、D1 の batch と条件付き書き込み（409）、Discord への fetch と waitUntil、Cookie やヘッダーの安全面、apps/api/test のテストの書き方を扱う。「API を足して」「エンドポイントを作って」「ルートを追加」「運営用の API」「Hono で」「D1 に書き込む処理」「409 を返す」「API のテストを書いて」「この API をレビューして」のような依頼や、apps/api/src・apps/web/src/api.ts・hc の呼び出しに触れる作業では、小さな修正でもまずこのスキルを読むこと。入力の検証で何を確かめるかの一覧は validation-checks スキルにある。"
+description: "apps/api（Hono + Cloudflare Workers + D1/drizzle）の API を実装・レビューするときの主担当のスキル。ルートの置き場所、middleware、応答とステータスコードの形、hc での型の共有と param の扱い、D1 の batch と条件付き書き込み、外部への fetch、API のテストの書き方と、既存の部品をまとめている。「API を足して」「エンドポイントを作って」「ルートを追加」「運営用の API」「D1 に書き込む処理」「409 を返す」「API のテストを書いて」「この API をレビューして」と頼まれたときや、apps/api/src を書く・直す・レビューするときは、小さな修正でも先にこのスキルを読むこと。画面の実装は react-patterns、入力の決まりの点検は validation-checks、安全面の点検は security-checks を使う。"
 ---
 
 # hono-patterns
@@ -108,7 +108,19 @@ packages/shared/src/index.ts  画面と API で共有する zod スキーマ・�
 - `c.json(body, status)` のステータスは数値リテラルで書く。hc はステータスごとに応答の型を分けるので、`res.status === 201` で絞れる。
 - middleware が返す 401/403 はルートの型に出てこない。画面では `const status: number = res.status;` と広げてから比べる（`AdminTaskNewPage.tsx`、`UserPage.tsx`）。失敗は `apps/web/src/api.ts` の `responseError(status)` で例外にし、`failureOf` で 401 と通信の失敗を分ける。
 - 画面で受け取った応答も、shared のスキーマで `parse` してから使う（`userProfileResponseSchema.parse(await res.json())`）。
-- **hc の `param` は値をエンコードしない。** `useParams()` で取った値など、URL や利用者から来た値は `encodeURIComponent` してから `param` に渡す。そのまま渡すと `../` や `%2F` でほかのパスを呼べてしまう。`<Link to>` で組み立てるときも同じ（`UserLink.tsx` や `TasksPage.tsx` はエンコードしている）。クエリは hc が `URLSearchParams` で組み立てるので、`query` には生の値を渡してよい。
+- クエリは hc が `URLSearchParams` で組み立てるので、`query` には生の値を渡してよい。
+
+### hc の `param` に渡す値
+
+ほかのスキル（react-patterns・validation-checks・security-checks）は、この節を参照する。
+
+hc は `param` の値をエンコードせず、そのまま URL に埋め込む（`hono/client` の `replaceUrlParam`）。画面の `useParams()` はデコード済みの値を返すので、`/users/..%2Ftasks` を開くと `../tasks` が `param` に入り、`fetch` が `..` を畳んで別の API（`/api/tasks`）を呼ぶ。POST や DELETE なら、別の資源への操作になる。次の 3 つを重ねて守る。
+
+1. **URL から来た ID は、API を呼ぶ前に形を確かめる。** ID はどれも `crypto.randomUUID()` の UUID なので、UUID の形でなければ呼ばずに「見つかりません」にする。確かめる関数は `packages/shared` に 1 つ置いて使い回す（まだ無ければ足す）。
+2. **`param` には `encodeURIComponent` した値を渡す。** `/` や `?` や `#` を含む値でパスが崩れるのを防ぐ。ただし、これだけでは足りない。`encodeURIComponent("..")` は `..` のままで、`%2E%2E` と書いても URL の決まりで `..` と同じに畳まれる。だから 1 の形の確認が要る。
+3. **書き込み（POST・PATCH・DELETE）の `param` には、URL の値ではなく、読み込んだ API の応答に入っている ID を使う**（`task.id` など）。応答の ID は DB にある値なので、URL に何を書かれても別のパスにはならない。
+
+`<Link to>` で URL を組み立てるときも `encodeURIComponent` する（`UserLink.tsx` や `TasksPage.tsx` がその形）。
 
 ## 7. D1 と drizzle
 
@@ -170,7 +182,7 @@ Discord への通知（`apps/api/src/discord/notify.ts`）が見本。外部に�
 - 本文なし・`text/plain` の POST が `{}` として検証され、全項目が必須のエラーで返った。JSON の本文を受け取るルートでは、Content-Type を確かめずに検証へ進めない。
 - 作成 API の 201 が、DB の行ではなく入力から組み立てた値を返していた。`.returning()` の行を返す。
 - 検証エラーの形が API ごとにばらばら（`invalid_input` + `issues`、`invalid_period`、`invalid_cursor`、`invalid_json`）で、根っこのエラー文が zod の英語のままだった。新しく足すときは既存の形に合わせ、画面が出す文は日本語にする。
-- hc の `param` に、URL から取った値をエンコードせずに渡していた。`encodeURIComponent` する。
+- hc の `param` に、URL から取った値をそのまま渡していて、`..%2F` で別の API を呼べた。6 節の「hc の `param` に渡す値」の 3 つ（形の確認・エンコード・書き込みには応答の ID）を守る。
 - メンバー向けのタスク API が作成者を返し、誰が運営か推測できた。返す項目が仕様（issue #28 の 6 節）に合っているか確かめる。
 - ログインなしで DB に書き込める確認用のルートが残っていた。公開の前に消す。
 - 運営の GitHub ID の環境変数を `Number()` で読み、`"1e3"` が 1000 になった。環境変数の数値は `/^\d+$/` で確かめてから数値にする。`auth/routes.ts` の `adminIds` を触るときは、この読み方になっているか確かめる。
@@ -184,5 +196,5 @@ Discord への通知（`apps/api/src/discord/notify.ts`）が見本。外部に�
 4. 書き込みは条件付きにし、0 行なら理由を調べて 404 / 403 / 409 を返す。
 5. 失敗は `{ ok: false, error }`、成功は応答スキーマで `parse` してから返す。
 6. `apps/api/test` にテストを足し、`pnpm --filter @app/api test` と `pnpm typecheck` を通す。
-7. 画面から呼ぶなら `client.api.…` で呼び、`param` はエンコードし、応答をスキーマで `parse` する。
+7. 画面から呼ぶなら `client.api.…` で呼び、`param` は 6 節の決まりで渡し、応答をスキーマで `parse` する。
 8. README の API の表（「タスクの参加の流れ」「運営の承認 API」など）に行を足す。

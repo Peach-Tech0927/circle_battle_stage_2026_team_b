@@ -1,6 +1,6 @@
 ---
 name: security-checks
-description: このリポジトリ（Hono + Cloudflare Workers + D1/drizzle + GitHub OAuth + Discord Webhook + React SPA）に変更を入れるとき・レビューするときのセキュリティの観点集。新しい API ルート、権限（運営とメンバー）、ログインやセッション、Cookie、参加・承認などの書き込み、Discord 通知や外部への fetch、画面での URL やユーザー入力の表示、秘密情報、ヘッダー、依存を触る変更では、頼まれていなくてもこのスキルで確かめる。「セキュリティ的に大丈夫？」「認可の漏れがないか見て」「この API 安全？」「脆弱性ないか確認して」「権限まわりをレビューして」「CSRF や XSS は大丈夫？」のような依頼で使う。リポジトリ全体の監査やペンテストを頼まれたときは、汎用の security-audit スキルを使い、このスキルはその補足として読む。
+description: "このリポジトリの変更や差分を、セキュリティの面から点検するスキル（認証と認可、返す情報、CSRF、OAuth とセッション、同時操作、XSS、外部への fetch、秘密情報、ヘッダー）。「セキュリティ的に大丈夫？」「認可の漏れがないか見て」「この API 安全？」「脆弱性ないか確認して」「権限まわりをレビューして」「CSRF や XSS は大丈夫？」と頼まれたときに使う。頼まれていなくても、権限・ログインやセッション・Cookie・外部への fetch・秘密情報に関わる変更を入れた・レビューするときは、このスキルで確かめること。実装の書き方は hono-patterns・react-patterns、入力の形や長さの決まりは validation-checks を使う。リポジトリ全体の監査やペンテストは汎用の security-audit を使い、このスキルはその補足として読む。"
 ---
 
 # security-checks
@@ -136,7 +136,7 @@ description: このリポジトリ（Hono + Cloudflare Workers + D1/drizzle + Gi
 
 ### 画面から API を呼ぶとき
 
-- `hono/client` の `hc` は、`param` に渡した値をエンコードしない（`replaceUrlParam` がそのまま埋め込む）。URL のパラメータ（`useParams` の値）を渡すときは `encodeURIComponent` してから渡すか、形（UUID など）を確かめてから渡す。そのままだと `..%2F` などで別の API のパスに差し替えられ、POST / DELETE が別の資源に飛ぶ。
+- URL のパラメータ（`useParams` の値）を `hc` の `param` にそのまま渡していないか。`..%2F` などで別の API のパスに差し替えられ、POST / DELETE が別の資源に飛ぶ。`encodeURIComponent` だけでは `..` が残るので、形（UUID）の確認があるか、書き込みに API の応答の ID を使っているかまで見る。決まりは `hono-patterns` の「hc の `param` に渡す値」にある。
 - API の失敗は `responseError` で例外にし、401 を `UnauthorizedError` として扱う。応答の本文をそのまま表示しない。
 
 ### 依存

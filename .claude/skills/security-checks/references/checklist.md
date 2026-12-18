@@ -101,7 +101,7 @@ git diff origin/main... | grep -nE '^\+.*(ghp_|gho_|discord(app)?\.com/api/webho
 
 - [ ] 新しい秘密は `Bindings`（`apps/api/src/env.ts`）と `apps/web/.dev.vars.example`（値は空）に名前だけ足した。
 - [ ] `wrangler.jsonc` の `vars` に秘密を書いていない。本番は `pnpm exec wrangler secret put <名前>`（`apps/web` で）。
-- [ ] `.dev.vars` を `cat` して会話やログに出していない。設定の有無だけ見るなら `grep -c '^DISCORD_ADMIN_WEBHOOK_URL=.' apps/web/.dev.vars` のように件数だけ出す。
+- [ ] `.dev.vars` を `cat` して会話やログに出していない。Discord の Webhook が設定されているかだけを見るなら、`exploratory-testing` スキルの `scripts/check-discord.mjs` を使う（値を出さず、`KEY = 値` や `export` の書き方、環境別のファイルも数え、迷ったら「設定あり」とする）。自前の `grep '^KEY=.'` は書き方の違いを見落とすので、「設定なし」の根拠にしない。
 
 ## 10. ヘッダー・量・依存
 
@@ -162,6 +162,6 @@ curl -s -i -X POST http://localhost:5173/api/tasks/<taskId>/participation \
   -H "Cookie: session=<トークン>" -H "Origin: https://evil.example"
 ```
 
-`hc` の `param` のエンコード漏れは curl では再現しない（ブラウザの `useParams` がデコードした値を `hc` がそのまま埋め込み、`fetch` が `..` を畳むところで起きる）。ブラウザで `http://localhost:5173/users/..%2Ftasks` や `http://localhost:5173/tasks/..%2Fme%2Fsummary` を開き、ネットワークのリクエスト（`read_network_requests`）で実際に呼ばれた API のパスを見る。
+`hc` の `param` の扱いの漏れ（決まりは `hono-patterns` の「hc の `param` に渡す値」）は curl では再現しない（ブラウザの `useParams` がデコードした値を `hc` がそのまま埋め込み、`fetch` が `..` を畳むところで起きる）。ブラウザで `http://localhost:5173/users/..%2Ftasks` や `http://localhost:5173/tasks/..%2Fme%2Fsummary` を開き、ネットワークのリクエスト（`read_network_requests`）で実際に呼ばれた API のパスを見る。
 
 `--remote` は付けない。本番の DB に触る。

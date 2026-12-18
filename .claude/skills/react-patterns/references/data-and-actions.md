@@ -28,7 +28,7 @@ SKILL.md の「データの読み込み」「操作」の補足。新しく書�
 - クエリは `useSearchParams` で読み、知らない値は既定値に倒す関数を通す（`periodFrom`）。
 - 読み込み関数は `useCallback(..., [period])` で、値が変わったときだけ作り直す。`useLoad` は関数が変わると読み直し、前の関数の結果は「読み込み中」として扱うので、切り替え直後に前の期間の一覧が一瞬出ることもない。
 - パスの値（`useParams`）は、外側の部品で `key` に使って中身を作り直す。`UserPage` → `UserPageContent key={userId}`。
-- hc の `param` に渡すときは `encodeURIComponent(userId)` にする（hc はエンコードしない）。
+- hc の `param` に渡す前に、ID の形（UUID）を確かめ、`encodeURIComponent` する。書き込みの操作には、読み込んだ応答の ID を使う（決まりは `hono-patterns` の「hc の `param` に渡す値」）。
 
 ## 3. 404 を「見つかりません」にする
 
@@ -70,8 +70,8 @@ SKILL.md の「データの読み込み」「操作」の補足。新しく書�
 
 ## 7. 運営の承認系の操作
 
-手本: `apps/web/src/pages/adminApproval.tsx` の `useAdminAction`、`ConfirmAction`、`ActionResult`、`ActionButton`、`RowConfirm`
+手本: `apps/web/src/pages/adminApproval.tsx` の `useAdminAction`、`ActionResult`、`ActionButton`、`RowConfirm`
 
 - 承認・非承認・取り消しを足すときはこれらを使う。行の中の確認、Esc でやめる、やめたら開いたボタンへフォーカスを戻す、結果へフォーカスを移す、を引き受けている。
 - 同じファイルに `useLatestLoad`・`formatJst`・`UserBadge`・`displayName` のような独自の読み込み・表記の道具が残っていても使わない。`useLoad`・`format.ts`・`UserLink`/`Avatar` を使う。
-- 承認系の流れでは `ConfirmAction` を再利用してよいが、新しい確認 UI を別に作るときは、開いたときに確定ボタンへフォーカスを移すことと、確認を `role="status"` の `Notice` の中に置くことはまねしない（理由は `a11y-checks` の「キーボードとフォーカス」「live region」）。
+- 確認の表示（`ConfirmAction`）は、いまの形のまま広げない。開いたときに確定ボタンへフォーカスを移すことと、確認を `role="status"` の `Notice` の中に置くことが `a11y-checks` の「キーボードとフォーカス」「live region」に合わず、型も承認専用（`ActionTarget`）だからである。確認を足す・直すときは、先に `ConfirmAction` を直して承認以外でも使える形にし、`components/` へ移してから、どの画面でもその 1 つを使う（手順は SKILL.md の「操作」）。すでに直っていれば、そのまま使う。

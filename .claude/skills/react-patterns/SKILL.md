@@ -1,6 +1,6 @@
 ---
 name: react-patterns
-description: "apps/web（React 19 + react-router + Tailwind v4 + デジタル庁テーマ）で画面・部品・hooks を実装するときの書き方。「ページを足して」「画面を作って」「コンポーネントを作って」「API から読み込んで表示して」「フォームを作って」「ボタンで API を呼んで」「この画面のテストを書いて」「React の書き方を見て」と頼まれたら、apps/web/src の .tsx や .ts を書く・直す前に必ず使う。useLoad・usePagedList・responseError・LoadError などの既存の道具を再利用し、古い応答での上書き・二重送信・401・hc の param のエンコード・zod での事前検証・Testing Library のテストの決まりを守るための手引き。使い勝手の点検は ux-checks、アクセシビリティの点検は a11y-checks を使う。"
+description: "apps/web（React 19 + react-router + Tailwind v4 + デジタル庁テーマ）の画面・部品・hooks を実装するときの主担当のスキル。既存の道具（useLoad・usePagedList・LoadError・format.ts など）の使い方と、読み込み・操作・フォーム・画面のテストの書き方をまとめている。「ページを足して」「画面を作って」「コンポーネントを作って」「API から読み込んで表示して」「フォームを作って」「ボタンで API を呼んで」「この画面のテストを書いて」と頼まれたときや、apps/web/src の .tsx・.ts を書く・直すときは、先に必ずこのスキルを読むこと。API 側の実装は hono-patterns、書き終えた画面の点検は ux-checks・a11y-checks を使う。"
 ---
 
 # React の書き方（apps/web）
@@ -67,7 +67,7 @@ description: "apps/web（React 19 + react-router + Tailwind v4 + デジタル庁
 ## hc の呼び方
 
 - `apps/web/src/api.ts` の `client` を使い、`fetch` を直接書かない。
-- **`param` に入れる値は `encodeURIComponent` してから渡す**。hono の hc は param をエンコードせず、そのまま URL に埋め込む。URL から来た値（`useParams` の結果）を渡すと `../` や `%2F` を含む値でパスを差し替えられる。リンクの `to` でも `UserLink` / `TasksPage` は `encodeURIComponent` している。既存のコードに素のまま渡している箇所があっても、まねしない。
+- **`useParams` の値を、そのまま `param` に渡さない**。hc は `param` をエンコードせず URL に埋め込むので、`..%2F` を含む URL で別の API を呼ばせられる。URL から来た ID は形（UUID）を確かめてから `encodeURIComponent` して渡し、書き込みの操作には API の応答に入っている ID を使う。理由と細かい決まりは `hono-patterns` の「hc の `param` に渡す値」にある。既存のコードに素のまま渡している箇所があっても、まねしない。
 - `query` は hc が `URLSearchParams` で組み立てるので、エンコードは要らない。
 
 ## 操作（ボタンで API を呼ぶ）
@@ -81,7 +81,12 @@ description: "apps/web（React 19 + react-router + Tailwind v4 + デジタル庁
 - **409 は「状態が変わっていた」なので、理由を伝えて読み直す**（`conflictMessage`）。404 も読み直して「見つかりません」に任せる。
 - **401 はログインし直す案内にする**。`LoadError` に `reason="unauthorized"` を渡すと共通の案内が出る（`TaskDetailPage` の `result.kind === "unauthorized"`）。「ログインしてください」の一文だけで終わらせない。
 - **利用者には決まった文だけを見せ、例外の中身は `console.error` に残す**。`e.message` や「API が 500 を返しました」を画面に出さない。
-- 運営の承認系の操作を足すときは `adminApproval.tsx` の `useAdminAction` / `ConfirmAction` を使う。ただし、残っている独自の読み込み・表記の道具は上のとおり手本にしない。確認 UI の作り方（初期フォーカス、`role="status"` の中に確認を置くこと）は `a11y-checks` の「キーボードとフォーカス」「live region」と照らして、新しい確認 UI にはそのまま写さない。
+- 運営の承認系の操作を足すときは `adminApproval.tsx` の `useAdminAction` を使う。ただし、残っている独自の読み込み・表記の道具は上のとおり手本にしない。
+- **確認の表示は、共通の部品を 1 つにして使う。画面ごとに作らない。** いまある `ConfirmAction`（`adminApproval.tsx`）は承認専用の型（`ActionTarget`）に結び付いていて、開いたときに確定ボタンへフォーカスを移し、確認を `role="status"` の `Notice` の中に置いている。どちらも `a11y-checks` の「キーボードとフォーカス」「live region」に合わない。そのため、確認を足す・直すときは次の順にする。
+  1. `ConfirmAction` が直っているかを確かめる（初期フォーカスが問いかけの文か「やめる」、`status` の外、Esc で閉じる、やめたら開いたボタンへ戻る）。
+  2. 直っていなければ、まず `ConfirmAction` を直し、承認以外でも使える形（問いかけ・補足・確定ボタンの名前を props で受け取る）にして `components/` へ移す。テスト（`AdminSubmissionsPage.test.tsx`）も合わせて直す。
+  3. そのうえで、新しい確認（辞退など）でも同じ部品を使う。直す前の `ConfirmAction` をそのまま別の画面に広げたり、まねて 2 つ目を作ったりしない。
+- 頼まれた範囲が小さく、共通の部品を直すところまで手を広げてよいか分からないときは、先にそう伝えて相談する。
 
 ## フォーム
 
