@@ -122,7 +122,10 @@ export const myProgressSchema = z.object({
 });
 export type MyProgress = z.infer<typeof myProgressSchema>;
 
-/** APIで返すタスク1件のデータ */
+/**
+ * 運営の作成・編集 API（/api/admin/tasks）が返すタスク 1 件。作成者の ID（createdBy）を含む。
+ * メンバー向けの API には memberTaskSchema を使う（作成者を返さない）
+ */
 export const taskSchema = z.object({
   id: z.string(),
   title: z.string(),
@@ -137,7 +140,7 @@ export const taskSchema = z.object({
   type: taskTypeSchema,
 });
 
-/** 一覧APIは、タスクの配列を返す */
+/** taskSchema の配列 */
 export const taskListSchema = z.array(taskSchema);
 
 export type Task = z.infer<typeof taskSchema>;
@@ -145,7 +148,7 @@ export type Task = z.infer<typeof taskSchema>;
 export type TaskList = z.infer<typeof taskListSchema>;
 
 /**
- * ほかの人に見せてよいユーザー情報。運営かどうか（isAdmin）は含めない（#28 の 6 節）。タスクの作成者にも使う。
+ * ほかの人に見せてよいユーザー情報。運営かどうか（isAdmin）は含めない（#28 の 6 節）。
  * userSchema から pick せず別に書くのは、userSchema に項目が増えてもここへ自動で混ざらないようにするため
  */
 export const publicUserSchema = z.object({
@@ -161,9 +164,11 @@ export const closedReasonSchema = z.enum(CLOSED_REASONS);
 
 /**
  * メンバー向けの一覧・詳細（GET /api/tasks、GET /api/tasks/:taskId）が返すタスク 1 件。
- * 運営の作成・編集 API は taskSchema の形のまま返すので、別のスキーマにしている
+ * タスクを作るのは運営だけなので、作成者（createdBy）を返すと誰が運営か分かってしまう。
+ * #28 の 6 節（ほかの人が運営かどうかを API は返さない）に合わせ、作成者は含めない。
+ * 運営の作成・編集 API は taskSchema の形（createdBy あり）で返す
  */
-export const memberTaskSchema = taskSchema.extend({
+export const memberTaskSchema = taskSchema.omit({ createdBy: true }).extend({
   /** 外れた人（released）を除く参加者の数。参加中・承認待ち・完了の合計で、定員もこれで数える */
   participantCount: z.number().int().nonnegative(),
   /** closedReasons が空なら open、1 件以上なら closed */
@@ -176,8 +181,6 @@ export const memberTaskSchema = taskSchema.extend({
   myProgress: myProgressSchema
     .extend({ status: z.enum(["in_progress", "submitted", "completed"]) })
     .nullable(),
-  /** 作成者。作成者が削除されていれば null */
-  creator: publicUserSchema.nullable(),
 });
 export const memberTaskListSchema = z.array(memberTaskSchema);
 export type MemberTask = z.infer<typeof memberTaskSchema>;

@@ -1,5 +1,5 @@
 import type { MemberTask } from "@app/shared";
-import { type Handler, mockApi, publicUser } from "./fake-api";
+import { type Handler, mockApi } from "./fake-api";
 
 // タスクの画面のテストで使う、API の応答の見本と、応答を順に返す道具
 
@@ -10,7 +10,6 @@ export function memberTask(overrides: Partial<MemberTask> = {}): MemberTask {
     title: "部室の掃除",
     description: "机と床をきれいにする",
     rewardPoints: 10,
-    createdBy: "u1",
     createdAt: "2026-12-01T00:00:00.000Z",
     updatedAt: "2026-12-01T00:00:00.000Z",
     status: "open",
@@ -21,7 +20,6 @@ export function memberTask(overrides: Partial<MemberTask> = {}): MemberTask {
     recruitmentStatus: "open",
     closedReasons: [],
     myProgress: null,
-    creator: publicUser("u1", "運営 太郎"),
     ...overrides,
   };
 }

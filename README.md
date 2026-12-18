@@ -234,7 +234,8 @@ URL は `https://discord.com/api/webhooks/（ID）/（トークン）` の形で
 | 判定の依頼を取り下げる | `DELETE /api/tasks/:taskId/participation/submission` | 承認待ち                           | 自分の進捗（`in_progress`）      |
 | 辞退する               | `DELETE /api/tasks/:taskId/participation`            | 参加中・承認待ち                   | 自分の進捗（`released`・本人）   |
 
-- 一覧・詳細は `packages/shared` の `memberTaskSchema` の形で返します。タスクの項目に加えて、参加人数 `participantCount`（参加中・承認待ち・完了の合計）、募集の状態 `recruitmentStatus`（`open` / `closed`）とその理由 `closedReasons`（`manual` 手動で終了 / `deadline_passed` 締め切りを過ぎた / `capacity_reached` 満員）、自分の外れていない進捗 `myProgress`（参加の API が返すのと同じ形。外れたあと・未参加なら `null`）、作成者 `creator` が入ります。
+- 一覧・詳細は `packages/shared` の `memberTaskSchema` の形で返します。タスクの項目に加えて、参加人数 `participantCount`（参加中・承認待ち・完了の合計）、募集の状態 `recruitmentStatus`（`open` / `closed`）とその理由 `closedReasons`（`manual` 手動で終了 / `deadline_passed` 締め切りを過ぎた / `capacity_reached` 満員）、自分の外れていない進捗 `myProgress`（参加の API が返すのと同じ形。外れたあと・未参加なら `null`）が入ります。
+- タスクを作るのは運営だけなので、一覧・詳細は作成者（`createdBy`）を返しません。返すと誰が運営か分かってしまうためです（#28 の 6 節）。作成者は運営向けの作成・編集 API（`taskSchema`）だけが返します。
 - 参加などの操作の応答は自分の進捗（`myProgressSchema`）だけです。画面は、成功したら詳細を読み直して参加人数や募集の状態を更新します。
 - 募集中かどうかは、一覧・詳細も参加の API も `closedReasonsOf`（`apps/api/src/tasks/recruitment.ts`）で決めます。参加の SQL の条件（`participation.ts`）と食い違わないことは `apps/api/test/member-tasks.test.ts` で確かめています。片方を変えたら、もう片方も合わせます。
 - 募集終了・締め切り・満員で止まるのは新しい参加だけです。参加済みの人の判定依頼・取り下げ・辞退は続けられます。

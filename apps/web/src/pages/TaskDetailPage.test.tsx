@@ -33,7 +33,7 @@ const myCard = () =>
 const inProgress = myProgress("in_progress");
 
 describe("表示", () => {
-  test("説明・作成者・募集の情報を出す", async () => {
+  test("説明・募集の情報を出す", async () => {
     await openWith(
       memberTask({
         description: "1 行目\n2 行目",
@@ -48,8 +48,8 @@ describe("表示", () => {
     expect(text).toContain("募集中");
     expect(text).toContain("3 / 5 人");
     expect(text).toContain("2026年12月31日 18:00");
-    // 作成者は、そのユーザーのページへのリンクにする
-    expect(screen.getByRole("link", { name: "運営 太郎" }).getAttribute("href")).toBe("/users/u1");
+    // 作成者は出さない（誰が運営か分かってしまうため。#28 の 6 節）
+    expect(screen.queryByText("作成者")).toBeNull();
     expect(screen.getByText(/1 行目/).textContent).toBe("1 行目\n2 行目");
     // メンバーには運営の参加者の画面へのリンクを出さない
     expect(screen.queryByRole("link", { name: /参加者の画面/ })).toBeNull();

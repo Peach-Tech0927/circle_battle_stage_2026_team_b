@@ -10,7 +10,6 @@ import { LoadError, Loading } from "../components/LoadState";
 import { Notice } from "../components/Notice";
 import { PageTitle } from "../components/PageTitle";
 import { TextLink } from "../components/TextLink";
-import { UserLink } from "../components/UserLink";
 import { formatPoints } from "../format";
 import {
   closesAtLabel,
@@ -24,7 +23,8 @@ import {
   recruitmentTone,
 } from "../taskDisplay";
 
-// タスク詳細（/tasks/:taskId）。説明・作成者・募集の状態と、自分の状態に応じた操作のボタンを出す。
+// タスク詳細（/tasks/:taskId）。説明・募集の状態と、自分の状態に応じた操作のボタンを出す。
+// 作成者は出さない（作成するのは運営だけなので、誰が運営か分かってしまう。#28 の 6 節）。
 // 運営も同じ画面からメンバーとして参加できる。
 
 type Load =
@@ -101,10 +101,6 @@ function TaskFacts({ task }: { task: MemberTask }) {
           <dd>{closesAtLabel(task)}</dd>
         </>
       )}
-      <dt className="text-std-16B-170">作成者</dt>
-      <dd className="min-w-0 break-all">
-        {task.creator === null ? "—" : <UserLink user={task.creator} />}
-      </dd>
     </dl>
   );
 }

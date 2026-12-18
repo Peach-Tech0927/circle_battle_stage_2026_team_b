@@ -1,4 +1,4 @@
-import type { Task, TaskList } from "@app/shared";
+import type { MemberTask, MemberTaskList, Task } from "@app/shared";
 import { describe, expect, test } from "vitest";
 import { loginAsAdmin, loginAsMember, send, sendJson } from "./helpers";
 
@@ -25,6 +25,12 @@ async function createTask(title: string) {
   return (await res.json()) as Task;
 }
 
+/** 作成 API の応答から、メンバー向けの一覧・詳細では返さない作成者の ID を除いたもの */
+function memberFieldsOf(task: Task) {
+  const { createdBy: _createdBy, ...fields } = task;
+  return fields;
+}
+
 describe("GET /api/tasks（一覧）", () => {
   test("未ログインは 401", async () => {
     const res = await send("GET", "/api/tasks");
@@ -38,8 +44,8 @@ describe("GET /api/tasks（一覧）", () => {
     expect(res.status).toBe(200);
     // 同じファイルのほかのテストで作ったタスクも入るので、件数ではなく「含まれる」で確かめる
     // 一覧には参加人数などの項目が足されるので、作成時の項目が含まれるかで確かめる
-    const list = (await res.json()) as TaskList;
-    expect(list).toContainEqual(expect.objectContaining(task));
+    const list = (await res.json()) as MemberTaskList;
+    expect(list).toContainEqual(expect.objectContaining(memberFieldsOf(task)));
   });
 });
 
@@ -55,7 +61,7 @@ describe("GET /api/tasks/:taskId（詳細）", () => {
     const { cookie } = await loginAsMember();
     const res = await send("GET", `/api/tasks/${task.id}`, cookie);
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject(task);
+    expect(await res.json()).toMatchObject(memberFieldsOf(task));
   });
 
   test("存在しないタスクは 404", async () => {
@@ -71,10 +77,12 @@ describe("種類（type）", () => {
     expect(task.type).toBe("growth");
     const { cookie } = await loginAsMember();
 
-    const list = (await (await send("GET", "/api/tasks", cookie)).json()) as TaskList;
+    const list = (await (await send("GET", "/api/tasks", cookie)).json()) as MemberTaskList;
     expect(list.find((t) => t.id === task.id)?.type).toBe("growth");
 
-    const detail = (await (await send("GET", `/api/tasks/${task.id}`, cookie)).json()) as Task;
+    const detail = (await (
+      await send("GET", `/api/tasks/${task.id}`, cookie)
+    ).json()) as MemberTask;
     expect(detail.type).toBe("growth");
   });
 });

@@ -152,7 +152,6 @@ describe("memberTaskSchema", () => {
     title: "部室の掃除",
     description: "机と床をきれいにする",
     rewardPoints: 10,
-    createdBy: "u1",
     createdAt: "2026-12-01T00:00:00.000Z",
     updatedAt: "2026-12-01T00:00:00.000Z",
     status: "open",
@@ -163,17 +162,14 @@ describe("memberTaskSchema", () => {
     recruitmentStatus: "open",
     closedReasons: [],
     myProgress: progress,
-    creator: { id: "u1", name: null, githubUsername: "admin", avatarUrl: null },
   };
 
   test("追加の項目を含むタスクは通る", () => {
     expect(memberTaskSchema.safeParse(task).success).toBe(true);
   });
 
-  test("myProgress と creator は null でもよい", () => {
-    expect(memberTaskSchema.safeParse({ ...task, myProgress: null, creator: null }).success).toBe(
-      true,
-    );
+  test("myProgress は null でもよい", () => {
+    expect(memberTaskSchema.safeParse({ ...task, myProgress: null }).success).toBe(true);
   });
 
   // 一覧・詳細では、外れた進捗は返さない（null にする）
@@ -186,8 +182,14 @@ describe("memberTaskSchema", () => {
     expect(memberTaskSchema.safeParse({ ...task, closedReasons: ["unknown"] }).success).toBe(false);
   });
 
-  test("作成者に運営かどうかは含めない", () => {
-    const parsed = memberTaskSchema.parse({ ...task, creator: { ...task.creator, isAdmin: true } });
-    expect(parsed.creator).not.toHaveProperty("isAdmin");
+  // 作成者が分かると誰が運営か分かるので、作成者の項目は返さない（#28 の 6 節）
+  test("作成者（createdBy・creator）を渡されても、結果には含めない", () => {
+    const parsed = memberTaskSchema.parse({
+      ...task,
+      createdBy: "u1",
+      creator: { id: "u1", name: null, githubUsername: "admin", avatarUrl: null },
+    });
+    expect(parsed).not.toHaveProperty("createdBy");
+    expect(parsed).not.toHaveProperty("creator");
   });
 });
