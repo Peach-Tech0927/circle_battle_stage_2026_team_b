@@ -13,7 +13,7 @@ export type Handler = (url: URL) => Response | Promise<Response>;
 
 /** ログイン中の本人として使うユーザー */
 export const me: User = {
-  id: "user-me",
+  id: "00000000-0000-4000-8000-00000000000e",
   githubUsername: "me-gh",
   name: "自分",
   avatarUrl: null,

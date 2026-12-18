@@ -1,7 +1,8 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { AuthProvider } from "../auth";
 import { AdminTaskNewPage } from "./AdminTaskNewPage";
 
 // 入力チェックと、API に送る本文・成功後のフォームを確かめる。fetch を差し替えて、本物の API には送らない。
@@ -266,7 +267,7 @@ describe("エラーの要約とフォーカス", () => {
     await userEvent.click(screen.getByRole("button", { name: "投稿" }));
 
     const alert = await screen.findByRole("alert");
-    expect(alert.parentElement).toBe(document.activeElement);
+    await waitFor(() => expect(alert.parentElement).toBe(document.activeElement));
     expect(
       within(alert).getByRole("link", { name: "締め切りは現在より後の日時にしてください" }),
     ).toBeTruthy();
@@ -385,7 +386,7 @@ describe("成功したとき", () => {
 
     const status = await screen.findByRole("status");
     expect(status.textContent).toContain("タスクを作成しました");
-    expect(status.parentElement).toBe(document.activeElement);
+    await waitFor(() => expect(status.parentElement).toBe(document.activeElement));
     expect(
       within(status).getByRole("link", { name: "作成したタスクを見る" }).getAttribute("href"),
     ).toBe("/tasks/task-1");
@@ -426,20 +427,28 @@ describe("戻る", () => {
     expect(screen.getByText("ホームの画面")).toBeTruthy();
   });
 
-  test("入力の途中なら確認を出し、「入力を続ける」に初期フォーカス。Esc で閉じて「戻る」へフォーカスを戻す", async () => {
+  test("入力の途中なら確認を出し、問いかけの文に初期フォーカス。Esc で閉じて「戻る」へフォーカスを戻す", async () => {
     renderPage();
     await userEvent.type(screen.getByLabelText(/タイトル/), "部室");
     await userEvent.click(screen.getByRole("button", { name: "戻る" }));
 
+    // 確定のボタン（内容を消して戻る）ではなく、問いかけの文へ。Enter を続けて押しただけで消えないように
     const confirm = screen.getByRole("group", { name: /戻ると消えます/ });
-    expect(document.activeElement).toBe(
-      within(confirm).getByRole("button", { name: "入力を続ける" }),
-    );
+    expect(document.activeElement).toBe(within(confirm).getByText(/戻ると消えます/));
 
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("group", { name: /戻ると消えます/ })).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "戻る" }));
     expect(screen.getByLabelText(/タイトル/)).toHaveProperty("value", "部室");
+  });
+
+  test("「入力を続ける」を押すと確認を閉じ、「戻る」へフォーカスを戻す", async () => {
+    renderPage();
+    await userEvent.type(screen.getByLabelText(/タイトル/), "部室");
+    await userEvent.click(screen.getByRole("button", { name: "戻る" }));
+    await userEvent.click(screen.getByRole("button", { name: "入力を続ける" }));
+    expect(screen.queryByRole("group", { name: /戻ると消えます/ })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "戻る" }));
   });
 
   test("「内容を消して戻る」を押すと戻る", async () => {
@@ -449,4 +458,40 @@ describe("戻る", () => {
     await userEvent.click(screen.getByRole("button", { name: "内容を消して戻る" }));
     expect(screen.getByText("ホームの画面")).toBeTruthy();
   });
+});
+
+test("ログインの期限が切れていたら（401）、ログインし直す案内を出してそこへフォーカスを移す", async () => {
+  fetchMock.mockImplementation(async (input) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (new URL(url, "http://localhost").pathname === "/api/auth/me") {
+      return Response.json({
+        user: {
+          id: "admin-1",
+          githubUsername: "admin",
+          name: null,
+          avatarUrl: null,
+          isAdmin: true,
+        },
+      });
+    }
+    return Response.json({ ok: false, error: "unauthorized" }, { status: 401 });
+  });
+  // ログインし直す案内は、ログイン状態を確かめ直すために AuthProvider を使う
+  render(
+    <MemoryRouter>
+      <AuthProvider>
+        <AdminTaskNewPage />
+      </AuthProvider>
+    </MemoryRouter>,
+  );
+  await userEvent.click(screen.getByRole("radio", { name: "成長タスク" }));
+  await userEvent.type(screen.getByLabelText(/タイトル/), "GitHub に README を書く");
+  await userEvent.type(screen.getByLabelText(/ポイント/), "10");
+  await userEvent.type(screen.getByLabelText(/説明/), "自分のリポジトリに README を足す");
+  await userEvent.click(screen.getByRole("button", { name: "投稿" }));
+
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("ログインの期限が切れました");
+  const relogin = screen.getByRole("button", { name: "ログインし直す" });
+  await waitFor(() => expect(document.activeElement?.contains(relogin)).toBe(true));
 });

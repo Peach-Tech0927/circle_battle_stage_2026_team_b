@@ -52,7 +52,7 @@ describe("adminParticipantsResponseSchema", () => {
   };
   const parse = (override: Record<string, unknown>) =>
     adminParticipantsResponseSchema.safeParse({
-      task: { ...task, status: "open" },
+      task: { ...task, status: "open", closedReasons: [] },
       participants: [{ ...participant, ...override }],
     });
 
@@ -63,6 +63,17 @@ describe("adminParticipantsResponseSchema", () => {
 
   test("外れた人（released）は含めない", () => {
     expect(parse({ status: "released", grant: null }).success).toBe(false);
+  });
+
+  test("タスクには募集の状態の理由（closedReasons）が要り、決まった値だけを受け付ける", () => {
+    const withTask = (taskFields: Record<string, unknown>) =>
+      adminParticipantsResponseSchema.safeParse({
+        task: { ...task, status: "open", ...taskFields },
+        participants: [],
+      }).success;
+    expect(withTask({ closedReasons: ["capacity_reached", "deadline_passed"] })).toBe(true);
+    expect(withTask({})).toBe(false);
+    expect(withTask({ closedReasons: ["full"] })).toBe(false);
   });
 });
 

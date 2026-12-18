@@ -9,10 +9,20 @@ import {
   createTaskSchema,
   taskTextLength,
 } from "@app/shared";
-import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import {
+  type FormEvent,
+  type MouseEvent,
+  type ReactNode,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { useLocation, useNavigate } from "react-router";
 import { client } from "../api";
 import { Button, focusRing } from "../components/Button";
+import { ConfirmAction } from "../components/ConfirmAction";
+import { SessionExpired } from "../components/LoadState";
 import { Notice } from "../components/Notice";
 import { PageTitle } from "../components/PageTitle";
 import { TextLink } from "../components/TextLink";
@@ -101,7 +111,9 @@ type Submit =
   | { status: "loading" }
   | { status: "ok"; title: string; taskId: string }
   // items は項目ごとのエラー（要約に出す）。項目に結び付かない失敗（通信の失敗など）では省く
-  | { status: "error"; message: string; items?: SummaryItem[] };
+  | { status: "error"; message: string; items?: SummaryItem[] }
+  /** ログインの期限が切れていた（401）。ほかの画面と同じく、ログインし直す案内を出す */
+  | { status: "unauthorized" };
 
 /** 画面での項目の並び順。エラーの要約もこの順に並べる */
 const fieldOrder: FieldName[] = [
@@ -435,7 +447,7 @@ function SubmitResult({
   const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (submit.status !== "ok" && submit.status !== "error") return;
+    if (submit.status === "idle" || submit.status === "loading") return;
     // 結果の表示はフォームより上にあるので、ページの先頭まで戻す。focus でのスクロールとぶつからないよう、focus では動かさない
     box.current?.focus({ preventScroll: true });
     window.scrollTo({ top: 0, behavior: scrollBehavior() });
@@ -453,6 +465,13 @@ function SubmitResult({
           </p>
           <p>続けて別のタスクを作ることもできます。</p>
         </Notice>
+      </div>
+    );
+  }
+  if (submit.status === "unauthorized") {
+    return (
+      <div ref={box} tabIndex={-1} className={`rounded-12 ${focusRing}`}>
+        <SessionExpired />
       </div>
     );
   }
@@ -487,41 +506,6 @@ function SubmitResult({
   return null;
 }
 
-/**
- * 入力の途中で「戻る」を押したときの確認。alert / confirm は使わず、ページの中に出す。
- * 消してしまわない側の「入力を続ける」に初期フォーカスを置き、Esc でも閉じる
- */
-function BackConfirm({ onLeave, onStay }: { onLeave: () => void; onStay: () => void }) {
-  const titleId = useId();
-  const stayButton = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    stayButton.current?.focus();
-  }, []);
-  return (
-    <div
-      role="group"
-      aria-labelledby={titleId}
-      className="rounded-12 border-[3px] border-key-900 bg-white p-4"
-      // Esc はボタンにフォーカスがあるときに押されるので、囲みで受け取る
-      onKeyDown={(e) => {
-        if (e.key === "Escape") onStay();
-      }}
-    >
-      <p id={titleId} className="text-std-17B-170 text-solid-gray-900">
-        入力した内容は保存されていません。戻ると消えますが、よろしいですか？
-      </p>
-      <div className="mt-3 flex flex-wrap gap-4">
-        <Button ref={stayButton} variant="outline" size="sm" onClick={onStay}>
-          入力を続ける
-        </Button>
-        <Button variant="text" size="sm" onClick={onLeave}>
-          内容を消して戻る
-        </Button>
-      </div>
-    </div>
-  );
-}
-
 /** 入力欄に何か入っているか。「戻る」で消える前に確かめるかどうかに使う */
 function isDirty(values: FormValues): boolean {
   return (Object.keys(emptyValues) as (keyof FormValues)[]).some(
@@ -536,9 +520,8 @@ export function AdminTaskNewPage() {
   const [values, setValues] = useState<FormValues>(emptyValues);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [submit, setSubmit] = useState<Submit>({ status: "idle" });
-  /** 入力の途中で「戻る」を押し、確認を出しているところ */
-  const [confirmingBack, setConfirmingBack] = useState(false);
-  const backButton = useRef<HTMLButtonElement>(null);
+  /** 入力の途中で「戻る」を押し、確認を出しているところ。押した「戻る」（やめたらフォーカスを戻す先）を持つ */
+  const [confirmingBack, setConfirmingBack] = useState<{ opener: HTMLElement } | null>(null);
   /**
    * 締め切り日時の欄の min。いまの時刻で決まり、描画中には時刻を読めないので、
    * 「あり」を選んだときと欄にフォーカスしたときに決め直す
@@ -566,16 +549,10 @@ export function AdminTaskNewPage() {
     else navigate(-1);
   }
 
-  function goBack() {
+  function goBack(e: MouseEvent<HTMLButtonElement>) {
     // 入力の途中なら、消えてしまう前に確かめる
-    if (isDirty(values)) setConfirmingBack(true);
+    if (isDirty(values)) setConfirmingBack({ opener: e.currentTarget });
     else leave();
-  }
-
-  function stayHere() {
-    setConfirmingBack(false);
-    // 確認が消えるとフォーカスの行き場がなくなるので、押した「戻る」へ戻す
-    backButton.current?.focus();
   }
 
   /** エラーの要約のリンクから、その項目の入力欄（種類は最初の選択肢）へフォーカスを移す */
@@ -651,7 +628,7 @@ export function AdminTaskNewPage() {
       // 権限チェック（requireAdmin）が返す 403 は、ルートの型に出てこないので、number に広げて見る
       const status: number = res.status;
       if (status === 401) {
-        setSubmit({ status: "error", message: "ログインしてください" });
+        setSubmit({ status: "unauthorized" });
         return;
       }
       if (status === 403) {
@@ -669,11 +646,21 @@ export function AdminTaskNewPage() {
   return (
     <>
       <div>
-        <Button ref={backButton} variant="outline" size="sm" onClick={goBack}>
+        <Button variant="outline" size="sm" onClick={goBack}>
           戻る
         </Button>
       </div>
-      {confirmingBack && <BackConfirm onLeave={leave} onStay={stayHere} />}
+      {/* alert / confirm は使わず、ページの中に出す。やめたら（Esc でも）押した「戻る」へフォーカスを戻す */}
+      {confirmingBack && (
+        <ConfirmAction
+          question="入力した内容は保存されていません。戻ると消えますが、よろしいですか？"
+          confirmLabel="内容を消して戻る"
+          cancelLabel="入力を続ける"
+          opener={confirmingBack.opener}
+          onConfirm={leave}
+          onCancel={() => setConfirmingBack(null)}
+        />
+      )}
 
       <PageTitle title="タスクを作成">メンバーが取り組むタスクを新しく作ります。</PageTitle>
 

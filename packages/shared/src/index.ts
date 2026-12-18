@@ -224,6 +224,11 @@ const FORBIDDEN_MULTI_LINE =
  */
 const INVISIBLE_ONLY = /^[\s\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]*$/u;
 
+/** 見えない文字だけの値（空も含む）か。タイトル・説明の検証と、画面の表示名（displayName）で使う */
+export function isInvisibleOnly(value: string): boolean {
+  return INVISIBLE_ONLY.test(value);
+}
+
 /** 説明の改行を \n にそろえる（Windows の \r\n、古い Mac の \r） */
 const normalizeNewlines = (value: string) => value.replace(/\r\n?/g, "\n");
 
@@ -245,7 +250,7 @@ function taskTextProblem(value: string, label: string, max: number, multiLine: b
   if ((multiLine ? FORBIDDEN_MULTI_LINE : FORBIDDEN_SINGLE_LINE).test(value)) {
     return `${label}に使えない文字が含まれています`;
   }
-  if (INVISIBLE_ONLY.test(value)) return `${label}を入力してください`;
+  if (isInvisibleOnly(value)) return `${label}を入力してください`;
   // コードポイントで数える（DB の length() と同じ）
   if ([...value].length > max) return `${label}は${max}文字以内にしてください`;
   return undefined;
@@ -571,7 +576,11 @@ export const adminParticipantSchema = z.object({
 
 /** GET /api/admin/tasks/:taskId/participants の応答。参加した順 */
 export const adminParticipantsResponseSchema = z.object({
-  task: adminTaskSummarySchema.extend({ status: taskStatusSchema }),
+  task: adminTaskSummarySchema.extend({
+    status: taskStatusSchema,
+    /** 新しく参加できない理由。空なら募集中。メンバー向けの memberTaskSchema の closedReasons と同じ決め方 */
+    closedReasons: z.array(closedReasonSchema),
+  }),
   participants: z.array(adminParticipantSchema),
 });
 

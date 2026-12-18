@@ -6,23 +6,26 @@ import {
 } from "@app/shared";
 import { useCallback } from "react";
 import { useParams } from "react-router";
-import { client } from "../api";
+import { client, responseError } from "../api";
 import { useMe } from "../auth";
-import { Button, ButtonLink } from "../components/Button";
+import { ActionResult } from "../components/ActionResult";
+import { Badge } from "../components/Badge";
+import { ButtonLink } from "../components/Button";
 import { Card } from "../components/Card";
-import { Notice } from "../components/Notice";
+import { LoadError, Loading } from "../components/LoadState";
 import { PageTitle } from "../components/PageTitle";
+import { displayName } from "../format";
+import { isId } from "../ids";
 import {
   ActionButton,
-  ActionResult,
   RowConfirm,
   type RowActions,
   UserBadge,
-  displayName,
   formatJst,
   useAdminAction,
   useLatestLoad,
 } from "./adminApproval";
+import { recruitmentLabel, recruitmentTone } from "../taskDisplay";
 import { NotFoundPage } from "./NotFoundPage";
 
 // タスクごとの参加者の画面（/admin/tasks/:taskId/participants）。
@@ -40,12 +43,14 @@ async function fetchParticipants(taskId: string): Promise<AdminParticipantsRespo
   // 404 で null に絞ったあとは型の上で失敗の状態が残らないので、number に広げて見る
   const status: number = res.status;
   if (status === 404) return null;
-  if (!res.ok) throw new Error(`API が ${status} を返しました`);
+  if (!res.ok) throw responseError(status);
   return adminParticipantsResponseSchema.parse(await res.json());
 }
 
 export function AdminParticipantsPage() {
   const { taskId = "" } = useParams();
+  // ID の形でなければ、そのタスクはない。API のパスを差し替えられないよう、呼ばずに「見つかりません」を出す
+  if (!isId(taskId)) return <NotFoundPage />;
   // 別のタスクへ移ったときに前のタスクの一覧や結果を残さないよう、タスクごとに作り直す
   return <Participants key={taskId} taskId={taskId} />;
 }
@@ -74,18 +79,10 @@ function Participants({ taskId }: { taskId: string }) {
 
       <ActionResult result={result} />
 
-      {state.status === "loading" && <p className="text-std-16N-170">読み込み中…</p>}
+      {state.status === "loading" && <Loading />}
+      {/* 401 なら、メンバーの画面と同じくログインし直す案内になる */}
       {state.status === "error" && (
-        <>
-          <Notice kind="error" title="一覧を読み込めませんでした">
-            通信の状態か、サーバーに問題がある可能性があります。少し待ってから、もう一度お試しください。
-          </Notice>
-          <div>
-            <Button variant="outline" onClick={() => reload()}>
-              もう一度読み込む
-            </Button>
-          </div>
-        </>
+        <LoadError title="一覧を読み込めませんでした" reason={state.reason} onRetry={reload} />
       )}
 
       {data && (
@@ -97,7 +94,10 @@ function Participants({ taskId }: { taskId: string }) {
               <dt className="text-std-16B-170">いまの配点</dt>
               <dd>{data.task.rewardPoints} ポイント</dd>
               <dt className="text-std-16B-170">募集</dt>
-              <dd>{data.task.status === "open" ? "募集中" : "募集終了"}</dd>
+              {/* メンバーのタスク詳細と同じく、満員・締め切りも反映した状態を出す */}
+              <dd>
+                <Badge tone={recruitmentTone(data.task)}>{recruitmentLabel(data.task)}</Badge>
+              </dd>
             </dl>
           </Card>
 

@@ -159,7 +159,7 @@ URL は `https://discord.com/api/webhooks/（ID）/（トークン）` の形で
 - 運営の人には、右上に「運営画面へ」「メンバー画面へ」の切り替えが出ます。運営でない人が `/admin` を開くと、メンバー画面に戻されます。
 - ページを足すときは `apps/web/src/pages/` にファイルを作り、`apps/web/src/App.tsx` の一覧に足します。
 - 運営用のページは、`App.tsx` の `<Route path="/admin" ...>` の中に足します。たとえば `/admin/tasks` なら、`<Route path="tasks" element={<AdminTasksPage />} />` を `index` の行の下に書きます。外に書くと、運営でない人にも表示されてしまいます。
-- 各ページの先頭には `PageTitle` を 1 つ置きます。ブラウザのタブの名前も、ここで決まります。
+- 各ページの先頭には `PageTitle` を 1 つ置きます。ブラウザのタブの名前も、ここで決まります。別のページへ移ったとき（URL のパスが変わったとき）は、見出しにフォーカスを移します。読み込みが終わって見出しの文が変わったときや、クエリだけが変わったときは動かしません。
 
 ## 見た目の作り方
 
@@ -167,8 +167,9 @@ URL は `https://discord.com/api/webhooks/（ID）/（トークン）` の形で
 
 - **色・角丸・文字の大きさは、テーマのクラスを使う**: `bg-key-900`（主なピンク）、`text-solid-gray-800`（本文の文字色）、`rounded-8`（角丸）、`text-std-16N-170`（本文の文字）など。自分で色コードを書かないでください。
 - **キーカラーはピンクに差し替えている**: テーマの `key` の色（もとは青）を `apps/web/src/index.css` で上書きしています。指定のピンク `#F29FC2` は `key-300` に置き、白い文字を載せる `key-900` には同じ色合いの濃いピンクを使っています。
-- **部品は `apps/web/src/components/` のものを使う**: `Button`（ボタン）、`Card`（枠）、`Notice`（結果や注意の表示）、`PageTitle`（ページの見出し）、`Badge`（状態や種類の小さなラベル）、`Avatar`（ユーザーのアイコン。画像がない人は名前の 1 文字目）、`UserLink`（アイコンと、ユーザーのページへの名前のリンク）、`TextLink`（文中のリンク）、`PointStanding`（累計・今週のポイントと順位）、`Loading`・`LoadError`・`LoadMore`（読み込み中・読み込みの失敗・「もっと見る」。`LoadState.tsx`）。
-- **日時・ポイント・順位の書き方は `apps/web/src/format.ts` の関数を使う**: 日時は端末に関係なく日本時間で出します（`formatDateTime`）。順位がないときの「—」もここで決めています。
+- **部品は `apps/web/src/components/` のものを使う**: `Button`（ボタン）、`Card`（枠）、`Notice`（結果や注意の表示）、`PageTitle`（ページの見出し）、`Badge`（状態や種類の小さなラベル）、`Avatar`（ユーザーのアイコン。画像がない人は名前の 1 文字目）、`UserLink`（アイコンと、ユーザーのページへの名前のリンク）、`TextLink`（文中のリンク）、`PointStanding`（累計・今週のポイントと順位）、`Loading`・`LoadError`・`LoadMore`（読み込み中・読み込みの失敗・「もっと見る」。`LoadState.tsx`）、`ConfirmAction`（取り消せない操作の前の、その場の確認）、`ActionResult`（ボタンで行った操作の結果。出たらそこへフォーカスを移す）。
+- **日時・ポイント・順位・名前の書き方は `apps/web/src/format.ts` の関数を使う**: 日時は端末に関係なく日本時間で出します（`formatDateTime`）。順位がないときの「—」もここで決めています。名前は `displayName` を通します（表示名が見えない文字だけならユーザー名にし、文字の向きを変える制御文字を取り除きます）。
+- **URL から来た ID は `apps/web/src/ids.ts` の `isId` で形を確かめてから API に渡す**: hono の `hc` は `param` をエンコードせずにパスへ埋め込むので、`..%2F` のような値で別の API を呼べてしまいます。英数字・`_`・`-` だけの 64 文字以内（UUID も、手元の D1 に入れた `test-member-1` のような ID も通る）でなければ、API を呼ばずに「見つかりません」を出します。
 - **API から読む処理は `useLoad`、「もっと見る」は `usePagedList` を使う**（`apps/web/src/`）: 読み込み中・失敗・古い応答の扱いと、二重送信の防止をまとめています。API の失敗は `api.ts` の `responseError` で例外にすると、401（ログインの期限切れ）のときに `LoadError`・`LoadMore` が「ログインし直す」案内を出します。
 - **ボタンの使い分け**: 塗り（`solid`）はそのページでいちばん大事な操作に 1 つだけ。その次はアウトライン（`outline`）、補助的な操作はテキスト（`text`）。
 - **色だけで伝えない**: エラーや成功は、色に加えて言葉でも伝えます（`Notice` の `title`）。
@@ -212,7 +213,7 @@ URL は `https://discord.com/api/webhooks/（ID）/（トークン）` の形で
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------ |
 | `GET /api/admin/submissions`                     | 承認待ちの参加を、判定の依頼が古い順に返す（誰が・どのタスク・いつ参加・いつ依頼）         |
 | `GET /api/admin/recent-grants`                   | 最近の承認（取り消されていない付与）を新しい順に 20 件。取り消しに使う付与の行の ID を含む |
-| `GET /api/admin/tasks/:taskId/participants`      | タスクの参加者（参加中・承認待ち・完了）。完了には有効な付与の行の ID と点数を付ける       |
+| `GET /api/admin/tasks/:taskId/participants`      | タスクの参加者（参加中・承認待ち・完了）と募集の状態の理由。完了には付与の行の ID と点数   |
 | `POST /api/admin/progress/:progressId/approve`   | 承認。承認待ちだけを完了にし、台帳にその時点の配点で付与の行を足す                         |
 | `POST /api/admin/progress/:progressId/reject`    | 非承認。参加中・承認待ちを外れ（`released`、理由は `admin`）にする。台帳には触らない       |
 | `POST /api/admin/point-entries/:entryId/reverse` | 承認の取り消し。指定した付与の行の符号を反転した行を足し、進捗を承認待ちに戻す             |
@@ -239,7 +240,7 @@ URL は `https://discord.com/api/webhooks/（ID）/（トークン）` の形で
 - 一覧・詳細は `packages/shared` の `memberTaskSchema` の形で返します。タスクの項目に加えて、参加人数 `participantCount`（参加中・承認待ち・完了の合計）、募集の状態 `recruitmentStatus`（`open` / `closed`）とその理由 `closedReasons`（`manual` 手動で終了 / `deadline_passed` 締め切りを過ぎた / `capacity_reached` 満員）、自分の外れていない進捗 `myProgress`（参加の API が返すのと同じ形。外れたあと・未参加なら `null`）が入ります。
 - タスクを作るのは運営だけなので、一覧・詳細は作成者（`createdBy`）を返しません。返すと誰が運営か分かってしまうためです（#28 の 6 節）。作成者は運営向けの作成・編集 API（`taskSchema`）だけが返します。
 - 参加などの操作の応答は自分の進捗（`myProgressSchema`）だけです。画面は、成功したら詳細を読み直して参加人数や募集の状態を更新します。
-- 募集中かどうかは、一覧・詳細も参加の API も `closedReasonsOf`（`apps/api/src/tasks/recruitment.ts`）で決めます。参加の SQL の条件（`participation.ts`）と食い違わないことは `apps/api/test/member-tasks.test.ts` で確かめています。片方を変えたら、もう片方も合わせます。
+- 募集中かどうかは、一覧・詳細も参加の API も、運営の参加者の API（`closedReasons`）も `closedReasonsOf`（`apps/api/src/tasks/recruitment.ts`）で決めます。参加の SQL の条件（`participation.ts`）と食い違わないことは `apps/api/test/member-tasks.test.ts` で確かめています。片方を変えたら、もう片方も合わせます。
 - 募集終了・締め切り・満員で止まるのは新しい参加だけです。参加済みの人の判定依頼・取り下げ・辞退は続けられます。
 - 判定依頼が成功すると（取り下げてから依頼し直したときも）、運営向けの Discord チャンネルに通知を送ります（「Discord 通知の設定」）。409 で状態が変わらなかったときは送りません。
 - 断るときは `{ "ok": false, "error": "…" }` を返します。404 は `not_found`。409 は `already_participating`（参加中・承認待ち。`status` つき）、`already_completed`（完了済み）、`not_recruiting`（募集していない。`closedReasons` つき）、`not_participating`（参加していない）、`invalid_transition`（いまの状態ではできない操作。`status` つき）です。

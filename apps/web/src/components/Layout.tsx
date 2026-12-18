@@ -2,6 +2,7 @@ import { APP_NAME } from "@app/shared";
 import { useState } from "react";
 import { Link, Outlet, useMatch, useNavigate } from "react-router";
 import { useAuth } from "../auth";
+import { displayName } from "../format";
 import { Button, ButtonLink, focusRing } from "./Button";
 import { Notice } from "./Notice";
 
@@ -79,7 +80,7 @@ export function Layout() {
           {me && (
             <nav aria-label="アカウント" className="flex flex-wrap items-center gap-x-4 gap-y-3">
               <span className="min-w-0 text-std-16N-170 break-all">
-                {me.name ?? me.githubUsername}
+                {displayName(me)}
                 <span className="sr-only">としてログイン中</span>
               </span>
               {/* 運営の人にだけ、画面の切り替えを出す。本当の権限チェックは API 側で行っている */}

@@ -6,19 +6,19 @@ import {
   adminSubmissionsResponseSchema,
 } from "@app/shared";
 import { Link } from "react-router";
-import { client } from "../api";
+import { client, responseError } from "../api";
 import { useMe } from "../auth";
-import { Button, focusRing } from "../components/Button";
+import { ActionResult } from "../components/ActionResult";
+import { focusRing } from "../components/Button";
 import { Card } from "../components/Card";
-import { Notice } from "../components/Notice";
+import { LoadError, Loading } from "../components/LoadState";
 import { PageTitle } from "../components/PageTitle";
+import { displayName } from "../format";
 import {
   ActionButton,
-  ActionResult,
   RowConfirm,
   type RowActions,
   UserBadge,
-  displayName,
   formatJst,
   useAdminAction,
   useLatestLoad,
@@ -34,9 +34,11 @@ async function fetchLists(): Promise<Lists> {
     client.api.admin.submissions.$get(),
     client.api.admin["recent-grants"].$get(),
   ]);
-  if (!submissionsRes.ok || !recentRes.ok) {
-    throw new Error(`API が ${submissionsRes.status} / ${recentRes.status} を返しました`);
-  }
+  // どちらかが 401 なら、ログインし直す案内を出せるよう UnauthorizedError にする（401 は型に出てこないので number で見る）
+  const failed: number[] = [submissionsRes, recentRes]
+    .filter((res) => !res.ok)
+    .map((res) => res.status);
+  if (failed.length > 0) throw responseError(failed.includes(401) ? 401 : failed[0]!);
   return {
     submissions: adminSubmissionsResponseSchema.parse(await submissionsRes.json()).items,
     recent: adminRecentGrantsResponseSchema.parse(await recentRes.json()).items,
@@ -79,18 +81,10 @@ export function AdminSubmissionsPage() {
 
       <ActionResult result={result} />
 
-      {state.status === "loading" && <p className="text-std-16N-170">読み込み中…</p>}
+      {state.status === "loading" && <Loading />}
+      {/* 401 なら、メンバーの画面と同じくログインし直す案内になる */}
       {state.status === "error" && (
-        <>
-          <Notice kind="error" title="一覧を読み込めませんでした">
-            通信の状態か、サーバーに問題がある可能性があります。少し待ってから、もう一度お試しください。
-          </Notice>
-          <div>
-            <Button variant="outline" onClick={() => reload()}>
-              もう一度読み込む
-            </Button>
-          </div>
-        </>
+        <LoadError title="一覧を読み込めませんでした" reason={state.reason} onRetry={reload} />
       )}
 
       {state.status === "ready" && (
