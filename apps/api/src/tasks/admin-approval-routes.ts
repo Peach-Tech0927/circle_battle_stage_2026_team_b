@@ -13,6 +13,7 @@ import { type DrizzleD1Database, drizzle } from "drizzle-orm/d1";
 import { alias } from "drizzle-orm/sqlite-core";
 import { Hono } from "hono";
 import { pointEntries, progress, tasks, users } from "../db/schema";
+import { displayName, notifyMemberApproved, runAfterResponse } from "../discord/notify";
 import type { AppEnv } from "../env";
 
 // 運営の承認・非承認・承認の取り消しと、運営が見る一覧（#11、#28 の 3・4 節）。
@@ -401,9 +402,17 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
       ]);
       const [entry] = inserted;
       if (entry && completed.length > 0) {
-        // TODO(#28 の 7 節): ここでメンバー向けの Discord 通知を送る（c.executionCtx.waitUntil で、応答を返したあとに）。
-        // 誰が = state.name ?? state.githubUsername（ID は entry.userId）、どのタスクで = entry.taskTitle（付与した時点の名前）、
-        // 何点 = entry.points
+        // メンバー向けの Discord 通知（#28 の 7 節）。応答を返したあとに送り、失敗しても承認は取り消さない
+        if (state) {
+          runAfterResponse(
+            c,
+            notifyMemberApproved(c.env.DISCORD_MEMBER_WEBHOOK_URL, {
+              name: displayName(state.name, state.githubUsername),
+              taskTitle: entry.taskTitle,
+              points: entry.points,
+            }),
+          );
+        }
         return c.json(
           adminApproveResponseSchema.parse({ ok: true, progressId, status: "completed", entry }),
           200,

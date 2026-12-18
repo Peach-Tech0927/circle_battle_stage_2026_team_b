@@ -108,6 +108,36 @@ ADMIN_GITHUB_IDS=
 | 「GitHub からユーザー情報を取得できませんでした」 | Client ID か Client Secret の貼り間違い。前後に空白や引用符が入っていないかも確かめる                         |
 | 「ログインの途中で時間が経ちすぎたか…」           | ログイン開始から 10 分以上経ったか、別のタブから戻った。もう一度「GitHub でログイン」を押す                   |
 
+## Discord 通知の設定
+
+Discord のチャンネルに、Webhook で通知を送ります（#28 の 7 節）。設定しなくても、ほかの機能はそのまま動きます（未設定の通知だけ送りません）。
+
+| 変数                         | 入れるもの                              | 送るとき                                                  |
+| ---------------------------- | --------------------------------------- | --------------------------------------------------------- |
+| `DISCORD_MEMBER_WEBHOOK_URL` | メンバー向けチャンネルの Webhook の URL | 運営が承認してポイントが確定したとき                      |
+| `DISCORD_ADMIN_WEBHOOK_URL`  | 運営向けチャンネルの Webhook の URL     | 「判定をお願いする」が押されたとき（判定依頼の API 待ち） |
+
+文面は次のとおりです。メンションは付けません（名前に `@everyone` などが入っていても通知は飛びません）。
+
+- メンバー向け: `◯◯ さんが『タスク名』をクリアしました（+10pt）`
+- 運営向け: `◯◯ さんが『タスク名』の判定を待っています` と、運営画面（承認待ちの一覧）へのリンク。リンクは、リクエストを受けたサイト自身の URL から作ります
+
+Webhook の作り方:
+
+1. Discord で通知を送りたいチャンネルの「チャンネルの編集」（歯車）を開く（チャンネルの管理権限が要る）
+2. 「連携サービス」→「ウェブフック」→「新しいウェブフック」を押す
+3. 名前を付けて「ウェブフック URL をコピー」を押す
+4. 手元で試すときは、`apps/web/.dev.vars` に `DISCORD_MEMBER_WEBHOOK_URL=（コピーした URL）` のように書き、`pnpm dev` を起動し直す
+
+URL は `https://discord.com/api/webhooks/（ID）/（トークン）` の形です。この形（`discordapp.com` も可）以外の URL は、設定の間違いとみなして送りません。
+
+- **URL そのものが秘密です。** 知っていれば誰でもそのチャンネルに投稿できます。`.dev.vars` と Cloudflare の秘密情報にだけ置き、リポジトリ・Issue・PR・チャット・ログに貼らないでください。漏れたら、Discord のウェブフックの画面で削除して作り直します。
+- `pnpm bootstrap` は、`.dev.vars` がすでにあると上書きしません。前から `.dev.vars` がある人は、`.dev.vars.example` を見て 2 行を自分で足してください（空のままなら送りません）。
+- 本番では `apps/web` で `pnpm exec wrangler secret put DISCORD_MEMBER_WEBHOOK_URL` を実行し、聞かれたら URL を貼り付けます（運営向けも同様）。`wrangler.jsonc` の `vars` には書きません。
+- 通知は送りっぱなしです。応答を返したあとに送り（`waitUntil`）、5 秒で打ち切ります。失敗しても再送せず、承認も取り消しません（獲得はタイムラインと履歴に残るため）。失敗したときは、URL を含めずに HTTP の状態コードかエラーの種類だけをログに出します。
+- 承認の取り消し・非承認と、同時に押されて 409 になった承認では送りません。
+- 送る処理は `apps/api/src/discord/notify.ts` にあります。
+
 ## 画面の構成
 
 | URL                                 | 画面                                                 | 開ける人                                         |
@@ -186,6 +216,7 @@ ADMIN_GITHUB_IDS=
 - 断るときは `{ ok: false, error }` を返します。`error` は、対象がない `not_found`（404）、自分の分の `own_progress`（403）、状態が変わっていた `invalid_state`（409）、同じ人・同じタスクに有効な付与がある `already_granted`（409）、取り消し済みの `already_reversed`（409）、付与ではない行を指定した `not_reversible`（409）です。
 - 運営は、自分の分を承認・非承認・取り消しできません。
 - 承認と取り消しは、「条件付きで台帳に行を足す → 足せたときだけ進捗を変える」を 1 回の `batch()` で行います。2 人が同時に押しても、台帳に入るのは 1 行だけで、もう 1 人には 409 が返ります。
+- 承認が成功すると、メンバー向けの Discord チャンネルに通知を送ります（「Discord 通知の設定」）。
 - 判定の依頼の日時は `progress.updated_at` です。承認を取り消して承認待ちに戻った参加では、取り消した日時になります。
 
 ## コマンド
@@ -265,6 +296,7 @@ const list = await send("GET", "/api/tasks", member.cookie);
 - DB を直接見たいときは、`import { env } from "cloudflare:workers"` の `env.DB` を Drizzle に渡します。
 - 進捗の行は、参加の API がまだないので、`helpers.ts` の `insertProgress` で DB に直接入れて用意します。台帳の行は、承認・取り消しの API で作るほか、`insertGrant`（付与）、`insertReversal`（取り消し）で直接入れることもできます。`insertGrant` と `insertReversal` は、最後の引数で `createdAt`（日時）を指定できます。
 - 日時で結果が変わる API（ランキングなど）は、`points-helpers.ts` の `freezeTime` で「いま」を固定して試します。`login()` より先に呼びます（セッションの期限が「いま」から決まるため）。
+- テスト用の bindings には Discord の Webhook の URL を入れていないので、承認のテストから通知は送られません。通知を試すときは、`apps/api/test/discord-approval-notify.test.ts` のように、リクエストごとに URL を足した env を渡し、`globalThis.fetch` を `vi.spyOn` で差し替えます。本物の Discord には送らないでください。
 - テストの設定は `apps/api/vitest.config.ts` にあります。`apps/web/wrangler.jsonc` の `compatibility_date` などを変えたときは、こちらも合わせます。
 
 ### 画面のテストの書き方
@@ -348,7 +380,7 @@ SELECT * FROM users;
 
 このリポジトリは公開されています。次のものは絶対にコミットしないでください。
 
-- `apps/web/.dev.vars`（GitHub ログイン用の Client Secret など）
+- `apps/web/.dev.vars`（GitHub ログイン用の Client Secret、Discord の Webhook の URL など）
 - デバイスの API キー
 
 値は `.dev.vars` にだけ書きます。`.dev.vars` は `.gitignore` で除外してあり、リポジトリには値の入っていない `.dev.vars.example` だけを置いています。
@@ -363,6 +395,7 @@ SELECT * FROM users;
 - 本番の D1 にマイグレーションを適用する（ローカル用の `pnpm db:migrate:local` では本番には反映されない）
 - 確認用の `POST /api/health` と `health_checks` テーブルを消す（誰でも DB に書き込めるため）
 - 本番用の OAuth App を作り、`GITHUB_CLIENT_ID`・`GITHUB_CLIENT_SECRET`・`ADMIN_GITHUB_IDS` を Cloudflare に登録する
+- Discord 通知を使うなら、`DISCORD_MEMBER_WEBHOOK_URL`・`DISCORD_ADMIN_WEBHOOK_URL` を `wrangler secret put` で登録する（「Discord 通知の設定」）
 
 ## 名前を変えるとき
 

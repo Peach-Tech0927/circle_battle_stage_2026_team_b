@@ -9,6 +9,10 @@ export type Bindings = {
   GITHUB_CLIENT_SECRET?: string;
   /** 運営にする人の GitHub の数値 ID（カンマ区切り）。ログイン時に運営フラグを立てる */
   ADMIN_GITHUB_IDS?: string;
+  /** メンバー向けチャンネルの Discord の Webhook の URL（承認でポイントが確定したときに送る）。未設定なら送らない。URL 自体が秘密 */
+  DISCORD_MEMBER_WEBHOOK_URL?: string;
+  /** 運営向けチャンネルの Discord の Webhook の URL（判定をお願いされたときに送る）。未設定なら送らない。URL 自体が秘密 */
+  DISCORD_ADMIN_WEBHOOK_URL?: string;
 };
 
 export type AppEnv = {
