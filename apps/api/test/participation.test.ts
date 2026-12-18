@@ -4,7 +4,8 @@ import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { describe, expect, test } from "vitest";
 import { insertProgress, loginAsAdmin, loginAsMember, send, sendJson } from "./helpers";
-import { progress, tasks } from "../src/db/schema";
+import { progress, tasks, users } from "../src/db/schema";
+import { join as joinInDb, transition as transitionInDb } from "../src/tasks/participation";
 
 // メンバー本人の参加・判定依頼・取り下げ・辞退（/api/tasks/:taskId/participation）。
 // 状態遷移は #28 の「3. 完了までの流れ」のとおり:
@@ -21,8 +22,14 @@ const contributionInput = {
   type: "contribution",
 };
 
-/** 運営としてタスクを 1 件作る。上書きしたい項目だけ渡す */
-async function createTask(overrides: Record<string, unknown> = {}) {
+/**
+ * 運営としてタスクを 1 件作る。上書きしたい項目だけ渡す。
+ * 作成 API は過去の締め切りを断るので、締め切りを過ぎたタスクは作ったあとに DB で締め切りを書き換える
+ */
+async function createTask(
+  overrides: Record<string, unknown> = {},
+  { pastClosesAt = false }: { pastClosesAt?: boolean } = {},
+) {
   const { cookie } = await loginAsAdmin();
   const res = await sendJson(
     "POST",
@@ -31,7 +38,11 @@ async function createTask(overrides: Record<string, unknown> = {}) {
     cookie,
   );
   expect(res.status).toBe(201);
-  return (await res.json()) as Task;
+  const task = (await res.json()) as Task;
+  if (!pastClosesAt) return task;
+  const closesAt = "2000-01-01T00:00:00.000Z";
+  await drizzle(env.DB).update(tasks).set({ closesAt }).where(eq(tasks.id, task.id));
+  return { ...task, closesAt };
 }
 
 const join = (taskId: string, cookie?: string) =>
@@ -158,7 +169,7 @@ describe("POST /api/tasks/:taskId/participation（参加する）", () => {
   });
 
   test("締め切りを過ぎたタスクは 409 not_recruiting（deadline_passed）", async () => {
-    const task = await createTask({ closesAt: "2000-01-01T00:00:00.000Z" });
+    const task = await createTask({}, { pastClosesAt: true });
     const { cookie } = await loginAsMember();
     const res = await join(task.id, cookie);
     expect(res.status).toBe(409);
@@ -186,11 +197,7 @@ describe("POST /api/tasks/:taskId/participation（参加する）", () => {
   });
 
   test("当てはまる理由はすべて返す", async () => {
-    const task = await createTask({
-      status: "closed",
-      capacity: 1,
-      closesAt: "2000-01-01T00:00:00.000Z",
-    });
+    const task = await createTask({ status: "closed", capacity: 1 }, { pastClosesAt: true });
     const other = await loginAsMember();
     await insertProgress(task.id, other.user.id, "completed");
     const { cookie } = await loginAsMember();
@@ -432,5 +439,63 @@ describe("募集が終わったあと", () => {
     expect(await (await join(task.id, cookie)).json()).toMatchObject({
       error: "not_recruiting",
     });
+  });
+});
+
+describe("リクエストの途中で無効にされた人", () => {
+  // loadUser を通ったあとに運営が無効にした状況を作るため、API ではなく participation.ts の関数を直接呼ぶ。
+  // 関数を呼ぶ前に DB の disabled_at を直接書き換える（loadUser はもう通ったものとする）
+  const disableInDb = (userId: string) =>
+    drizzle(env.DB)
+      .update(users)
+      .set({ disabledAt: new Date().toISOString() })
+      .where(eq(users.id, userId));
+
+  test("参加も、判定の依頼・取り下げ・辞退も書き込まず、unauthorized を返す", async () => {
+    const task = await createTask();
+    const member = await loginAsMember();
+    const now = () => new Date().toISOString();
+    // 参加中の進捗を 1 つ持たせておく（判定の依頼・辞退を試すため）
+    const other = await createTask();
+    const current = await insertProgress(other.id, member.user.id, "in_progress");
+    await disableInDb(member.user.id);
+
+    expect(await joinInDb(env.DB, task.id, member.user.id, now())).toEqual({
+      error: "unauthorized",
+    });
+    expect(
+      await transitionInDb(
+        env.DB,
+        other.id,
+        member.user.id,
+        ["in_progress"],
+        { status: "submitted", releasedReason: null },
+        now(),
+      ),
+    ).toEqual({ error: "unauthorized" });
+    expect(
+      await transitionInDb(
+        env.DB,
+        other.id,
+        member.user.id,
+        ["in_progress", "submitted"],
+        { status: "released", releasedReason: "member" },
+        now(),
+      ),
+    ).toEqual({ error: "unauthorized" });
+
+    // 何も書き込まれていない
+    const rows = await drizzle(env.DB)
+      .select()
+      .from(progress)
+      .where(eq(progress.userId, member.user.id));
+    expect(rows).toEqual([current]);
+  });
+
+  test("有効な人なら、同じ関数で書き込める（条件が有効な人を止めていない）", async () => {
+    const task = await createTask();
+    const member = await loginAsMember();
+    const result = await joinInDb(env.DB, task.id, member.user.id, new Date().toISOString());
+    expect(result).toMatchObject({ ok: true, progress: { status: "in_progress" } });
   });
 });

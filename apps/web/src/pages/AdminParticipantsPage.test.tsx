@@ -1,5 +1,5 @@
 import type { AdminParticipant, AdminParticipantsResponse } from "@app/shared";
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
@@ -8,6 +8,9 @@ import { AuthProvider, useAuth } from "../auth";
 import { AdminParticipantsPage } from "./AdminParticipantsPage";
 
 // タスクごとの参加者の画面。fetch を差し替え、URL とメソッドで応答を決める
+
+/** テストで使うタスクの ID。本番と同じく UUID の形にする */
+const TASK_ID = "00000000-0000-4000-8000-0000000000c1";
 
 const me = {
   id: "admin-1",
@@ -39,7 +42,7 @@ let calls: string[];
 let handler: (path: string, method: string) => Response | Promise<Response>;
 
 function defaultHandler(path: string, method: string) {
-  if (method === "GET" && path === "/api/admin/tasks/task-1/participants") {
+  if (method === "GET" && path === `/api/admin/tasks/${TASK_ID}/participants`) {
     return server
       ? Response.json(server)
       : Response.json({ ok: false, error: "not_found" }, { status: 404 });
@@ -52,11 +55,12 @@ beforeEach(() => {
   handler = defaultHandler;
   server = {
     task: {
-      id: "task-1",
+      id: TASK_ID,
       title: "紹介文を書く",
       type: "contribution",
       rewardPoints: 25,
       status: "open",
+      closedReasons: [],
     },
     participants: [
       participant("p1", "桃 花子", "in_progress"),
@@ -80,9 +84,9 @@ function WhenLoggedIn({ children }: { children: ReactNode }) {
   return me ? children : null;
 }
 
-function renderPage() {
+function renderPage(taskId = TASK_ID) {
   render(
-    <MemoryRouter initialEntries={["/admin/tasks/task-1/participants"]}>
+    <MemoryRouter initialEntries={[`/admin/tasks/${taskId}/participants`]}>
       <AuthProvider>
         <WhenLoggedIn>
           <Routes>
@@ -172,4 +176,37 @@ test("タスクがなければ、ページが見つからないと出す", async
   server = null;
   renderPage();
   expect(await screen.findByRole("heading", { name: "ページが見つかりません" })).toBeTruthy();
+});
+
+test("募集の状態は、満員・締め切りも反映してメンバーの画面と同じ言葉で出す", async () => {
+  const recruitmentOf = async (
+    closedReasons: AdminParticipantsResponse["task"]["closedReasons"],
+  ) => {
+    server!.task = { ...server!.task, closedReasons };
+    renderPage();
+    await screen.findByRole("heading", { name: "参加者: 紹介文を書く" });
+    const text = screen.getByText("募集", { selector: "dt" }).nextElementSibling?.textContent;
+    cleanup();
+    return text;
+  };
+  expect(await recruitmentOf([])).toBe("募集中");
+  // 手動では終了していない（status は open）が、定員に達している
+  expect(await recruitmentOf(["capacity_reached"])).toBe("満員");
+  expect(await recruitmentOf(["deadline_passed"])).toBe("募集終了");
+  expect(await recruitmentOf(["deadline_passed", "capacity_reached"])).toBe("募集終了");
+});
+
+test("URL の ID が ID の形でなければ、API を呼ばずに「見つかりません」を出す", async () => {
+  renderPage("..%2F..%2Fsubmissions");
+  expect(await screen.findByRole("heading", { level: 1, name: /見つかりません/ })).toBeTruthy();
+  expect(calls).toEqual([]);
+});
+
+test("一覧の読み込みで 401 なら、ログインし直す案内を出す", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  handler = () => Response.json({ ok: false, error: "unauthorized" }, { status: 401 });
+  renderPage();
+  expect((await screen.findByRole("alert")).textContent).toContain("ログインの期限が切れました");
+  expect(screen.getByRole("button", { name: "ログインし直す" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "もう一度読み込む" })).toBeNull();
 });

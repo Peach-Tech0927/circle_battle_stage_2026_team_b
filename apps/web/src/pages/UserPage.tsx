@@ -18,6 +18,7 @@ import { PageTitle } from "../components/PageTitle";
 import { PointStanding } from "../components/PointStanding";
 import { TextLink } from "../components/TextLink";
 import { displayName, formatDateTime, formatSignedPoints } from "../format";
+import { isId } from "../ids";
 import { type Page, usePagedList } from "../usePagedList";
 import { useLoad } from "../useLoad";
 
@@ -27,8 +28,25 @@ type Profile = { found: true; data: UserProfileResponse } | { found: false };
 
 export function UserPage() {
   const { userId = "" } = useParams();
+  // ID の形でなければ、そのユーザーはいない。API のパスを差し替えられないよう、呼ばずに「見つかりません」を出す
+  if (!isId(userId)) return <UserNotFound />;
   // 別のユーザーのページへ移ったら、読み込みも「もっと見る」の状態も最初からやり直す
   return <UserPageContent key={userId} userId={userId} />;
+}
+
+function UserNotFound() {
+  return (
+    <>
+      <PageTitle title="ユーザーが見つかりません">
+        URL が間違っているか、このユーザーはいなくなった可能性があります。
+      </PageTitle>
+      <div>
+        <ButtonLink to="/ranking" variant="outline">
+          ランキングへ戻る
+        </ButtonLink>
+      </div>
+    </>
+  );
 }
 
 function UserPageContent({ userId }: { userId: string }) {
@@ -63,20 +81,7 @@ function UserPageContent({ userId }: { userId: string }) {
       </>
     );
   }
-  if (!profile.state.data.found) {
-    return (
-      <>
-        <PageTitle title="ユーザーが見つかりません">
-          URL が間違っているか、このユーザーはいなくなった可能性があります。
-        </PageTitle>
-        <div>
-          <ButtonLink to="/ranking" variant="outline">
-            ランキングへ戻る
-          </ButtonLink>
-        </div>
-      </>
-    );
-  }
+  if (!profile.state.data.found) return <UserNotFound />;
 
   const { data } = profile.state.data;
   const name = displayName(data.user);

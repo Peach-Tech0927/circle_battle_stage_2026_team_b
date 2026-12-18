@@ -1,0 +1,11 @@
+# 画面（HTML）と静的ファイルに付けるセキュリティヘッダー。Cloudflare の静的アセットが読む。
+# /api 以下は Worker（apps/api/src/index.ts の secureHeaders）が付けるので、ここは効かない。
+# pnpm dev では読まれない（@cloudflare/vite-plugin の experimental 設定を入れていないため）。
+# 外部から読むもの: Google Fonts の CSS（fonts.googleapis.com）とフォント（fonts.gstatic.com）、GitHub のアイコン（avatars.githubusercontent.com）。
+# 読み込み先を足したら、Content-Security-Policy にも足すこと。
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https://avatars.githubusercontent.com; connect-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  X-Frame-Options: DENY
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()

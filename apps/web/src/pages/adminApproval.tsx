@@ -1,12 +1,15 @@
 import { type PublicUser, adminApproveResponseSchema } from "@app/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { client } from "../api";
+import { client, failureOf, type LoadFailure } from "../api";
+import type { ActionResultValue } from "../components/ActionResult";
 import { Avatar } from "../components/Avatar";
-import { Button, focusRing } from "../components/Button";
-import { Notice } from "../components/Notice";
+import { Button } from "../components/Button";
+import { ConfirmAction } from "../components/ConfirmAction";
+import { displayName } from "../format";
 
-// 承認画面（AdminSubmissionsPage）と参加者の画面（AdminParticipantsPage）で共通の道具。
-// 承認・非承認・取り消しの呼び出しと結果の文、読み直しの世代管理、日時とメンバーの表示をまとめる。
+// 運営画面（承認画面 AdminSubmissionsPage、参加者の画面 AdminParticipantsPage、メンバーの画面 AdminMembersPage）で共通の道具。
+// 承認・非承認・取り消し・メンバーの無効化と解除の呼び出しと結果の文、読み直しの世代管理、日時とメンバーの表示をまとめる。
+// 結果の表示（ActionResult）と確認（ConfirmAction）は、メンバーの画面と共通の部品を使う。
 
 const jstFormat = new Intl.DateTimeFormat("ja-JP", {
   timeZone: "Asia/Tokyo",
@@ -22,9 +25,6 @@ export function formatJst(iso: string): string {
   return jstFormat.format(new Date(iso));
 }
 
-/** 画面に出す名前。GitHub の表示名がなければユーザー名 */
-export const displayName = (user: PublicUser) => user.name ?? user.githubUsername;
-
 /** メンバーのアイコンと名前 */
 export function UserBadge({ user }: { user: PublicUser }) {
   return (
@@ -38,11 +38,13 @@ export function UserBadge({ user }: { user: PublicUser }) {
 /**
  * 一覧を読み、reload で読み直す。読み直しのたびに前の読み込みの結果を捨てる（effect の後片付けで ignore を立てる）。
  * 操作のたびに読み直すので、先に始めた読み直しの応答があとから届いて、新しい状態を上書きしないようにするため。
- * 読み直しの間は、前に読んだ一覧を出したままにする（ちらつかせない）
+ * 読み直しの間は、前に読んだ一覧を出したままにする（ちらつかせない。押したボタンのフォーカスも残す）。
+ * この点が useLoad（読み直しのあいだは「読み込み中」に戻る）と違うので、運営画面ではこちらを使う。
+ * 失敗の理由は useLoad と同じく failureOf で分け、401 なら LoadError がログインし直す案内を出せるようにする
  */
 export function useLatestLoad<T>(fetcher: () => Promise<T>) {
   const [state, setState] = useState<
-    { status: "loading" } | { status: "error" } | { status: "ready"; data: T }
+    { status: "loading" } | { status: "error"; reason: LoadFailure } | { status: "ready"; data: T }
   >({ status: "loading" });
   /** 数字を変えると、下の useEffect がもう一度動いて読み直す */
   const [reloadCount, setReloadCount] = useState(0);
@@ -55,7 +57,7 @@ export function useLatestLoad<T>(fetcher: () => Promise<T>) {
       })
       .catch((e: unknown) => {
         console.error("一覧を読み込めませんでした", e);
-        if (!ignore) setState({ status: "error" });
+        if (!ignore) setState({ status: "error", reason: failureOf(e) });
       });
     return () => {
       ignore = true;
@@ -67,17 +69,17 @@ export function useLatestLoad<T>(fetcher: () => Promise<T>) {
   return { state, setState, reload };
 }
 
-export type ActionKind = "approve" | "reject" | "reverse";
+export type ActionKind = "approve" | "reject" | "reverse" | "disable" | "enable";
 
-/** 操作の対象。label は結果の文に使う（例: 「◯◯ さんの『タスク名』」） */
+/** 操作の対象。label は結果の文に使う（例: 「◯◯ さんの『タスク名』」、メンバーの無効化・解除では「◯◯ さん」） */
 export type ActionTarget = { kind: ActionKind; id: string; label: string; points?: number };
-
-type Result = { kind: "success" | "error"; title: string; message: string };
 
 const successTitles: Record<ActionKind, string> = {
   approve: "承認しました",
   reject: "非承認にしました",
   reverse: "承認を取り消しました",
+  disable: "無効にしました",
+  enable: "有効に戻しました",
 };
 
 function successMessage(target: ActionTarget): string {
@@ -86,6 +88,11 @@ function successMessage(target: ActionTarget): string {
     return `${target.label}を承認しました${points}。`;
   }
   if (target.kind === "reject") return `${target.label}を非承認にしました。`;
+  if (target.kind === "disable") {
+    return `${target.label}を無効にしました。ログイン中のセッションを切り、参加中・承認待ちのタスクから外しました。`;
+  }
+  if (target.kind === "enable")
+    return `${target.label}を有効に戻しました。次からログインできます。`;
   return `${target.label}の承認を取り消し、承認待ちに戻しました。`;
 }
 
@@ -93,6 +100,8 @@ const failureTitles: Record<ActionKind, string> = {
   approve: "承認できませんでした",
   reject: "非承認にできませんでした",
   reverse: "承認を取り消せませんでした",
+  disable: "無効にできませんでした",
+  enable: "有効に戻せませんでした",
 };
 
 /** API が返した error を、利用者に伝える文にする */
@@ -108,9 +117,14 @@ function failureMessage(status: number, error: string | undefined): string {
       return "この承認はすでに取り消されています。最新の一覧を読み込み直しました。";
     case "not_reversible":
       return "この記録は取り消せません。";
+    case "cannot_disable_self":
+      return "自分自身は無効にできません。";
+    case "already_disabled":
+      return "ほかの運営が先に無効にしています。最新の一覧を読み込み直しました。";
+    case "not_disabled":
+      return "ほかの運営が先に有効に戻しています。最新の一覧を読み込み直しました。";
   }
   if (status === 404) return "対象が見つかりませんでした。最新の一覧を読み込み直しました。";
-  if (status === 401) return "ログインしてください。";
   if (status === 403) return "この操作は運営のみ利用できます。";
   return "処理に失敗しました。もう一度お試しください。";
 }
@@ -125,11 +139,23 @@ function callApi(kind: ActionKind, id: string) {
       return client.api.admin["point-entries"][":entryId"].reverse.$post({
         param: { entryId: id },
       });
+    case "disable":
+      return client.api.admin.members[":userId"].disable.$post({ param: { userId: id } });
+    case "enable":
+      return client.api.admin.members[":userId"].enable.$post({ param: { userId: id } });
   }
 }
 
-/** 確認を挟む操作の、問いかけ・補足・確定ボタンの文。承認はあとで取り消せるので確認しない */
+/** 確認を挟む操作の、問いかけ・補足・確定ボタンの文。承認とメンバーの解除はあとで取り消せるので確認しない */
 function confirmTexts(target: ActionTarget) {
+  if (target.kind === "disable") {
+    return {
+      question: `${target.label}を無効にしますか？`,
+      detail:
+        "ログイン中のセッションは切れ、参加中・承認待ちのタスクから外れます。獲得済みのポイントは残ります。有効に戻しても、外れたタスクは戻りません。",
+      confirmLabel: "無効化を確定する",
+    };
+  }
   if (target.kind === "reject") {
     return {
       question: `${target.label}を非承認にしますか？`,
@@ -148,7 +174,7 @@ function confirmTexts(target: ActionTarget) {
   return null;
 }
 
-/** 確認を開いている操作。どのボタンから開いたかを控え、やめたときにそこへフォーカスを戻す */
+/** 確認を開いている操作。どのボタンから開いたかを控え、やめたときにそこへフォーカスを戻す（ConfirmAction が戻す） */
 type Confirming = { target: ActionTarget; opener: HTMLElement | null };
 
 /**
@@ -158,7 +184,7 @@ type Confirming = { target: ActionTarget; opener: HTMLElement | null };
  */
 export function useAdminAction(onDone: (target: ActionTarget, ok: boolean) => void) {
   const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<Result | null>(null);
+  const [result, setResult] = useState<ActionResultValue | null>(null);
   const [confirming, setConfirming] = useState<Confirming | null>(null);
   // 同じ描画のうちに 2 回押されても止められるよう、state ではなく ref で見る
   const pending = useRef(false);
@@ -191,6 +217,11 @@ export function useAdminAction(onDone: (target: ActionTarget, ok: boolean) => vo
           ? body.error
           : undefined;
       const status: number = res.status;
+      // ログインの期限が切れていたら、ほかの画面と同じくログインし直す案内にする。読み直しても 401 なので読み直さない
+      if (status === 401) {
+        setResult({ kind: "unauthorized" });
+        return;
+      }
       setResult({
         kind: "error",
         title: failureTitles[target.kind],
@@ -207,6 +238,8 @@ export function useAdminAction(onDone: (target: ActionTarget, ok: boolean) => vo
     } finally {
       pending.current = false;
       setBusy(false);
+      // 確認を開いたまま待っていたなら、結果が出たので閉じる（フォーカスは ActionResult へ移る）
+      setConfirming(null);
     }
   }
 
@@ -221,16 +254,15 @@ export function useAdminAction(onDone: (target: ActionTarget, ok: boolean) => vo
     setConfirming({ target, opener });
   }
 
-  /** 確認で「確定する」が押されたとき */
+  /** 確認で「確定する」が押されたとき。応答が返るまで確認は開いたままにし、「送信中…」を出す */
   function confirm() {
-    if (!confirming) return;
-    setConfirming(null);
+    if (!confirming || pending.current) return;
     void send(confirming.target);
   }
 
-  /** 確認で「やめる」（か Esc）が押されたとき。開いたボタンにフォーカスを戻す */
+  /** 確認で「やめる」（か Esc）が押されたとき。開いたボタンへのフォーカスの戻しは ConfirmAction が行う */
   function cancel() {
-    confirming?.opener?.focus();
+    if (pending.current) return;
     setConfirming(null);
   }
 
@@ -240,77 +272,18 @@ export function useAdminAction(onDone: (target: ActionTarget, ok: boolean) => vo
     locked: busy || confirming !== null,
     result,
     confirming: confirming?.target ?? null,
+    /** 確認を開いたボタン。やめたときに ConfirmAction がここへフォーカスを戻す */
+    confirmingOpener: confirming?.opener ?? null,
     request,
     confirm,
     cancel,
   };
 }
 
-/**
- * 行の中に出す確認。開いたら確定のボタンにフォーカスを移し、Esc でもやめられる。
- * 確定のボタンは、操作の名前（「非承認を確定する」など）で何が起きるかが分かるようにする
- */
-export function ConfirmAction({
-  target,
-  onConfirm,
-  onCancel,
-}: {
-  target: ActionTarget;
-  onConfirm: () => void;
-  onCancel: () => void;
-}) {
-  const confirmButton = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    confirmButton.current?.focus();
-  }, []);
-  const texts = confirmTexts(target);
-  if (!texts) return null;
-  return (
-    // Esc はボタンにフォーカスがあるときに押されるので、囲みで受け取る
-    <div
-      className="w-full"
-      onKeyDown={(e) => {
-        if (e.key === "Escape") onCancel();
-      }}
-    >
-      <Notice kind="info" title={texts.question}>
-        <p>{texts.detail}</p>
-        <div className="mt-3 flex flex-wrap gap-4">
-          <Button ref={confirmButton} variant="outline" size="sm" onClick={onConfirm}>
-            {texts.confirmLabel}
-          </Button>
-          <Button variant="text" size="sm" onClick={onCancel}>
-            やめる
-          </Button>
-        </div>
-      </Notice>
-    </div>
-  );
-}
-
-/**
- * 操作の結果の表示。結果が出たらここへフォーカスを移す
- * （成功すると押した行が一覧から消え、フォーカスの行き場がなくなるため）
- */
-export function ActionResult({ result }: { result: Result | null }) {
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (result) box.current?.focus();
-  }, [result]);
-  if (!result) return null;
-  return (
-    <div ref={box} tabIndex={-1} className={`rounded-2xl ${focusRing}`}>
-      <Notice kind={result.kind} title={result.title}>
-        {result.message}
-      </Notice>
-    </div>
-  );
-}
-
 /** 行に渡す操作の道具。useAdminAction の戻り値をそのまま渡す */
 export type RowActions = Pick<
   ReturnType<typeof useAdminAction>,
-  "locked" | "confirming" | "request" | "confirm" | "cancel"
+  "busy" | "locked" | "confirming" | "confirmingOpener" | "request" | "confirm" | "cancel"
 >;
 
 /** 行の中の操作ボタン 1 つ。押したボタンを控えて、確認をやめたときにフォーカスを戻せるようにする */
@@ -341,7 +314,17 @@ export function ActionButton({
 export function RowConfirm({ ids, actions }: { ids: string[]; actions: RowActions }) {
   const { confirming } = actions;
   if (!confirming || !ids.includes(confirming.id)) return null;
+  const texts = confirmTexts(confirming);
+  if (!texts) return null;
   return (
-    <ConfirmAction target={confirming} onConfirm={actions.confirm} onCancel={actions.cancel} />
+    <ConfirmAction
+      question={texts.question}
+      detail={<p>{texts.detail}</p>}
+      confirmLabel={texts.confirmLabel}
+      opener={actions.confirmingOpener}
+      busy={actions.busy}
+      onConfirm={actions.confirm}
+      onCancel={actions.cancel}
+    />
   );
 }

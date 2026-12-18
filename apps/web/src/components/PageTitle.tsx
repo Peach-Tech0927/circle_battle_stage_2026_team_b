@@ -1,14 +1,26 @@
 import { APP_NAME } from "@app/shared";
 import { type ReactNode, useEffect, useRef } from "react";
+import { useLocation } from "react-router";
 
-/** 直前に表示していたページの見出し。アプリを開いた直後は null */
-let lastTitle: string | null = null;
+/** 直前に見出しを出したときの URL のパス。アプリを開いた直後は null */
+let lastPathname: string | null = null;
+/** 移動してきて見出しにフォーカスを移したページのパス */
+let focusedPathname: string | null = null;
+
+/** テスト用。アプリを開き直した状態（直前のページがない状態）に戻す */
+export function resetPageTitleForTest() {
+  lastPathname = null;
+  focusedPathname = null;
+}
 
 /**
  * ページのいちばん上の見出しと、その説明。各ページの先頭に 1 つ置く。
  * ブラウザのタブの名前もここで決める。
  * ページを移動したときは見出しにフォーカスを移し、読み上げソフトの利用者にも切り替わりが伝わるようにする。
  * 見出しは押せるものではないので、フォーカスの枠は出さない。
+ * 移動したかどうかは URL のパスで決める。見出しの文で決めると、読み込みが終わって見出しが変わったとき
+ * （「ユーザーのページ」→「◯◯ さんのページ」）にもフォーカスが動いてしまう。
+ * クエリだけが変わったとき（ランキングの期間のタブ）も、同じページの中の切り替えなので動かさない。
  * hidden を付けると、見出しを画面には出さず、読み上げとタブの名前にだけ使う（ホームのように、見出しの代わりの大きな表示があるページ用）
  */
 export function PageTitle({
@@ -21,15 +33,30 @@ export function PageTitle({
   children?: ReactNode;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
+  const { pathname } = useLocation();
 
   useEffect(() => {
     document.title = `${title} | ${APP_NAME}`;
-    // アプリを開いた直後と、同じページのままのときは、フォーカスを動かさない
-    const moved = lastTitle !== null && lastTitle !== title;
-    lastTitle = title;
-    if (moved) heading.current?.focus();
   }, [title]);
 
+  useEffect(() => {
+    // アプリを開いた直後と、同じページのままのときは、フォーカスを動かさない
+    const moved = lastPathname !== null && lastPathname !== pathname;
+    lastPathname = pathname;
+    if (moved) {
+      focusedPathname = pathname;
+      heading.current?.focus();
+      return;
+    }
+    // 移動してきたページで、見出しが作り直された（読み込み中の見出しから「見つかりません」の見出しに替わった）とき。
+    // フォーカスしていた前の見出しが消えて body に落ちているので、新しい見出しへ移す
+    const active = document.activeElement;
+    if (focusedPathname === pathname && (active === null || active === document.body)) {
+      heading.current?.focus();
+    }
+  }, [pathname]);
+
+  // フックはすべて呼んだあとで分ける（呼ぶ順を毎回同じにするため）
   if (hidden) {
     return (
       <h1 ref={heading} tabIndex={-1} className="sr-only">
@@ -42,7 +69,7 @@ export function PageTitle({
       <h1
         ref={heading}
         tabIndex={-1}
-        className="text-2xl font-black break-all text-ink outline-none sm:text-3xl"
+        className="text-2xl font-black wrap-anywhere text-ink outline-none sm:text-3xl"
       >
         {title}
       </h1>

@@ -1,9 +1,15 @@
-import { createTaskSchema, growthLimitIssues, updateTaskSchema } from "@app/shared";
+import {
+  closesAtPastIssues,
+  createTaskSchema,
+  growthLimitIssues,
+  updateTaskSchema,
+} from "@app/shared";
 import { and, eq, notExists } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { Hono } from "hono";
 import { validator } from "hono/validator";
 import { pointEntries, progress, tasks } from "../db/schema";
+import { jsonBodyLimit } from "../body-limit";
 import type { AppEnv } from "../env";
 
 /** 400 で返すエラー 1 件。zod の issue のうち、画面が項目ごとのエラーを出すのに使う部分 */
@@ -16,9 +22,25 @@ type Parser<T> = {
   ): { success: true; data: T } | { success: false; error: { issues: InputIssue[] } };
 };
 
-/** 本文を検証し、RPC クライアントにも入力の型を伝える */
+/**
+ * JSON として読む Content-Type か。hono の validator と同じ判定（application/json と application/◯◯+json。charset などの付加は無視）。
+ * これに当たらない本文を、validator は読まずに {} として渡してくる
+ */
+function isJsonContentType(contentType: string | undefined): boolean {
+  const mediaType = (contentType ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  return /^application\/([\w.-]+\+)?json$/.test(mediaType);
+}
+
+/**
+ * 本文を検証し、RPC クライアントにも入力の型を伝える。
+ * Content-Type が JSON でなければ 415 で断る（{} として検証すると、全項目が未入力のエラーになって原因が分かりにくいため）。
+ * 本文のない POST・DELETE を落とさないよう、アプリ全体ではなく本文を受けるルートにだけ掛ける
+ */
 const taskJson = <T>(schema: Parser<T>) =>
   validator("json", (value, c) => {
+    if (!isJsonContentType(c.req.header("Content-Type"))) {
+      return c.json({ ok: false, error: "unsupported_media_type" }, 415);
+    }
     const result = schema.safeParse(value);
 
     if (!result.success) {
@@ -50,7 +72,7 @@ export function isForeignKeyError(error: unknown): boolean {
 export const adminTaskRoutes = new Hono<AppEnv>()
 
   // タスクの作成
-  .post("/", taskJson(createTaskSchema), async (c) => {
+  .post("/", jsonBodyLimit, taskJson(createTaskSchema), async (c) => {
     const user = c.var.user;
     // requireAdmin を通っているので、ここに来る時点で必ずログイン済み。
     // 型の上では null がありうるので、下で user.id を使うために確かめている。
@@ -59,7 +81,14 @@ export const adminTaskRoutes = new Hono<AppEnv>()
     }
     const input = c.req.valid("json");
     const db = drizzle(c.env.DB);
-    const now = new Date().toISOString();
+    const nowDate = new Date();
+    // 作るタスクの締め切りは、いまより後だけ。いまの時刻で決まるのでスキーマではなくここで確かめる
+    // （編集では、過去にして「その場で締め切る」ことを許す）
+    const pastIssues = closesAtPastIssues(input, nowDate);
+    if (pastIssues.length > 0) {
+      return c.json({ ok: false, error: "invalid_input", issues: pastIssues }, 400);
+    }
+    const now = nowDate.toISOString();
     const task = {
       ...input,
       id: crypto.randomUUID(),
@@ -85,7 +114,7 @@ export const adminTaskRoutes = new Hono<AppEnv>()
   })
 
   // タスクの編集
-  .patch("/:taskId", taskJson(updateTaskSchema), async (c) => {
+  .patch("/:taskId", jsonBodyLimit, taskJson(updateTaskSchema), async (c) => {
     const input = c.req.valid("json");
     const taskId = c.req.param("taskId");
     const db = drizzle(c.env.DB);

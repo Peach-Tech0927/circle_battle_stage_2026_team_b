@@ -1,25 +1,17 @@
-import type { HealthResponse } from "@app/shared";
-import type { D1Database } from "@cloudflare/workers-types";
-import { count } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/d1";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
+import { secureHeaders } from "hono/secure-headers";
 import { authRoutes } from "./auth/routes";
 import { loadUser, requireAdmin, sameOriginOnly } from "./auth/session";
-import { healthChecks } from "./db/schema";
 import type { AppEnv } from "./env";
 import { taskRoutes } from "./tasks/routes";
 import { adminTaskRoutes } from "./tasks/admin-routes";
 import { adminApprovalRoutes } from "./tasks/admin-approval-routes";
 import { rankingRoutes, timelineRoutes } from "./points/routes";
+import { adminMemberRoutes } from "./users/admin-member-routes";
 import { meRoutes, userRoutes } from "./users/routes";
 
 export type { Bindings } from "./env";
-
-async function readHealth(d1: D1Database): Promise<HealthResponse> {
-  const [row] = await drizzle(d1).select({ value: count() }).from(healthChecks);
-  return { ok: true, count: row?.value ?? 0, checkedAt: new Date().toISOString() };
-}
 
 /** 運営だけが使える API。運営用の API はここに足す */
 const adminRoutes = new Hono<AppEnv>()
@@ -31,6 +23,8 @@ const adminRoutes = new Hono<AppEnv>()
     }),
   )
   .route("/tasks", adminTaskRoutes)
+  // メンバーの一覧と、無効化・解除
+  .route("/members", adminMemberRoutes)
   // 承認・非承認・取り消しと、運営が見る一覧（/api/admin/submissions など）
   .route("/", adminApprovalRoutes);
 
@@ -38,16 +32,8 @@ const api = new Hono<AppEnv>()
   .use(sameOriginOnly)
   .use(loadUser)
   // /api/admin/ 以下は、どこに書いたルートでも必ず運営チェックを通す。
-  // ルートより先に登録する必要があるので、この行は下の .get や .route より上に置くこと
+  // ルートより先に登録する必要があるので、この行は下の .route より上に置くこと
   .use("/admin/*", requireAdmin)
-  // API → D1 の読み取りの確認。書き込まない
-  .get("/health", async (c) => c.json(await readHealth(c.env.DB)))
-  // 画面 → API → D1 の書き込みの確認。1 行書いて件数を読む。
-  // TODO: 雛形の確認用。誰でも DB に書き込めるので、インターネットに公開する前に消すこと
-  .post("/health", async (c) => {
-    await drizzle(c.env.DB).insert(healthChecks).values({ checkedAt: new Date().toISOString() });
-    return c.json(await readHealth(c.env.DB));
-  })
   .route("/auth", authRoutes)
   .route("/admin", adminRoutes)
   .route("/tasks", taskRoutes)
@@ -55,6 +41,20 @@ const api = new Hono<AppEnv>()
   .route("/timeline", timelineRoutes)
   .route("/me", meRoutes)
   .route("/users", userRoutes);
+
+/**
+ * /api の応答に付けるセキュリティヘッダー。API は JSON とリダイレクトしか返さないので、CSP は何も読み込ませない形にする。
+ * 画面（HTML）と静的ファイルのヘッダーは apps/web/public/_headers で付ける
+ */
+const apiSecureHeaders = secureHeaders({
+  contentSecurityPolicy: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] },
+  xFrameOptions: "DENY",
+  // 画面（_headers）と同じにする
+  referrerPolicy: "strict-origin-when-cross-origin",
+  // HSTS は一度配ると長く残り、includeSubDomains は独自ドメインのサブドメインにも及ぶ。
+  // 本番のドメインが決まるまでは付けない（画面の _headers にも入れていない）
+  strictTransportSecurity: false,
+});
 
 export const app = new Hono<AppEnv>()
   .onError((error, c) => {
@@ -68,6 +68,8 @@ export const app = new Hono<AppEnv>()
     console.error(error);
     return c.json({ ok: false, error: "internal_server_error" }, 500);
   })
+  // エラーや 404 の応答にも付けるよう、ルートより先に登録する
+  .use("/api/*", apiSecureHeaders)
   .route("/api", api)
   // /api 以下の知らないパスは、HTML ではなく JSON の 404 を返す
   .all("/api/*", (c) => c.json({ ok: false, error: "not_found" }, 404));

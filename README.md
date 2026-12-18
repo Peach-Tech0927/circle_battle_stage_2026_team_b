@@ -83,6 +83,7 @@ ADMIN_GITHUB_IDS=
 書き換えたら `pnpm dev` を起動し直してください。
 
 - 自分の数値 ID は、`https://api.github.com/users/（自分のユーザー名）` を開いて `"id"` を見ると分かります。
+- `ADMIN_GITHUB_IDS` の値は、半角の数字だけのものを読みます。`1e3` や `0x10` のような値は無視されます。
 - `ADMIN_GITHUB_IDS` に書いた人は、次にログインしたときに運営になります。一度運営になった人は、ここから消しても運営のままです。運営から外すときは、ここから ID を消したうえで、DB の `users.is_admin` を 0 にします（ここに残っていると、次のログインでまた運営になります）。
 - OAuth App のコールバック URL は `http://localhost:5173/api/auth/callback` です。
 
@@ -93,7 +94,7 @@ ADMIN_GITHUB_IDS=
 1. ブラウザで <http://localhost:5173/> を開く（ログインページに移る）
 2. 「GitHub でログイン」を押す
 3. GitHub の画面に移るので、「Authorize」を押す（GitHub にログインしていなければ、先にログインを求められる）
-4. ホームに戻り、「おかえりなさい」と自分の名前、今週・累計のポイントが表示されれば成功（ポイントは DB から読むので、画面・API・DB がつながっていることも分かる）
+4. ホームに戻り、「おかえりなさい」と自分の名前、今週・累計のポイントが表示されれば成功（ポイントは DB から読むので、画面・API・DB がつながっていることも分かる。ログインしていない状態で別のページを開いた場合は、そのページに戻る）
 5. 右上の「ログアウト」を押すと、ログインページに戻る
 
 `ADMIN_GITHUB_IDS` に自分の ID を書いた人は、ホームの名前の下に「運営」と出て、「タスク作成」のボタンと、右上の「運営画面へ」が出ます。
@@ -102,10 +103,14 @@ ADMIN_GITHUB_IDS=
 
 | 画面の表示                                        | 原因と直し方                                                                                                  |
 | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| 「GitHub ログインの設定がまだです」               | `apps/web/.dev.vars` の `GITHUB_CLIENT_ID` か `GITHUB_CLIENT_SECRET` が空。値を入れて `pnpm dev` を起動し直す |
+| 「ログインの準備ができていません」                | `apps/web/.dev.vars` の `GITHUB_CLIENT_ID` か `GITHUB_CLIENT_SECRET` が空。値を入れて `pnpm dev` を起動し直す |
 | GitHub の画面で redirect_uri のエラー             | OAuth App のコールバック URL が `http://localhost:5173/api/auth/callback` になっていない                      |
 | 「GitHub からユーザー情報を取得できませんでした」 | Client ID か Client Secret の貼り間違い。前後に空白や引用符が入っていないかも確かめる                         |
 | 「ログインの途中で時間が経ちすぎたか…」           | ログイン開始から 10 分以上経ったか、別のタブから戻った。もう一度「GitHub でログイン」を押す                   |
+| 「ログインの処理に失敗しました」                  | ユーザーやセッションを DB に保存できなかった。`pnpm db:migrate:local` を済ませたか確かめる                    |
+| 「このアカウントは無効になっています」            | 運営がそのメンバーを無効にしている（「メンバーの無効化」）。運営の画面の「メンバー」で有効に戻せる            |
+
+ログインページの文は利用者向けなので、設定の直し方は出しません。どの理由で失敗したかは、URL の `login_error`（`not_configured`・`github_failed`・`server_error`・`disabled` など）で分かります。
 
 ## Discord 通知の設定
 
@@ -139,26 +144,27 @@ URL は `https://discord.com/api/webhooks/（ID）/（トークン）` の形で
 
 ## 画面の構成
 
-| URL                                 | 画面                                                 | 開ける人                                         |
-| ----------------------------------- | ---------------------------------------------------- | ------------------------------------------------ |
-| `/login`                            | ログインページ                                       | 誰でも（ログイン済みの人が開くと、ホームに移る） |
-| `/`                                 | メンバー画面のホーム（みんなの獲得）                 | ログインした人（運営も含む）                     |
-| `/ranking`                          | ランキング（急上昇・今週・累計）                     | ログインした人（運営も含む）                     |
-| `/me`                               | マイページ                                           | ログインした人（運営も含む）                     |
-| `/users/:userId`                    | ほかのユーザーのページ                               | ログインした人（運営も含む）                     |
-| `/tasks`                            | タスク一覧（種類ごと）                               | ログインした人（運営も含む）                     |
-| `/tasks/:taskId`                    | タスク詳細と、参加・判定依頼・取り下げ・辞退の操作   | ログインした人（運営も含む）                     |
-| `/admin`                            | 運営画面のホーム                                     | 運営の人                                         |
-| `/admin/submissions`                | 承認待ちの一覧と最近の承認（承認・非承認・取り消し） | 運営の人                                         |
-| `/admin/tasks/:taskId/participants` | タスクごとの参加者（承認・非承認・取り消し）         | 運営の人                                         |
-| `/admin/tasks/new`                  | タスクの作成                                         | 運営の人                                         |
+| URL                                 | 画面                                                 | 開ける人                                                 |
+| ----------------------------------- | ---------------------------------------------------- | -------------------------------------------------------- |
+| `/login`                            | ログインページ                                       | 誰でも（ログイン済みの人が開くと、戻り先かホームに移る） |
+| `/`                                 | メンバー画面のホーム（みんなの獲得）                 | ログインした人（運営も含む）                             |
+| `/ranking`                          | ランキング（急上昇・今週・累計）                     | ログインした人（運営も含む）                             |
+| `/me`                               | マイページ                                           | ログインした人（運営も含む）                             |
+| `/users/:userId`                    | ほかのユーザーのページ                               | ログインした人（運営も含む）                             |
+| `/tasks`                            | タスク一覧（種類ごと）                               | ログインした人（運営も含む）                             |
+| `/tasks/:taskId`                    | タスク詳細と、参加・判定依頼・取り下げ・辞退の操作   | ログインした人（運営も含む）                             |
+| `/admin`                            | 運営画面のホーム                                     | 運営の人                                                 |
+| `/admin/submissions`                | 承認待ちの一覧と最近の承認（承認・非承認・取り消し） | 運営の人                                                 |
+| `/admin/tasks/:taskId/participants` | タスクごとの参加者（承認・非承認・取り消し）         | 運営の人                                                 |
+| `/admin/tasks/new`                  | タスクの作成                                         | 運営の人                                                 |
+| `/admin/members`                    | メンバーの一覧と、無効化・解除                       | 運営の人                                                 |
 
-- ログインしていない人がページを開くと、ログインページに移ります。
+- ログインしていない人がページを開くと、ログインページに移ります。ログインのあとは、開こうとしたページに戻ります（「ログイン後の戻り先」）。
 - メンバー画面のヘッダーには「タスク」「ランキング」「マイページ」へのリンクが出ます（運営画面では出しません）。
 - 運営の人には、右上に「運営画面へ」「メンバー画面へ」の切り替えが出ます。運営でない人が `/admin` を開くと、メンバー画面に戻されます。
 - ページを足すときは `apps/web/src/pages/` にファイルを作り、`apps/web/src/App.tsx` の一覧に足します。
 - 運営用のページは、`App.tsx` の `<Route path="/admin" ...>` の中に足します。たとえば `/admin/tasks` なら、`<Route path="tasks" element={<AdminTasksPage />} />` を `index` の行の下に書きます。外に書くと、運営でない人にも表示されてしまいます。
-- 各ページの先頭には `PageTitle` を 1 つ置きます。ブラウザのタブの名前も、ここで決まります。
+- 各ページの先頭には `PageTitle` を 1 つ置きます。ブラウザのタブの名前も、ここで決まります。別のページへ移ったとき（URL のパスが変わったとき）は、見出しにフォーカスを移します。読み込みが終わって見出しの文が変わったときや、クエリだけが変わったときは動かしません。
 
 ## 見た目の作り方
 
@@ -170,8 +176,9 @@ URL は `https://discord.com/api/webhooks/（ID）/（トークン）` の形で
   - `mint`（成長タスク・募集中・完了）・`butter`（承認待ち・1 位）・`amber`（満員）・`red`（エラー）
 - **書体**: 日本語は Zen Maru Gothic（`font-sans`。何も書かなければこれ）、ポイントや順位の数字は Fredoka（`font-num`）。どちらも `apps/web/index.html` で Google Fonts から読み込んでいます。
 - **形と影**: 白い面は `rounded-3xl bg-white shadow-soft`、ボタンや小さなラベルは `rounded-full` を基本にしています。
-- **部品は `apps/web/src/components/` のものを使う**: `Button`（ボタン）、`Card`（枠）、`Notice`（結果や注意の表示）、`PageTitle`（ページの見出し）、`Badge`（状態や種類の小さなラベル）、`Avatar`（ユーザーのアイコン。画像がない人は名前の 1 文字目）、`UserLink`（アイコンと、ユーザーのページへの名前のリンク）、`TextLink`（文中のリンク）、`PointStanding`（累計・今週のポイントと順位）、`PillNav`（丸いタブで表示を切り替えるリンクの並び）、`WeekRankingPanel`（今週のランキングの上位 3 人の小窓）、`Loading`・`LoadError`・`LoadMore`（読み込み中・読み込みの失敗・「もっと見る」。`LoadState.tsx`）。
-- **日時・ポイント・順位の書き方は `apps/web/src/format.ts` の関数を使う**: 日時は端末に関係なく日本時間で出します（`formatDateTime`）。順位がないときの「—」もここで決めています。
+- **部品は `apps/web/src/components/` のものを使う**: `Button`（ボタン）、`Card`（枠）、`Notice`（結果や注意の表示）、`PageTitle`（ページの見出し）、`Badge`（状態や種類の小さなラベル）、`Avatar`（ユーザーのアイコン。画像がない人は名前の 1 文字目）、`UserLink`（アイコンと、ユーザーのページへの名前のリンク）、`TextLink`（文中のリンク）、`PointStanding`（累計・今週のポイントと順位）、`PillNav`（丸いタブで表示を切り替えるリンクの並び）、`WeekRankingPanel`（今週のランキングの上位 3 人の小窓）、`Loading`・`LoadError`・`LoadMore`（読み込み中・読み込みの失敗・「もっと見る」。`LoadState.tsx`）、`ConfirmAction`（取り消せない操作の前の、その場の確認）、`ActionResult`（ボタンで行った操作の結果。出たらそこへフォーカスを移す）。
+- **日時・ポイント・順位・名前の書き方は `apps/web/src/format.ts` の関数を使う**: 日時は端末に関係なく日本時間で出します（`formatDateTime`）。順位がないときの「—」もここで決めています。名前は `displayName` を通します（表示名が見えない文字だけならユーザー名にし、文字の向きを変える制御文字を取り除きます）。
+- **URL から来た ID は `apps/web/src/ids.ts` の `isId` で形を確かめてから API に渡す**: hono の `hc` は `param` をエンコードせずにパスへ埋め込むので、`..%2F` のような値で別の API を呼べてしまいます。英数字・`_`・`-` だけの 64 文字以内（UUID も、手元の D1 に入れた `test-member-1` のような ID も通る）でなければ、API を呼ばずに「見つかりません」を出します。
 - **API から読む処理は `useLoad`、「もっと見る」は `usePagedList` を使う**（`apps/web/src/`）: 読み込み中・失敗・古い応答の扱いと、二重送信の防止をまとめています。API の失敗は `api.ts` の `responseError` で例外にすると、401（ログインの期限切れ）のときに `LoadError`・`LoadMore` が「ログインし直す」案内を出します。
 - **ボタンの使い分け**: 塗り（`solid`）はそのページでいちばん大事な操作に 1 つだけ。その次はアウトライン（`outline`）、補助的な操作はテキスト（`text`）。
 - **色だけで伝えない**: エラーや成功は、色に加えて言葉でも伝えます（`Notice` の `title`）。
@@ -184,6 +191,36 @@ URL は `https://discord.com/api/webhooks/（ID）/（トークン）` の形で
 - ログインが必要な API には `requireUser` を付けます（`apps/api/src/auth/session.ts`）。
 - ログイン中のユーザーは、API の中で `c.var.user` から取れます。未ログインなら `null` です。
 - 画面のリンクを隠すだけでは守れません。権限の判定は必ず API 側で行います。
+- GitHub のアカウントがあれば誰でもログインしてメンバーになれます。関係のない人は、運営が無効にして外します（「メンバーの無効化」）。
+- GitHub の表示名は、ログインのたびに整えてから保存します（`packages/shared` の `sanitizeProfileName`）。制御文字と、文字の向きを変える制御文字を取り除き、空や見えない文字だけになったら `NULL` にします（画面ではユーザー名を出します）。
+- 本文（JSON）を受け取る API には、`validator("json")` より前に `jsonBodyLimit`（`apps/api/src/body-limit.ts`）を付けます。64KB を超える本文は 413（`{ ok: false, error: "payload_too_large" }`）で断ります（Content-Length で分かるときは、本文を読まずに断ります）。
+- セキュリティヘッダー（Content-Security-Policy など）は、画面と静的ファイルには `apps/web/public/_headers`、`/api` には `apps/api/src/index.ts` の `secureHeaders` で付けます。外から読み込むもの（フォント・画像など）を増やしたら、`_headers` の Content-Security-Policy にも足してください。`_headers` は Cloudflare の静的アセットが読むファイルで、`pnpm dev` では効きません（`pnpm build` のあとの `vite preview` では効きます）。
+
+### ログイン後の戻り先
+
+ログインしていない人がページを開くと、画面はいまの場所（パス・クエリ・`#`）を `/login?next=…` に載せ、「GitHub でログイン」は `/api/auth/login?next=…` を開きます。ログインに成功すると、その場所に戻ります。ログインの期限切れの「ログインし直す」も同じです。ログアウトしたときは付けません。
+
+- `next` は外のサイトへ飛ばす（オープンリダイレクト）のに使われうるので、`packages/shared` の `safeNextPath` で確かめ、画面と API の両方でこの関数を通します。`/` で始まる 512 文字以内の相対パスで、制御文字・空白・`\` を含まず、URL として解析しても同じサイトの中を指し、`//`・`/api/`・`/login` でないものだけを使います（`%2F` などで書いたものはデコードしても確かめます）。使えない値はホーム（`/`）にします。
+- API は `next` を、state の Cookie（`oauth_tx`）とは別の Cookie（`oauth_next`。`Path=/api/auth`、10 分、HttpOnly、SameSite=Lax）に入れます。GitHub に渡す `redirect_uri` や `state` には入れません。コールバックでは Cookie の値をもう一度確かめてから移り、成否にかかわらず Cookie を消します。
+- ログインに失敗したとき（`/login?login_error=…`）は、戻り先を引き継ぎません。
+
+### メンバーの無効化
+
+運営は、運営の画面の「メンバー」（`/admin/members`）から、メンバーを無効にできます。
+
+- 無効にした人はログインできません（ログインページに「このアカウントは無効になっています」と出ます）。持っていたセッションも使えなくなります。判定は `apps/api/src/auth/session.ts` の `loadUser` で行うので、ルートごとに確かめる必要はありません。
+- 無効にすると、その人のセッションをすべて消し、参加中・承認待ちの参加を外れ（`released`、理由は `admin`）にします。定員はその分空きます。獲得済みのポイント（台帳）と、完了した参加の記録は残り、ランキングなどの表示も変わりません。
+- 自分自身は無効にできません。ほかの運営は無効にできます。
+- 有効に戻すと、またログインできます。外れた参加は戻りません。
+- 運営が全員無効になって画面から戻せなくなったときは、DB を直接書き換えて有効に戻します。`apps/web` で次を実行します（`123456` は戻したい人の GitHub の数値 ID。「GitHub ログインの設定」の調べ方を参照）。手元の DB は `--local`、本番の DB は `--remote` を付けます。
+
+  ```sh
+  pnpm exec wrangler d1 execute peachtech-app-db --local --command "UPDATE users SET disabled_at = NULL WHERE github_id = 123456"
+  ```
+
+  `peachtech-app-db` は `apps/web/wrangler.jsonc` の `database_name` です。戻した人は、次のログインから使えます。
+
+- 再ログインしても無効は解けません（ログインで更新するのは GitHub のユーザー名・表示名・アイコンと、`ADMIN_GITHUB_IDS` による運営のフラグだけです）。
 
 ## ポイントを読む API
 
@@ -211,7 +248,7 @@ URL は `https://discord.com/api/webhooks/（ID）/（トークン）` の形で
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------ |
 | `GET /api/admin/submissions`                     | 承認待ちの参加を、判定の依頼が古い順に返す（誰が・どのタスク・いつ参加・いつ依頼）         |
 | `GET /api/admin/recent-grants`                   | 最近の承認（取り消されていない付与）を新しい順に 20 件。取り消しに使う付与の行の ID を含む |
-| `GET /api/admin/tasks/:taskId/participants`      | タスクの参加者（参加中・承認待ち・完了）。完了には有効な付与の行の ID と点数を付ける       |
+| `GET /api/admin/tasks/:taskId/participants`      | タスクの参加者（参加中・承認待ち・完了）と募集の状態の理由。完了には付与の行の ID と点数   |
 | `POST /api/admin/progress/:progressId/approve`   | 承認。承認待ちだけを完了にし、台帳にその時点の配点で付与の行を足す                         |
 | `POST /api/admin/progress/:progressId/reject`    | 非承認。参加中・承認待ちを外れ（`released`、理由は `admin`）にする。台帳には触らない       |
 | `POST /api/admin/point-entries/:entryId/reverse` | 承認の取り消し。指定した付与の行の符号を反転した行を足し、進捗を承認待ちに戻す             |
@@ -221,6 +258,22 @@ URL は `https://discord.com/api/webhooks/（ID）/（トークン）` の形で
 - 承認と取り消しは、「条件付きで台帳に行を足す → 足せたときだけ進捗を変える」を 1 回の `batch()` で行います。2 人が同時に押しても、台帳に入るのは 1 行だけで、もう 1 人には 409 が返ります。
 - 承認が成功すると、メンバー向けの Discord チャンネルに通知を送ります（「Discord 通知の設定」）。
 - 判定の依頼の日時は `progress.updated_at` です。承認を取り消して承認待ちに戻った参加では、取り消した日時になります。
+
+## 運営のメンバーの API
+
+運営がメンバーの一覧を見て、無効にしたり有効に戻したりするための API です（「メンバーの無効化」）。URL は `/api/admin/` 以下で、運営以外は断られます（未ログインは 401、メンバーは 403）。応答の形は `packages/shared/src/index.ts` の `adminMembersResponseSchema`・`adminMemberActionResponseSchema` にあり、ルートは `apps/api/src/users/admin-member-routes.ts` にあります。
+
+| URL                                       | すること                                                                                                                 |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `GET /api/admin/members`                  | ログインしたことのある人を、最初にログインした順に全員返す（運営かどうか `isAdmin`、無効にした日時 `disabledAt` を含む） |
+| `POST /api/admin/members/:userId/disable` | 無効化。同じ `batch()` で、その人の全セッションを消し、参加中・承認待ちの参加を外す（理由は `admin`）。台帳には触らない  |
+| `POST /api/admin/members/:userId/enable`  | 解除。無効にした日時を消す                                                                                               |
+
+- 断るときは `{ ok: false, error }` を返します。`error` は、対象がない `not_found`（404）、自分自身を無効にしようとした `cannot_disable_self`（400）、すでに無効な `already_disabled`（409）、無効になっていない人を解除しようとした `not_disabled`（409）です。
+- 自分自身かどうか・すでに無効かどうかは、書き込みの条件（`WHERE`）に入れています。セッションの削除と参加を外すのは「その人が無効で、操作した運営本人ではない」ときだけなので、自分自身や存在しない ID を指定して断られたときは何も消えません。
+- すでに無効な人をもう一度無効にすると、409（`already_disabled`）を返しますが、後始末（セッションの削除と参加を外すこと）はもう一度流れます。無効な人に残ったセッションや参加を消すだけなので、害はありません。
+- 参加・判定の依頼・取り下げ・辞退の書き込みにも「本人が有効」を条件に入れています（`apps/api/src/tasks/participation.ts`）。リクエストの途中で無効にされた人は、書き込めずに 401 になります。
+- 無効にした日時（`disabledAt`）は、この運営向けの API だけが返します。メンバー向けの `userSchema`・`publicUserSchema` には入れません。
 
 ## タスクの参加の流れ（メンバーの API）
 
@@ -235,9 +288,10 @@ URL は `https://discord.com/api/webhooks/（ID）/（トークン）` の形で
 | 判定の依頼を取り下げる | `DELETE /api/tasks/:taskId/participation/submission` | 承認待ち                           | 自分の進捗（`in_progress`）      |
 | 辞退する               | `DELETE /api/tasks/:taskId/participation`            | 参加中・承認待ち                   | 自分の進捗（`released`・本人）   |
 
-- 一覧・詳細は `packages/shared` の `memberTaskSchema` の形で返します。タスクの項目に加えて、参加人数 `participantCount`（参加中・承認待ち・完了の合計）、募集の状態 `recruitmentStatus`（`open` / `closed`）とその理由 `closedReasons`（`manual` 手動で終了 / `deadline_passed` 締め切りを過ぎた / `capacity_reached` 満員）、自分の外れていない進捗 `myProgress`（参加の API が返すのと同じ形。外れたあと・未参加なら `null`）、作成者 `creator` が入ります。
+- 一覧・詳細は `packages/shared` の `memberTaskSchema` の形で返します。タスクの項目に加えて、参加人数 `participantCount`（参加中・承認待ち・完了の合計）、募集の状態 `recruitmentStatus`（`open` / `closed`）とその理由 `closedReasons`（`manual` 手動で終了 / `deadline_passed` 締め切りを過ぎた / `capacity_reached` 満員）、自分の外れていない進捗 `myProgress`（参加の API が返すのと同じ形。外れたあと・未参加なら `null`）が入ります。
+- タスクを作るのは運営だけなので、一覧・詳細は作成者（`createdBy`）を返しません。返すと誰が運営か分かってしまうためです（#28 の 6 節）。作成者は運営向けの作成・編集 API（`taskSchema`）だけが返します。
 - 参加などの操作の応答は自分の進捗（`myProgressSchema`）だけです。画面は、成功したら詳細を読み直して参加人数や募集の状態を更新します。
-- 募集中かどうかは、一覧・詳細も参加の API も `closedReasonsOf`（`apps/api/src/tasks/recruitment.ts`）で決めます。参加の SQL の条件（`participation.ts`）と食い違わないことは `apps/api/test/member-tasks.test.ts` で確かめています。片方を変えたら、もう片方も合わせます。
+- 募集中かどうかは、一覧・詳細も参加の API も、運営の参加者の API（`closedReasons`）も `closedReasonsOf`（`apps/api/src/tasks/recruitment.ts`）で決めます。参加の SQL の条件（`participation.ts`）と食い違わないことは `apps/api/test/member-tasks.test.ts` で確かめています。片方を変えたら、もう片方も合わせます。
 - 募集終了・締め切り・満員で止まるのは新しい参加だけです。参加済みの人の判定依頼・取り下げ・辞退は続けられます。
 - 判定依頼が成功すると（取り下げてから依頼し直したときも）、運営向けの Discord チャンネルに通知を送ります（「Discord 通知の設定」）。409 で状態が変わらなかったときは送りません。
 - 断るときは `{ "ok": false, "error": "…" }` を返します。404 は `not_found`。409 は `already_participating`（参加中・承認待ち。`status` つき）、`already_completed`（完了済み）、`not_recruiting`（募集していない。`closedReasons` つき）、`not_participating`（参加していない）、`invalid_transition`（いまの状態ではできない操作。`status` つき）です。
@@ -315,7 +369,8 @@ const list = await send("GET", "/api/tasks", member.cookie);
 ```
 
 - `loginAsMember()` と `loginAsAdmin()` は、呼ぶたびにユーザーを 1 人作ってログインした状態にし、`cookie`（そのまま Cookie ヘッダーに入れる値）と `user`（作ったユーザーの行）を返します。
-- `sendJson` は `Content-Type: application/json` を自動で付けます。自分で `request` を使って JSON を送るときは、これを忘れると 400 になります。
+- `sendJson` は `Content-Type: application/json` を自動で付けます。自分で `request` を使って JSON を送るときは、これを忘れると、タスクの作成・編集の API は 415（`unsupported_media_type`）を返します。
+- タスクの作成 API は、いまより前の締め切りを断ります。テストで使う締め切りは `Date.now()` からの相対で作ります（決まった日付はいずれ過去になります）。締め切りを過ぎたタスクが要るときは、作ったあとに DB で `closes_at` を書き換えます（`apps/api/test/participation.test.ts` の `createTask`）。
 - DB を直接見たいときは、`import { env } from "cloudflare:workers"` の `env.DB` を Drizzle に渡します。
 - 進捗の行は、メンバーの API（`/api/tasks/:taskId/participation` など）で作るほか、`helpers.ts` の `insertProgress` で DB に直接入れることもできます（完了など、メンバーの API だけでは作れない状態から始めるとき）。台帳の行は、承認・取り消しの API で作るほか、`insertGrant`（付与）、`insertReversal`（取り消し）で直接入れることもできます。`insertGrant` と `insertReversal` は、最後の引数で `createdAt`（日時）を指定できます。
 - 日時で結果が変わる API（ランキングなど）は、`points-helpers.ts` の `freezeTime` で「いま」を固定して試します。`login()` より先に呼びます（セッションの期限が「いま」から決まるため）。
@@ -337,6 +392,7 @@ const list = await send("GET", "/api/tasks", member.cookie);
 apps/web/         画面（React + Vite + Tailwind CSS）。Worker の設定（wrangler.jsonc）もここ
   src/pages/        ページ
   src/components/   ボタンなどの部品
+  public/_headers   画面と静的ファイルに付けるセキュリティヘッダー（CSP など）
 apps/api/         API（Hono）と DB の定義（Drizzle）
 packages/shared/  画面と API で共有する型・zod スキーマ・定数
 firmware/         BLE デバイスのファームウェア（中身はこれから）
@@ -369,7 +425,6 @@ SELECT * FROM users;
 | `tasks`         | 作成されたタスクとその詳細。`type` は種類（`growth` 成長 / `contribution` 貢献 / `real` リアル） |
 | `progress`      | タスクへの参加の記録。参加で 1 行増え、辞退・非承認のあとも残る                                  |
 | `point_entries` | ポイントの台帳。承認で 1 行増え、承認を取り消すとマイナスの行が 1 行増える。行は消さない         |
-| `health_checks` | `POST /api/health` が呼ばれた記録。確認用（画面からは使っていない）                              |
 | `d1_migrations` | 適用済みのマイグレーションの記録。自動で作られるので触らない                                     |
 
 `users` の主な列:
@@ -380,6 +435,7 @@ SELECT * FROM users;
 | `github_username` | GitHub のユーザー名（`github.com/◯◯` の部分）。本人が変更できる     |
 | `name`            | GitHub のプロフィールの表示名（Name 欄）。設定していない人は `NULL` |
 | `is_admin`        | 運営なら `1`、メンバーなら `0`                                      |
+| `disabled_at`     | 運営が無効にした日時。有効な人は `NULL`                             |
 
 `github_username`・`name`・`avatar_url` は、ログインのたびに GitHub の最新の値で上書きされます。
 `is_admin` を書き換えると、次の操作からすぐ権限が変わります（運営の画面を手元で試したいときに使えます）。
@@ -417,7 +473,6 @@ SELECT * FROM users;
 
 - Cloudflare に本番用の D1 を作り、`apps/web/wrangler.jsonc` の `database_id` をその ID に置き換える
 - 本番の D1 にマイグレーションを適用する（ローカル用の `pnpm db:migrate:local` では本番には反映されない）
-- 確認用の `POST /api/health` と `health_checks` テーブルを消す（誰でも DB に書き込めるため）
 - 本番用の OAuth App を作り、`GITHUB_CLIENT_ID`・`GITHUB_CLIENT_SECRET`・`ADMIN_GITHUB_IDS` を Cloudflare に登録する
 - Discord 通知を使うなら、`DISCORD_MEMBER_WEBHOOK_URL`・`DISCORD_ADMIN_WEBHOOK_URL` を `wrangler secret put` で登録する（「Discord 通知の設定」）
 

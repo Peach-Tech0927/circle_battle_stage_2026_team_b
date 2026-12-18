@@ -1,16 +1,19 @@
 import type { MemberTask } from "@app/shared";
-import { type Handler, mockApi, publicUser } from "./fake-api";
+import { type Handler, mockApi } from "./fake-api";
 
 // タスクの画面のテストで使う、API の応答の見本と、応答を順に返す道具
+
+/** テストで使うタスクの ID。本番と同じく UUID の形にする */
+export const T1 = "00000000-0000-4000-8000-0000000000a1";
+export const T2 = "00000000-0000-4000-8000-0000000000a2";
 
 /** メンバー向けのタスク 1 件。各テストでは必要な項目だけを上書きする */
 export function memberTask(overrides: Partial<MemberTask> = {}): MemberTask {
   return {
-    id: "t1",
+    id: T1,
     title: "部室の掃除",
     description: "机と床をきれいにする",
     rewardPoints: 10,
-    createdBy: "u1",
     createdAt: "2026-12-01T00:00:00.000Z",
     updatedAt: "2026-12-01T00:00:00.000Z",
     status: "open",
@@ -21,7 +24,6 @@ export function memberTask(overrides: Partial<MemberTask> = {}): MemberTask {
     recruitmentStatus: "open",
     closedReasons: [],
     myProgress: null,
-    creator: publicUser("u1", "運営 太郎"),
     ...overrides,
   };
 }
@@ -30,7 +32,7 @@ export function memberTask(overrides: Partial<MemberTask> = {}): MemberTask {
 export function myProgress(status: "in_progress" | "submitted" | "completed" = "in_progress") {
   return {
     id: "p1",
-    taskId: "t1",
+    taskId: T1,
     status,
     releasedReason: null,
     createdAt: "2026-12-02T00:00:00.000Z",

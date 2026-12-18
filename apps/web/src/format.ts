@@ -1,3 +1,5 @@
+import { sanitizeProfileName } from "@app/shared";
+
 // 画面に出す日時・ポイント・順位・名前の書き方。どの画面も同じ表記になるよう、ここにまとめる。
 // 日時は、見ている人の端末のタイムゾーンに関係なく、日本時間で出す（週の区切りも日本時間のため）。
 
@@ -63,7 +65,13 @@ export function formatRank(rank: number | null): string {
   return rank === null ? "—" : `${rank}位`;
 }
 
-/** 画面に出す名前。GitHub の表示名がない人は、GitHub のユーザー名を出す */
+/**
+ * 画面に出す名前。どの画面もこの関数を通す。
+ * 表示名は、ログインで保存するときと同じ sanitizeProfileName（@app/shared）で整える。
+ * 制御文字と、文字の並ぶ向きを変える制御文字（混ざっていると、隣に並ぶ「◯◯ さんの『タスク名』」などの見え方まで入れ替わる）を取り除き、
+ * 整えたあとに空や見えない文字だけ（空白・ゼロ幅スペースなど）になる人と、表示名がない人は、GitHub のユーザー名を出す。
+ * 保存するときにも整えているが、整える前に保存された名前があるので、表示の前にも通す
+ */
 export function displayName(user: { name: string | null; githubUsername: string }): string {
-  return user.name ?? user.githubUsername;
+  return sanitizeProfileName(user.name) ?? user.githubUsername;
 }

@@ -1,21 +1,16 @@
 import { z } from "zod";
 
+// zod は、速く検証するために new Function が使えるかを試す。画面の CSP（apps/web/public/_headers）は
+// eval を許していないので、試すたびにブラウザが CSP 違反として報告する。試さずに eval なしで検証させる
+z.config({ jitless: true });
+
 /**
  * 画面に出すアプリ名。変えるときはここだけ直す。
  * （Cloudflare 側のリソース名やパッケージ名には使っていない）
  */
 export const APP_NAME = "PeachTech App";
 
-/** GET / POST /api/health の応答。画面・API・DB がつながっているかの確認用 */
-export const healthResponseSchema = z.object({
-  ok: z.literal(true),
-  /** これまでに確認した回数（POST のたびに D1 に 1 行記録している） */
-  count: z.number().int().nonnegative(),
-  /** 今回の確認時刻（ISO 8601, UTC） */
-  checkedAt: z.string(),
-});
-
-export type HealthResponse = z.infer<typeof healthResponseSchema>;
+export { LOGIN_NEXT_MAX, loginPagePath, loginStartPath, safeNextPath } from "./login-next";
 
 /** 画面に渡してよいユーザー情報 */
 export const userSchema = z.object({
@@ -133,13 +128,19 @@ export const myProgressSchema = z.object({
 });
 export type MyProgress = z.infer<typeof myProgressSchema>;
 
-/** APIで返すタスク1件のデータ */
-export const taskSchema = z.object({
+/**
+ * 運営の作成・編集 API（/api/admin/tasks）が返すタスク 1 件。作成者の ID（createdBy）を含む。
+ * メンバー向けの API には memberTaskSchema を使う（作成者を返さない）
+ */
+/**
+ * メンバーにも運営にも返してよいタスクの項目。運営だけに返す項目（createdBy など）はここに足さない。
+ * taskSchema から omit せず土台を分けるのは、運営向けに項目が増えてもメンバー向けへ自動で混ざらないようにするため
+ */
+const taskBaseSchema = z.object({
   id: z.string(),
   title: z.string(),
   description: z.string(),
   rewardPoints: z.number().int(),
-  createdBy: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
   status: taskStatusSchema,
@@ -148,15 +149,14 @@ export const taskSchema = z.object({
   type: taskTypeSchema,
 });
 
-/** 一覧APIは、タスクの配列を返す */
-export const taskListSchema = z.array(taskSchema);
+export const taskSchema = taskBaseSchema.extend({
+  createdBy: z.string().nullable(),
+});
 
 export type Task = z.infer<typeof taskSchema>;
 
-export type TaskList = z.infer<typeof taskListSchema>;
-
 /**
- * ほかの人に見せてよいユーザー情報。運営かどうか（isAdmin）は含めない（#28 の 6 節）。タスクの作成者にも使う。
+ * ほかの人に見せてよいユーザー情報。運営かどうか（isAdmin）は含めない（#28 の 6 節）。
  * userSchema から pick せず別に書くのは、userSchema に項目が増えてもここへ自動で混ざらないようにするため
  */
 export const publicUserSchema = z.object({
@@ -172,9 +172,11 @@ export const closedReasonSchema = z.enum(CLOSED_REASONS);
 
 /**
  * メンバー向けの一覧・詳細（GET /api/tasks、GET /api/tasks/:taskId）が返すタスク 1 件。
- * 運営の作成・編集 API は taskSchema の形のまま返すので、別のスキーマにしている
+ * タスクを作るのは運営だけなので、作成者（createdBy）を返すと誰が運営か分かってしまう。
+ * #28 の 6 節（ほかの人が運営かどうかを API は返さない）に合わせ、作成者は含めない。
+ * 運営の作成・編集 API は taskSchema の形（createdBy あり）で返す
  */
-export const memberTaskSchema = taskSchema.extend({
+export const memberTaskSchema = taskBaseSchema.extend({
   /** 外れた人（released）を除く参加者の数。参加中・承認待ち・完了の合計で、定員もこれで数える */
   participantCount: z.number().int().nonnegative(),
   /** closedReasons が空なら open、1 件以上なら closed */
@@ -187,34 +189,154 @@ export const memberTaskSchema = taskSchema.extend({
   myProgress: myProgressSchema
     .extend({ status: z.enum(["in_progress", "submitted", "completed"]) })
     .nullable(),
-  /** 作成者。作成者が削除されていれば null */
-  creator: publicUserSchema.nullable(),
 });
 export const memberTaskListSchema = z.array(memberTaskSchema);
 export type MemberTask = z.infer<typeof memberTaskSchema>;
 export type MemberTaskList = z.infer<typeof memberTaskListSchema>;
+
+// ---- タスクのタイトル・説明の文字の決まり ----
+
+/** タイトルの上限（文字数）。DB の CHECK（length() between 1 and 50）と同じ */
+export const TASK_TITLE_MAX = 50;
+/** 説明の上限（文字数）。DB の CHECK（length() between 1 and 3000）と同じ */
+export const TASK_DESCRIPTION_MAX = 3000;
+
+/** 単独サロゲート。u フラグ付きなら、ペアになったサロゲート（絵文字など）には当たらない */
+const LONE_SURROGATE = /[\uD800-\uDFFF]/u;
+
+/**
+ * 1 行の項目（タイトル）に使えない文字。C0・DEL・C1 の制御文字（改行・タブも含む）、
+ * 双方向制御文字（表示の向きを変えて、ほかの部分を偽って見せられる）、行区切り・段落区切り。
+ * \p{Cf} を丸ごと断らないのは、絵文字に使う ZWJ（U+200D）が Cf だから
+ */
+const FORBIDDEN_SINGLE_LINE =
+  // oxlint-disable-next-line no-control-regex -- 制御文字を断るのが目的
+  /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029]/u;
+
+/** 複数行の項目（説明）に使えない文字。FORBIDDEN_SINGLE_LINE から改行（\n）とタブ（\t）を除いたもの */
+const FORBIDDEN_MULTI_LINE =
+  // oxlint-disable-next-line no-control-regex -- 制御文字を断るのが目的
+  /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029]/u;
+
+/**
+ * 見えない文字だけの値（空も含む）。空白、書式文字（\p{Cf}: ゼロ幅スペース U+200B・ZWJ・BOM など）、
+ * 表示しなくてよい文字（\p{Default_Ignorable_Code_Point}: 異体字セレクタ、U+034F、ハングルの空白文字など）、
+ * 点字の空白（U+2800）だけでできていれば当たる。
+ * trim() は U+200B を取らないので、trim のあとにこれで確かめる
+ */
+const INVISIBLE_ONLY = /^[\s\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]*$/u;
+
+/** 見えない文字だけの値（空も含む）か。タイトル・説明の検証と、画面の表示名（displayName）で使う */
+export function isInvisibleOnly(value: string): boolean {
+  return INVISIBLE_ONLY.test(value);
+}
+
+/** 表示名から取り除く文字。タイトルに使えない文字（FORBIDDEN_SINGLE_LINE）と同じ集まりで、全部を置き換えるため g を付ける */
+const PROFILE_NAME_STRIP = new RegExp(FORBIDDEN_SINGLE_LINE.source, "gu");
+/** 単独サロゲート（LONE_SURROGATE）をすべて取り除くため、g を付けたもの。u があるので、ペアになった絵文字には当たらない */
+const LONE_SURROGATES = new RegExp(LONE_SURROGATE.source, "gu");
+
+/**
+ * GitHub の表示名（Name 欄）を、保存・表示してよい形に整える。整えた結果がなければ null。
+ * 制御文字（改行・タブも含む）と双方向制御文字（隣に並ぶ文の見え方まで入れ替えられる）、
+ * 単独サロゲート（D1 に入れると U+FFFD に化ける）を取り除き、前後の空白を取る。
+ * 空や見えない文字だけ（isInvisibleOnly）になったら null にする（画面ではユーザー名を出す）。
+ * ログインで保存するとき（apps/api/src/auth/routes.ts）と、画面の displayName（整える前に保存された名前のため）で使う
+ */
+export function sanitizeProfileName(name: string | null | undefined): string | null {
+  if (typeof name !== "string") return null;
+  const cleaned = name.replace(PROFILE_NAME_STRIP, "").replace(LONE_SURROGATES, "").trim();
+  return isInvisibleOnly(cleaned) ? null : cleaned;
+}
+
+/** 説明の改行を \n にそろえる（Windows の \r\n、古い Mac の \r） */
+const normalizeNewlines = (value: string) => value.replace(/\r\n?/g, "\n");
+
+/**
+ * タイトル・説明を、保存するときと同じ形に整えてから数えた文字数（コードポイント数）。
+ * 画面の「残り◯文字」に使い、スキーマの上限と同じ数を出す（maxLength や .length は UTF-16 で数えるので使わない）
+ */
+export function taskTextLength(value: string): number {
+  return [...normalizeNewlines(value).trim().normalize("NFC")].length;
+}
+
+/**
+ * タイトル・説明の値（整えたあと）の問題を 1 つ返す。問題がなければ undefined。
+ * 確かめる順番は 単独サロゲート → 改行（タイトルだけ） → 使えない文字 → 見えない文字だけ → 文字数 で、最初に見つかったものだけを返す
+ */
+function taskTextProblem(value: string, label: string, max: number, multiLine: boolean) {
+  if (LONE_SURROGATE.test(value)) return `${label}に使えない文字が含まれています`;
+  if (!multiLine && /[\r\n]/.test(value)) return `${label}に改行は使えません`;
+  if ((multiLine ? FORBIDDEN_MULTI_LINE : FORBIDDEN_SINGLE_LINE).test(value)) {
+    return `${label}に使えない文字が含まれています`;
+  }
+  if (isInvisibleOnly(value)) return `${label}を入力してください`;
+  // コードポイントで数える（DB の length() と同じ）
+  if ([...value].length > max) return `${label}は${max}文字以内にしてください`;
+  return undefined;
+}
+
+/**
+ * タイトル・説明の文字列のスキーマ。（説明だけ）改行をそろえる → 前後の空白を取る → NFC の順に整えてから、taskTextProblem で確かめる。
+ * 単独サロゲートは trim・NFC で変わらないので、整えたあとに確かめても結果は同じ。
+ * NFC は互換漢字（U+F900 台の「神」U+FA19 など）を標準の字（U+795E）に変えて保存する。
+ * 異体字セレクタ付きの字はそのまま残る。人名など字形を変えてはいけない欄に使い回すときは考え直す。
+ * 1 項目にエラーが 2 件出ないよう、確かめるのは 1 か所にまとめている
+ * （refine の abort で止めると、createTaskSchema の superRefine（成長タスクの定員・締め切り）まで止まるため）
+ */
+function taskText(label: string, max: number, multiLine: boolean) {
+  const base = z.string(`${label}を入力してください`);
+  return (multiLine ? base.overwrite(normalizeNewlines) : base)
+    .trim()
+    .normalize("NFC")
+    .superRefine((value, ctx) => {
+      const message = taskTextProblem(value, label, max, multiLine);
+      if (message) ctx.addIssue({ code: "custom", message });
+    });
+}
+
+/** 締め切りに指定できる年の下限。上限の 9999 年は、日時の形式（年は 4 桁）で決まる */
+const CLOSES_AT_MIN_YEAR = "2000";
+
+/** 締め切りを過去にしようとしたときの、項目のエラー（zod の issue と同じ形） */
+export type ClosesAtPastIssue = { code: "custom"; path: ["closesAt"]; message: string };
+
+/**
+ * 作成するタスクの締め切りが、いま（now）より後かを確かめる。いまちょうども断る。
+ * いまの時刻で結果が変わるのでスキーマには入れず、作成 API と作成画面の両方で呼ぶ。
+ * 編集では、過去にして「その場で締め切る」ことを許すので使わない
+ */
+export function closesAtPastIssues(input: { closesAt?: unknown }, now: Date) {
+  const issues: ClosesAtPastIssue[] = [];
+  if (typeof input.closesAt === "string") {
+    const time = Date.parse(input.closesAt);
+    if (!Number.isNaN(time) && time <= now.getTime()) {
+      issues.push({
+        code: "custom",
+        path: ["closesAt"],
+        message: "締め切りは現在より後の日時にしてください",
+      });
+    }
+  }
+  return issues;
+}
 
 /**
  * 作成・編集で共通の入力項目。
  * refine を付けたオブジェクトには omit や pick を使えないので、refine なしの土台として分けている
  */
 const taskFieldsSchema = z.strictObject({
-  title: z
-    .string("タイトルを入力してください")
-    .trim()
-    .min(1, "タイトルを入力してください")
-    .max(50, "タイトルは50文字以内にしてください")
-    .refine((value) => !value.includes("\u0000"), "タイトルに使えない文字が含まれています"),
+  title: taskText("タイトル", TASK_TITLE_MAX, false),
 
-  description: z
-    .string("説明を入力してください")
-    .trim()
-    .min(1, "説明を入力してください")
-    .max(3000, "説明は3000文字以内にしてください")
-    .refine((value) => !value.includes("\u0000"), "説明に使えない文字が含まれています"),
+  description: taskText("説明", TASK_DESCRIPTION_MAX, true),
 
   rewardPoints: z
-    .number("ポイントは数値で入力してください")
+    .number({
+      error: (issue) =>
+        issue.input === undefined
+          ? "ポイントを入力してください"
+          : "ポイントは数値で入力してください",
+    })
     .int("ポイントは整数で入力してください")
     .min(1, "ポイントは1以上にしてください")
     .max(10000, "ポイントは10000以下にしてください"),
@@ -232,6 +354,11 @@ const taskFieldsSchema = z.strictObject({
     .datetime({
       precision: 3,
       error: "締め切り日時の形式が正しくありません",
+    })
+    .refine((value) => value.slice(0, 4) >= CLOSES_AT_MIN_YEAR, {
+      message: "締め切り日時は2000年以降にしてください",
+      // 形式が違うときは、年のエラーを重ねて出さない。abort にしないのは、createTaskSchema の superRefine まで止まるため
+      when: (payload) => payload.issues.length === 0,
     })
     .nullable(),
 });
@@ -469,7 +596,11 @@ export const adminParticipantSchema = z.object({
 
 /** GET /api/admin/tasks/:taskId/participants の応答。参加した順 */
 export const adminParticipantsResponseSchema = z.object({
-  task: adminTaskSummarySchema.extend({ status: taskStatusSchema }),
+  task: adminTaskSummarySchema.extend({
+    status: taskStatusSchema,
+    /** 新しく参加できない理由。空なら募集中。メンバー向けの memberTaskSchema の closedReasons と同じ決め方 */
+    closedReasons: z.array(closedReasonSchema),
+  }),
   participants: z.array(adminParticipantSchema),
 });
 
@@ -540,6 +671,50 @@ export const ADMIN_ACTION_ERRORS = [
   "not_reversible",
 ] as const;
 export type AdminActionError = (typeof ADMIN_ACTION_ERRORS)[number];
+
+// ---- 運営のメンバーの管理（/api/admin/members） ----
+
+/**
+ * 運営が見るメンバー 1 人。運営だけが見るので、運営かどうか（isAdmin）と無効にした日時を含む。
+ * メンバー向けの userSchema・publicUserSchema には disabledAt を足さない（本人やほかの人に返さないため）
+ */
+export const adminMemberSchema = z.object({
+  id: z.string(),
+  githubUsername: z.string(),
+  name: z.string().nullable(),
+  avatarUrl: z.string().nullable(),
+  isAdmin: z.boolean(),
+  /** 無効にした日時（ISO 8601, UTC）。有効な人は null */
+  disabledAt: z.string().nullable(),
+});
+
+/** GET /api/admin/members の応答。ログインしたことのある人を、最初にログインした順に全員 */
+export const adminMembersResponseSchema = z.object({
+  items: z.array(adminMemberSchema),
+});
+
+/** POST /api/admin/members/:userId/disable・enable の応答。変えたあとのメンバー */
+export const adminMemberActionResponseSchema = z.object({
+  ok: z.literal(true),
+  member: adminMemberSchema,
+});
+
+/**
+ * メンバーの無効化・解除が断られたときの error（対象がない not_found は 404）。
+ *   cannot_disable_self … 自分自身は無効にできない（400）
+ *   already_disabled    … すでに無効になっている（409。ほかの運営が先に操作した場合など）
+ *   not_disabled        … 無効になっていない（409。解除しようとしたとき）
+ */
+export const ADMIN_MEMBER_ERRORS = [
+  "cannot_disable_self",
+  "already_disabled",
+  "not_disabled",
+] as const;
+export type AdminMemberError = (typeof ADMIN_MEMBER_ERRORS)[number];
+
+export type AdminMember = z.infer<typeof adminMemberSchema>;
+export type AdminMembersResponse = z.infer<typeof adminMembersResponseSchema>;
+export type AdminMemberActionResponse = z.infer<typeof adminMemberActionResponseSchema>;
 
 export type AdminSubmission = z.infer<typeof adminSubmissionSchema>;
 export type AdminSubmissionsResponse = z.infer<typeof adminSubmissionsResponseSchema>;

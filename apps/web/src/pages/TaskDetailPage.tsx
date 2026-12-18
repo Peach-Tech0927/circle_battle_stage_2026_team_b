@@ -3,15 +3,16 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { useParams } from "react-router";
 import { client, failureOf, type LoadFailure, responseError } from "../api";
 import { useMe } from "../auth";
+import { ActionResult, type ActionResultValue } from "../components/ActionResult";
 import { Badge } from "../components/Badge";
 import { Button, ButtonLink } from "../components/Button";
 import { Card } from "../components/Card";
+import { ConfirmAction } from "../components/ConfirmAction";
 import { LoadError, Loading } from "../components/LoadState";
-import { Notice } from "../components/Notice";
 import { PageTitle } from "../components/PageTitle";
 import { TextLink } from "../components/TextLink";
-import { UserLink } from "../components/UserLink";
 import { formatPoints } from "../format";
+import { isId } from "../ids";
 import {
   closesAtLabel,
   type ConflictBody,
@@ -24,7 +25,8 @@ import {
   recruitmentTone,
 } from "../taskDisplay";
 
-// タスク詳細（/tasks/:taskId）。説明・作成者・募集の状態と、自分の状態に応じた操作のボタンを出す。
+// タスク詳細（/tasks/:taskId）。説明・募集の状態と、自分の状態に応じた操作のボタンを出す。
+// 作成者は出さない（作成するのは運営だけなので、誰が運営か分かってしまう。#28 の 6 節）。
 // 運営も同じ画面からメンバーとして参加できる。
 
 type Load =
@@ -57,12 +59,6 @@ const actionTexts: Record<Action, { name: string; done: string; failed: string; 
     },
     leave: { name: "辞退", done: "辞退しました", failed: "辞退できませんでした" },
   };
-
-type Result =
-  | { kind: "success"; title: string; detail?: string }
-  | { kind: "error"; title: string; detail: string }
-  /** ログインの期限が切れていた。ほかの画面と同じく、ログインし直す案内を出す */
-  | { kind: "unauthorized" };
 
 /** 操作の API を呼ぶ。参加・辞退は /participation、判定依頼・取り下げは /participation/submission */
 function callAction(action: Action, taskId: string) {
@@ -121,9 +117,6 @@ function TaskFacts({ task }: { task: MemberTask }) {
           {closesAtLabel(task)}
         </Fact>
       )}
-      <Fact label="作成者" wide>
-        {task.creator === null ? "—" : <UserLink user={task.creator} />}
-      </Fact>
     </dl>
   );
 }
@@ -152,8 +145,33 @@ async function fetchDetail(taskId: string): Promise<Load> {
 
 export function TaskDetailPage() {
   const { taskId = "" } = useParams();
+  // ID の形でなければ、そのタスクはない。API のパスを差し替えられないよう、呼ばずに「見つかりません」を出す
+  if (!isId(taskId)) return <TaskNotFound />;
   // タスクが変わったら中身を作り直し、前のタスクの表示・結果・確認・実行中の状態を持ち越さない
   return <TaskDetail key={taskId} taskId={taskId} />;
+}
+
+/** 一覧へ戻るボタン。タスク詳細のどの表示（読み込み中・見つからない・失敗）でも先頭に出す */
+function BackToTasks() {
+  return (
+    <div>
+      <ButtonLink to="/tasks" variant="text" size="sm" className="-ml-3">
+        <span aria-hidden="true">←</span>
+        タスク一覧へ戻る
+      </ButtonLink>
+    </div>
+  );
+}
+
+function TaskNotFound() {
+  return (
+    <>
+      <BackToTasks />
+      <PageTitle title="タスクが見つかりません">
+        削除されたか、URL が間違っている可能性があります。
+      </PageTitle>
+    </>
+  );
 }
 
 function TaskDetail({ taskId }: { taskId: string }) {
@@ -161,9 +179,10 @@ function TaskDetail({ taskId }: { taskId: string }) {
   const [load, setLoad] = useState<Load>({ state: "loading" });
   /** 実行中の操作。押せないようにし、二重に送らない */
   const [running, setRunning] = useState<Action | null>(null);
-  const [result, setResult] = useState<Result | null>(null);
-  /** 辞退の確認を出しているか */
-  const [confirmingLeave, setConfirmingLeave] = useState(false);
+  /** 操作の結果。unauthorized なら、ほかの画面と同じくログインし直す案内を出す */
+  const [result, setResult] = useState<ActionResultValue | null>(null);
+  /** 辞退の確認を出しているか。出しているときは、開いたボタン（やめたらフォーカスを戻す先）を持つ */
+  const [confirmingLeave, setConfirmingLeave] = useState<{ opener: HTMLElement } | null>(null);
   /**
    * 詳細の読み込みの世代番号。読み込みを始めるたびに増やし、最後に始めた読み込みの結果だけを表示に使う。
    * 遅れて届いた古い応答で、新しい状態を上書きしないため
@@ -209,26 +228,30 @@ function TaskDetail({ taskId }: { taskId: string }) {
   }, [reload]);
 
   async function run(action: Action) {
-    if (runningRef.current) return;
+    // 操作のボタンは読み込めたあとにしか出ない。送り先は URL の値ではなく、API が返したタスクの ID にする
+    if (runningRef.current || load.state !== "ready") return;
+    // 辞退の確認を開いているあいだは、辞退の確定のほかは受け付けない
+    if (confirmingLeave !== null && action !== "leave") return;
+    const targetId = load.task.id;
     runningRef.current = true;
     setRunning(action);
     setResult(null);
-    setConfirmingLeave(false);
     const texts = actionTexts[action];
     const failed = texts.failed;
     try {
       const alive = aliveRef.current;
-      const res = await callAction(action, taskId);
+      const res = await callAction(action, targetId);
       // 応答を待つあいだに画面を離れていたら、何もしない
       if (!alive.current) return;
+      // 辞退は応答が返るまで確認を開いたまま「送信中…」を出していたので、結果が出たら閉じる
+      setConfirmingLeave(null);
       if (res.ok) {
         // 成長タスクは「挑戦する」なので、結果の言葉もそろえる
-        const growthJoin =
-          action === "join" && load.state === "ready" && load.task.type === "growth";
+        const growthJoin = action === "join" && load.task.type === "growth";
         setResult({
           kind: "success",
           title: growthJoin ? "挑戦を始めました" : texts.done,
-          detail: texts.detail,
+          message: texts.detail,
         });
         // 応答は自分の進捗だけなので、参加人数や募集の状態も含めて詳細を読み直す。
         // 読み直しが終わるまでは操作を受け付けない（古い表示のまま、もう一度押されないように）
@@ -242,7 +265,7 @@ function TaskDetail({ taskId }: { taskId: string }) {
         setResult({
           kind: "error",
           title: failed,
-          detail: `${conflictMessage(body)}最新の状態を表示しています。`,
+          message: `${conflictMessage(body)}最新の状態を表示しています。`,
         });
         // 状態が画面の表示と食い違っているので、最新の状態を読み直す
         await reload();
@@ -261,10 +284,11 @@ function TaskDetail({ taskId }: { taskId: string }) {
     } catch (e) {
       // 利用者には決まった文だけを見せ、詳しい原因は開発者ツールに残す
       console.error(`タスクの${texts.name}に失敗しました`, e);
+      setConfirmingLeave(null);
       setResult({
         kind: "error",
         title: failed,
-        detail: "処理に失敗しました。もう一度お試しください。",
+        message: "処理に失敗しました。もう一度お試しください。",
       });
     } finally {
       runningRef.current = false;
@@ -272,14 +296,7 @@ function TaskDetail({ taskId }: { taskId: string }) {
     }
   }
 
-  const back = (
-    <div>
-      <ButtonLink to="/tasks" variant="text" size="sm" className="-ml-3">
-        <span aria-hidden="true">←</span>
-        タスク一覧へ戻る
-      </ButtonLink>
-    </div>
-  );
+  const back = <BackToTasks />;
 
   if (load.state === "loading") {
     return (
@@ -289,16 +306,7 @@ function TaskDetail({ taskId }: { taskId: string }) {
       </>
     );
   }
-  if (load.state === "not_found") {
-    return (
-      <>
-        {back}
-        <PageTitle title="タスクが見つかりません">
-          削除されたか、URL が間違っている可能性があります。
-        </PageTitle>
-      </>
-    );
-  }
+  if (load.state === "not_found") return <TaskNotFound />;
   if (load.state === "error") {
     return (
       <>
@@ -321,14 +329,8 @@ function TaskDetail({ taskId }: { taskId: string }) {
       {back}
       <PageTitle title={task.title} />
 
-      {result?.kind === "unauthorized" && (
-        <LoadError title="ログインの期限が切れました" reason="unauthorized" onRetry={retry} />
-      )}
-      {(result?.kind === "success" || result?.kind === "error") && (
-        <Notice kind={result.kind} title={result.title}>
-          {result.detail}
-        </Notice>
-      )}
+      {/* 操作すると押したボタンが消えるので、結果が出たらここへフォーカスを移す */}
+      <ActionResult result={result} />
 
       <Card title="タスクの情報">
         <TaskFacts task={task} />
@@ -371,37 +373,48 @@ function TaskDetail({ taskId }: { taskId: string }) {
         {(my?.status === "in_progress" || my?.status === "submitted") && (
           <div className="flex flex-wrap items-center gap-4">
             {my.status === "in_progress" ? (
-              <Button onClick={() => run("submit")} aria-disabled={busy}>
+              <Button
+                onClick={() => run("submit")}
+                aria-disabled={busy || confirmingLeave !== null}
+              >
                 {running === "submit" ? "送信中…" : "判定をお願いする"}
               </Button>
             ) : (
-              <Button variant="outline" onClick={() => run("withdraw")} aria-disabled={busy}>
+              <Button
+                variant="outline"
+                onClick={() => run("withdraw")}
+                aria-disabled={busy || confirmingLeave !== null}
+              >
                 {running === "withdraw" ? "送信中…" : "判定の依頼を取り下げる"}
               </Button>
             )}
-            {!confirmingLeave && (
-              <Button variant="text" onClick={() => setConfirmingLeave(true)} aria-disabled={busy}>
-                辞退する
-              </Button>
-            )}
+            {/* 確認のあいだも残し（押せない状態にする）、やめたらここへフォーカスを戻す */}
+            <Button
+              variant="text"
+              onClick={(e) => {
+                if (runningRef.current || confirmingLeave) return;
+                setResult(null);
+                setConfirmingLeave({ opener: e.currentTarget });
+              }}
+              aria-disabled={busy || confirmingLeave !== null}
+            >
+              辞退する
+            </Button>
           </div>
         )}
 
         {/* 辞退は戻せないので、もう一度確かめてから送る */}
         {confirmingLeave && (my?.status === "in_progress" || my?.status === "submitted") && (
-          <div className="w-full">
-            <Notice kind="info" title="このタスクを辞退しますか？">
-              <p>辞退すると参加から外れます。募集中であれば、あとから参加し直せます。</p>
-              <div className="mt-3 flex flex-wrap items-center gap-4">
-                <Button variant="outline" onClick={() => run("leave")} aria-disabled={busy}>
-                  {running === "leave" ? "送信中…" : "辞退を確定する"}
-                </Button>
-                <Button variant="text" onClick={() => setConfirmingLeave(false)}>
-                  やめる
-                </Button>
-              </div>
-            </Notice>
-          </div>
+          <ConfirmAction
+            question="このタスクを辞退しますか？"
+            detail={<p>辞退すると参加から外れます。募集中であれば、あとから参加し直せます。</p>}
+            confirmLabel="辞退を確定する"
+            size="md"
+            opener={confirmingLeave.opener}
+            busy={busy}
+            onConfirm={() => void run("leave")}
+            onCancel={() => setConfirmingLeave(null)}
+          />
         )}
       </Card>
     </>

@@ -14,14 +14,22 @@ import { client } from "./api";
  * ログイン状態。
  *   loading … まだ確認中
  *   error   … 確認に失敗した（通信できない、サーバーのエラーなど）。「未ログイン」とは区別する
- *   ready   … 確認できた。me が null なら未ログイン
+ *   ready   … 確認できた。me が null なら未ログイン。loggedOut は、この画面でログアウトして未ログインになったとき true
  */
-type Status = { state: "loading" } | { state: "error" } | { state: "ready"; me: User | null };
+type Status =
+  | { state: "loading" }
+  | { state: "error" }
+  | { state: "ready"; me: User | null; loggedOut?: boolean };
 
 type AuthState = {
   status: Status;
   /** ログイン中のユーザー。確認中・確認失敗・未ログインのときは null */
   me: User | null;
+  /**
+   * 自分でログアウトして未ログインになったか。ログインページへ移すときに、いまの場所を戻り先（next）に載せるかを決める
+   * （ログインの期限切れなら載せ、ログアウトなら載せない）
+   */
+  loggedOut: boolean;
   /** ログイン状態を確認し直す */
   reload: () => void;
   /** ログアウトする。失敗したら例外を投げ、ログイン状態は変えない */
@@ -65,11 +73,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const res = await client.api.auth.logout.$post();
     // 失敗したのに「ログアウトした」ように見せない
     if (!res.ok) throw new Error(`API が ${res.status} を返しました`);
-    setStatus({ state: "ready", me: null });
+    setStatus({ state: "ready", me: null, loggedOut: true });
   }, []);
 
   const value = useMemo(
-    () => ({ status, me: status.state === "ready" ? status.me : null, reload, logout }),
+    () => ({
+      status,
+      me: status.state === "ready" ? status.me : null,
+      loggedOut: status.state === "ready" && status.loggedOut === true,
+      reload,
+      logout,
+    }),
     [status, reload, logout],
   );
   return <AuthContext value={value}>{children}</AuthContext>;

@@ -90,6 +90,12 @@ describe("文面", () => {
     expect(displayName("桃太郎", "momo")).toBe("桃太郎");
   });
 
+  test("名前は画面と同じく整える（制御文字・双方向制御文字を除き、見えない文字だけならユーザー名）", () => {
+    expect(displayName("\u202Eevil\u202C", "momo")).toBe("evil");
+    expect(displayName(" 桃\n太郎 ", "momo")).toBe("桃太郎");
+    expect(displayName("\u200b", "momo")).toBe("momo");
+  });
+
   test("Markdown の記号はエスケープされ、見た目は元の文字のまま", () => {
     const name = "**太字** _斜体_ `code` ~~消~~ ||ネタバレ|| > 引用 [リンク](x) # 見出し";
     const message = memberApprovedMessage({ name, taskTitle: "t", points: 1 });

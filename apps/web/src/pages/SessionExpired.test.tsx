@@ -88,3 +88,21 @@ test("ホームの数字の読み込みで 401 なら、やり直しではなく
   await userEvent.click(screen.getByRole("button", { name: "ログインし直す" }));
   expect(await screen.findByRole("heading", { name: "ログイン", level: 1 })).toBeTruthy();
 });
+
+test("運営画面の一覧で 401 なら、ログインし直す案内から抜け出してログインページへ移れる", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  let loggedIn = true;
+  mockApi({
+    "GET /api/auth/me": () => Response.json({ user: loggedIn ? { ...me, isAdmin: true } : null }),
+    "GET /api/admin/submissions": unauthorized,
+    "GET /api/admin/recent-grants": unauthorized,
+  });
+  renderApp("/admin/submissions");
+
+  expect(await screen.findByText("ログインの期限が切れました")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "もう一度読み込む" })).toBeNull();
+
+  loggedIn = false;
+  await userEvent.click(screen.getByRole("button", { name: "ログインし直す" }));
+  expect(await screen.findByRole("heading", { name: "ログイン", level: 1 })).toBeTruthy();
+});
