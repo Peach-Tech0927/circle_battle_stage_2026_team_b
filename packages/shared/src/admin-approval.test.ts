@@ -1,0 +1,85 @@
+import { describe, expect, test } from "vitest";
+import {
+  adminApproveResponseSchema,
+  adminParticipantsResponseSchema,
+  adminReverseResponseSchema,
+  adminSubmissionsResponseSchema,
+} from "./index";
+
+// 運営の承認まわりの応答の形
+
+const user = { id: "u1", githubUsername: "momo", name: null, avatarUrl: null };
+const task = { id: "t1", title: "部室の掃除", type: "growth", rewardPoints: 10 } as const;
+const entry = {
+  id: "e1",
+  userId: "u1",
+  points: 10,
+  taskTitle: "部室の掃除",
+  createdAt: "2026-12-19T00:00:00.000Z",
+};
+
+describe("adminSubmissionsResponseSchema", () => {
+  const item = {
+    progressId: "p1",
+    user,
+    task,
+    joinedAt: "2026-12-18T00:00:00.000Z",
+    submittedAt: "2026-12-19T00:00:00.000Z",
+  };
+
+  test("承認待ちの一覧は通る", () => {
+    expect(adminSubmissionsResponseSchema.safeParse({ items: [item] }).success).toBe(true);
+  });
+
+  test("ユーザーに運営かどうかが混ざっていても、応答からは落とす", () => {
+    const parsed = adminSubmissionsResponseSchema.parse({
+      items: [{ ...item, user: { ...user, isAdmin: true } }],
+    });
+    expect(parsed.items[0]?.user).not.toHaveProperty("isAdmin");
+  });
+});
+
+describe("adminParticipantsResponseSchema", () => {
+  const participant = {
+    progressId: "p1",
+    status: "completed",
+    user,
+    joinedAt: "2026-12-18T00:00:00.000Z",
+    updatedAt: "2026-12-19T00:00:00.000Z",
+    grant: { entryId: "e1", points: 10, createdAt: "2026-12-19T00:00:00.000Z" },
+  };
+  const parse = (override: Record<string, unknown>) =>
+    adminParticipantsResponseSchema.safeParse({
+      task: { ...task, status: "open" },
+      participants: [{ ...participant, ...override }],
+    });
+
+  test("完了には付与を、ほかの状態には null を入れられる", () => {
+    expect(parse({}).success).toBe(true);
+    expect(parse({ status: "in_progress", grant: null }).success).toBe(true);
+  });
+
+  test("外れた人（released）は含めない", () => {
+    expect(parse({ status: "released", grant: null }).success).toBe(false);
+  });
+});
+
+describe("承認・取り消しの応答", () => {
+  test("承認は status が completed", () => {
+    const value = { ok: true, progressId: "p1", status: "completed", entry };
+    expect(adminApproveResponseSchema.safeParse(value).success).toBe(true);
+    expect(adminApproveResponseSchema.safeParse({ ...value, status: "submitted" }).success).toBe(
+      false,
+    );
+  });
+
+  test("取り消しは status が submitted で、点数はマイナス", () => {
+    const value = {
+      ok: true,
+      progressId: "p1",
+      status: "submitted",
+      entry: { ...entry, points: -10 },
+    };
+    expect(adminReverseResponseSchema.safeParse(value).success).toBe(true);
+  });
+});

@@ -365,3 +365,137 @@ export type MyHistoryResponse = z.infer<typeof myHistoryResponseSchema>;
 export type MySummaryResponse = z.infer<typeof mySummaryResponseSchema>;
 export type UserHistoryResponse = z.infer<typeof userHistoryResponseSchema>;
 export type UserProfileResponse = z.infer<typeof userProfileResponseSchema>;
+
+// ---- 運営の承認・非承認・承認の取り消し（/api/admin） ----
+
+/** 承認待ちの一覧などで出す、タスクの要点 */
+const adminTaskSummarySchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  type: taskTypeSchema,
+  /** いまの配点。承認するとこの点数が付く */
+  rewardPoints: z.number().int(),
+});
+
+/** 承認待ち（submitted）の参加 1 件 */
+export const adminSubmissionSchema = z.object({
+  progressId: z.string(),
+  user: publicUserSchema,
+  task: adminTaskSummarySchema,
+  /** 参加した日時（ISO 8601, UTC） */
+  joinedAt: z.string(),
+  /**
+   * 判定を依頼した日時（ISO 8601, UTC）。progress.updated_at の値で、
+   * 承認を取り消されて承認待ちに戻った参加では、取り消した日時になる
+   */
+  submittedAt: z.string(),
+});
+
+/** GET /api/admin/submissions の応答。判定の依頼が古い順 */
+export const adminSubmissionsResponseSchema = z.object({
+  items: z.array(adminSubmissionSchema),
+});
+
+/** 有効な付与（取り消されていない、タスク完了の付与）の行。承認の取り消しには entryId を使う */
+const adminGrantSchema = z.object({
+  entryId: z.string(),
+  points: z.number().int(),
+  /** 承認した日時（ISO 8601, UTC） */
+  createdAt: z.string(),
+});
+
+/** タスクの参加者 1 人。外れた人（released）は含めない */
+export const adminParticipantSchema = z.object({
+  progressId: z.string(),
+  status: z.enum(["in_progress", "submitted", "completed"]),
+  user: publicUserSchema,
+  joinedAt: z.string(),
+  /** 最後に状態が変わった日時 */
+  updatedAt: z.string(),
+  /** completed のときだけ、有効な付与の行。ほかの状態では null */
+  grant: adminGrantSchema.nullable(),
+});
+
+/** GET /api/admin/tasks/:taskId/participants の応答。参加した順 */
+export const adminParticipantsResponseSchema = z.object({
+  task: adminTaskSummarySchema.extend({ status: taskStatusSchema }),
+  participants: z.array(adminParticipantSchema),
+});
+
+/** 最近の承認 1 件（有効な付与の行）。取り消されたものは含めない */
+export const adminRecentGrantSchema = adminGrantSchema.extend({
+  progressId: z.string(),
+  taskId: z.string(),
+  /** 付与した時点のタスク名 */
+  taskTitle: z.string(),
+  user: publicUserSchema,
+});
+
+/** 最近の承認の件数 */
+export const ADMIN_RECENT_GRANTS_LIMIT = 20;
+
+/** GET /api/admin/recent-grants の応答。新しい順に ADMIN_RECENT_GRANTS_LIMIT 件まで */
+export const adminRecentGrantsResponseSchema = z.object({
+  items: z.array(adminRecentGrantSchema),
+});
+
+/** 承認・取り消しで台帳に足した行 */
+const adminPointEntrySchema = z.object({
+  id: z.string(),
+  userId: z.string(),
+  points: z.number().int(),
+  taskTitle: z.string(),
+  createdAt: z.string(),
+});
+
+/** POST /api/admin/progress/:progressId/approve の応答 */
+export const adminApproveResponseSchema = z.object({
+  ok: z.literal(true),
+  progressId: z.string(),
+  status: z.literal("completed"),
+  /** 足した付与の行 */
+  entry: adminPointEntrySchema,
+});
+
+/** POST /api/admin/progress/:progressId/reject の応答 */
+export const adminRejectResponseSchema = z.object({
+  ok: z.literal(true),
+  progressId: z.string(),
+  status: z.literal("released"),
+});
+
+/** POST /api/admin/point-entries/:entryId/reverse の応答 */
+export const adminReverseResponseSchema = z.object({
+  ok: z.literal(true),
+  progressId: z.string(),
+  status: z.literal("submitted"),
+  /** 足した取り消しの行（points はマイナス） */
+  entry: adminPointEntrySchema,
+});
+
+/**
+ * 承認・非承認・取り消しが断られたときの error。
+ *   own_progress     … 自分の参加は操作できない（403）
+ *   invalid_state    … いまの状態ではその操作はできない（409。ほかの運営が先に操作した場合など）
+ *   already_granted  … その人とタスクに、取り消されていない付与がすでにある（409）
+ *   already_reversed … その付与はもう取り消されている（409）
+ *   not_reversible   … 指定した行はタスク完了の付与ではない（409）
+ */
+export const ADMIN_ACTION_ERRORS = [
+  "own_progress",
+  "invalid_state",
+  "already_granted",
+  "already_reversed",
+  "not_reversible",
+] as const;
+export type AdminActionError = (typeof ADMIN_ACTION_ERRORS)[number];
+
+export type AdminSubmission = z.infer<typeof adminSubmissionSchema>;
+export type AdminSubmissionsResponse = z.infer<typeof adminSubmissionsResponseSchema>;
+export type AdminParticipant = z.infer<typeof adminParticipantSchema>;
+export type AdminParticipantsResponse = z.infer<typeof adminParticipantsResponseSchema>;
+export type AdminRecentGrant = z.infer<typeof adminRecentGrantSchema>;
+export type AdminRecentGrantsResponse = z.infer<typeof adminRecentGrantsResponseSchema>;
+export type AdminApproveResponse = z.infer<typeof adminApproveResponseSchema>;
+export type AdminRejectResponse = z.infer<typeof adminRejectResponseSchema>;
+export type AdminReverseResponse = z.infer<typeof adminReverseResponseSchema>;
