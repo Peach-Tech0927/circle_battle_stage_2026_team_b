@@ -215,6 +215,22 @@ describe("エラーの要約とフォーカス", () => {
     expect(document.activeElement).toBe(screen.getByRole("radio", { name: "成長タスク" }));
   });
 
+  test("直した項目と、隠れた項目のリンクは要約から外す", async () => {
+    renderPage();
+    await userEvent.click(screen.getByRole("radio", { name: "貢献タスク" }));
+    await userEvent.click(within(group(/定員/)!).getByRole("radio", { name: "あり" }));
+    await userEvent.click(screen.getByRole("button", { name: "投稿" }));
+    const links = () =>
+      within(screen.getByRole("alert"))
+        .getAllByRole("link")
+        .map((link) => link.textContent);
+    expect(links()).toContain("定員を整数で入力してください");
+
+    await userEvent.type(screen.getByLabelText(/タイトル/), "部");
+    await userEvent.click(screen.getByRole("radio", { name: "成長タスク" }));
+    expect(links()).toEqual(["ポイントを入力してください", "説明を入力してください"]);
+  });
+
   test("続けて 2 回失敗しても、そのたびに要約へフォーカスが移る", async () => {
     renderPage();
     const submitButton = screen.getByRole("button", { name: "投稿" });

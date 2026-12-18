@@ -186,7 +186,8 @@ describe("POST /api/admin/tasks（作成）", () => {
     const res = await request("/api/admin/tasks", {
       method: "POST",
       headers: { Cookie: cookie, ...(contentType ? { "Content-Type": contentType } : {}) },
-      body: JSON.stringify({ ...validInput, title }),
+      // 文字列の本文には text/plain が自動で付くので、Content-Type なしを試せるようバイト列で送る
+      body: new TextEncoder().encode(JSON.stringify({ ...validInput, title })),
     });
     expect(res.status).toBe(415);
     expect(await res.json()).toEqual({ ok: false, error: "unsupported_media_type" });

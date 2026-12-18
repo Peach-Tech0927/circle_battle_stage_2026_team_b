@@ -423,9 +423,12 @@ function RemainingCount({ id, value, max }: { id: string; value: string; max: nu
  */
 function SubmitResult({
   submit,
+  errors,
   onJump,
 }: {
   submit: Submit;
+  /** いま項目の下に出ているエラー。直した項目や隠れた項目のリンクは、要約からも外す（押しても移る先がないため） */
+  errors: FieldErrors;
   /** 要約のリンクを押したとき。その項目の入力欄へフォーカスを移す */
   onJump: (name: FieldName) => void;
 }) {
@@ -454,13 +457,14 @@ function SubmitResult({
     );
   }
   if (submit.status === "error") {
+    const items = (submit.items ?? []).filter((item) => errors[item.name]);
     return (
       <div ref={box} tabIndex={-1} className={`rounded-12 ${focusRing}`}>
         <Notice kind="error" title="タスクを作成できませんでした">
           <p>{submit.message}</p>
-          {submit.items && submit.items.length > 0 && (
+          {items.length > 0 && (
             <ul className="mt-2 list-disc pl-6">
-              {submit.items.map((item) => (
+              {items.map((item) => (
                 <li key={item.name}>
                   {/* 押したらページ内の入力欄へ移るだけなので、URL と履歴は変えない */}
                   <TextLink
@@ -673,7 +677,7 @@ export function AdminTaskNewPage() {
 
       <PageTitle title="タスクを作成">メンバーが取り組むタスクを新しく作ります。</PageTitle>
 
-      <SubmitResult submit={submit} onJump={jumpTo} />
+      <SubmitResult submit={submit} errors={errors} onJump={jumpTo} />
 
       <form noValidate onSubmit={onSubmit} className="flex w-full flex-col gap-6">
         {/* 種類によって出す欄が変わるので、いちばん上に置く */}
