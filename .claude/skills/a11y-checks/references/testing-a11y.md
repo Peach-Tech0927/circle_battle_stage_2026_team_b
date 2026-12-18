@@ -42,11 +42,13 @@ expect(described).toContain("タイトルを入力してください");
 ### フォーカスの行き先
 
 - エラー時: 送信ボタンを押したあと、`document.activeElement` がエラーの要約か最初のエラーの欄であること。送信ボタンのままでないこと（`not.toBe(submitButton)`）。
-- 確認を開いた / やめた / Esc: `AdminSubmissionsPage.test.tsx` の「非承認は行の中に確認を出し…」が手本。`userEvent.keyboard("{Escape}")` で閉じ、開いたボタンに戻ることを確かめる。
-- 確認の初期フォーカス（取り消せない操作）: 開いた直後の `document.activeElement` が確定ボタンでないこと。
-- 要素が消えたとき: 操作のあと `expect(document.activeElement).not.toBe(document.body)` と、行き先の要素であることを確かめる。「もっと見る」が最後のページで消える場合は、`deferred` で続きの応答を止めてから押し、`nextCursor: null` の応答を返したあとに確かめる。
+- 確認を開いた / やめた / Esc: `AdminSubmissionsPage.test.tsx` の「非承認は行の中に確認を出し…」、`TaskDetailPage.test.tsx` の「辞退は確認を挟み…」、`AdminTaskNewPage.test.tsx` の「入力の途中なら確認を出し…」が手本。`userEvent.keyboard("{Escape}")` で閉じ、開いたボタンに戻ることを確かめる。
+- 確認の初期フォーカス（取り消せない操作）: 開いた直後の `document.activeElement` が問いかけの文で、確定ボタンでないこと。
+- 確定して応答を待つあいだ: 確認が開いたまま確定ボタンが「送信中…」になり、Esc でも閉じないこと。応答が返ったら閉じて、結果の囲みにフォーカスがあること（`TaskDetailPage.test.tsx`「辞退を確定したら、応答が返るまで…」）。
+- エラーの要約: `AdminTaskNewPage.test.tsx` の「投稿に失敗すると、要約にフォーカスが移り…」「続けて 2 回失敗しても…」「要約のリンクを押すと…」。
+- 要素が消えたとき: 操作のあと `expect(document.activeElement).not.toBe(document.body)` と、行き先の要素であることを確かめる。「もっと見る」が最後のページで消える場合は、`deferred` で続きの応答を止めてから押し、`nextCursor: null` の応答を返したあとに、「すべて表示しました。」にフォーカスがあることを確かめる。
 - 成功して行が消えたとき: 結果の表示の囲みにフォーカスがあること（`AdminSubmissionsPage.test.tsx` の `notice.parentElement` の確かめ方）。
-- ページを移ったとき: `renderApp` の `navigate` で移り、移った先の h1 に `document.activeElement` があること。読み込み後に見出しの文が変わる画面では、読み込みが終わってもフォーカスが動かないこと。
+- ページを移ったとき: `components/PageTitle.test.tsx` が手本。`renderApp` の `navigate` で移り、移った先の h1 に `document.activeElement` があること。読み込み後に見出しの文が変わっても、クエリだけが変わっても、フォーカスが動かないこと。見出しへのフォーカスは「直前のページ」で決まるので、`apps/web/test/setup.ts` がテストごとに `resetPageTitleForTest` を呼んでいる。非同期の表示のあとのフォーカスは `waitFor` で待つ（すぐに確かめると、実行の順番で落ちることがある）。
 
 ### キーボード
 
@@ -66,13 +68,18 @@ expect(described).toContain("タイトルを入力してください");
 
 ### 動き（reduced-motion）
 
-jsdom の `matchMedia("(prefers-reduced-motion: reduce)")` は `matches: false` を返し、`window.scrollTo` は `apps/web/test/setup.ts` で何もしない関数に置き換えてある。動きを減らす設定のときにアニメーションしないことを確かめるなら、両方を差し替える。下の例は、スクロールの前に reduced-motion を見て `behavior` を `"auto"` に切り替える実装を入れたあとに使う形（その実装がまだなければ、このテストは落ちる）。
+jsdom にはもともと `window.matchMedia` がなく、`window.scrollTo` は `apps/web/test/setup.ts` で何もしない関数に置き換えてある。`matchMedia` がないので `vi.spyOn(window, "matchMedia")` は使えない。テストの中で代入し、終わったら消す。手本は `AdminTaskNewPage.test.tsx` の「動きを減らす設定なら、先頭へのスクロールを一瞬で済ませる」。
 
 ```ts
-vi.spyOn(window, "matchMedia").mockReturnValue({ matches: true } as MediaQueryList);
-const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
-// …エラーを出す操作…
-expect(scrollTo.mock.calls[0]?.[0]).toEqual({ top: 0, behavior: "auto" });
+const scrollTo = vi.spyOn(window, "scrollTo");
+window.matchMedia = vi.fn((query: string) => ({ matches: true, media: query })) as never;
+try {
+  // …エラーを出す操作…
+  expect(scrollTo).toHaveBeenLastCalledWith({ top: 0, behavior: "auto" });
+} finally {
+  // jsdom にはもともと matchMedia がない
+  delete (window as { matchMedia?: unknown }).matchMedia;
+}
 ```
 
 ## テストで確かめられないもの

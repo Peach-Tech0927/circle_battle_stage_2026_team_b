@@ -105,15 +105,17 @@ test.each(["id", "createdBy", "createdAt", "updatedAt"])("%s を送ると断る"
 });
 ```
 
-- ゼロ幅スペースだけ・単独サロゲート・改行・双方向制御文字のケースは、スキーマに `unicode-text.md` の検査が入っていないと**通ってしまう**。テストを足す前に、スキーマがそれらを断るようになっているか確かめ、なっていなければスキーマの修正と一緒に足す。
-- 「いま」に依存する検証（締め切りは未来だけ、など）は、スキーマを「いま」を受け取る関数にして、テストでは固定の時刻を渡す。
+- タイトル・説明は `taskText` がゼロ幅スペースだけ・単独サロゲート・改行・双方向制御文字を断る。新しい文字列の項目で同じテストを書くときは、その項目のスキーマも同じ検査をしているか先に確かめる（していなければ、テストは**通ってしまう**ので、スキーマの修正と一緒に足す）。
+- 1 項目にエラーが 1 件だけ出ることも確かめる（`toEqual(["title"])` は、同じ項目のエラーが 2 件あると `["title", "title"]` になって落ちる）。
+- 「いま」に依存する検証（締め切りは未来だけ、など）はスキーマに入れず、「いま」を受け取る関数にして、テストでは固定の時刻を渡す。既存の `closesAtPastIssues(input, now)` がその形。
 
 ```ts
-test("いまより前の締め切りは断る", () => {
-  const now = "2026-12-19T00:00:00.000Z";
-  const schema = createTaskSchemaAt(now); // 「いま」を受け取る形にした場合の例（関数名は仮）
-  expect(schema.safeParse({ ...valid, closesAt: "2026-12-18T23:59:59.999Z" }).success).toBe(false);
-  expect(schema.safeParse({ ...valid, closesAt: "2026-12-19T00:00:00.001Z" }).success).toBe(true);
+import { closesAtPastIssues } from "./index";
+
+test("いまちょうどと、いまより前の締め切りは断る", () => {
+  const now = new Date("2026-12-19T00:00:00.000Z");
+  expect(closesAtPastIssues({ closesAt: "2026-12-19T00:00:00.000Z" }, now)).toHaveLength(1);
+  expect(closesAtPastIssues({ closesAt: "2026-12-19T00:00:00.001Z" }, now)).toEqual([]);
 });
 ```
 
@@ -143,7 +145,7 @@ test("Content-Type が JSON でない本文は 415", async () => {
     headers: { "Content-Type": "text/plain", Cookie: cookie },
     body: JSON.stringify(validInput),
   });
-  // 415 の確認がないルートでは 400（全項目が必須のエラー）になる。415 を入れるときにこのテストも足す
+  // taskJson を通らないルートでは 400（全項目が必須のエラー）になる。JSON を受けるルートを足したらこのテストも足す
   expect(res.status).toBe(415);
 });
 
@@ -162,6 +164,8 @@ test("前後の空白は取って保存される", async () => {
   expect(row?.title).toBe("掃除");
 });
 ```
+
+Content-Type なし・413 の書き方と、API のテストで締め切りを `Date.now()` からの相対で作る理由は、hono-patterns の `references/testing.md` の「新しいルートで最低限書くテスト」にある。
 
 確かめること:
 

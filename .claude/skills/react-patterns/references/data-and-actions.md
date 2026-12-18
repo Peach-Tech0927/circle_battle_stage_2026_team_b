@@ -27,8 +27,8 @@ SKILL.md の「データの読み込み」「操作」の補足。新しく書�
 
 - クエリは `useSearchParams` で読み、知らない値は既定値に倒す関数を通す（`periodFrom`）。
 - 読み込み関数は `useCallback(..., [period])` で、値が変わったときだけ作り直す。`useLoad` は関数が変わると読み直し、前の関数の結果は「読み込み中」として扱うので、切り替え直後に前の期間の一覧が一瞬出ることもない。
-- パスの値（`useParams`）は、外側の部品で `key` に使って中身を作り直す。`UserPage` → `UserPageContent key={userId}`。
-- hc の `param` に渡す前に、ID の形（UUID）を確かめ、`encodeURIComponent` する。書き込みの操作には、読み込んだ応答の ID を使う（決まりは `hono-patterns` の「hc の `param` に渡す値」）。
+- パスの値（`useParams`）は、外側の部品で `isId`（`apps/web/src/ids.ts`）を確かめ、合わなければ API を呼ばずに「見つかりません」を出す。合えば `key` に使って中身を作り直す。`UserPage` → `if (!isId(userId)) return <UserNotFound />;` → `UserPageContent key={userId}`。
+- `isId` を通った値は、そのまま hc の `param` に渡してよい。書き込みの操作には、読み込んだ応答の ID を使う（決まりは `hono-patterns` の「hc の `param` に渡す値」）。
 
 ## 3. 404 を「見つかりません」にする
 
@@ -51,7 +51,7 @@ SKILL.md の「データの読み込み」「操作」の補足。新しく書�
 手本: `RankingPage.tsx` の `RisingSection`
 
 - 補助的な欄は別の `useLoad` にして、失敗しても本体は出す。`LoadError` の `title` で、どの欄が読めなかったかを言い分ける。
-- 逆に、2 つの API の両方が揃わないと意味がない画面は 1 つの関数で `Promise.all` する。そのときも `responseError` を使い、401 を区別できるようにする。既存の `Promise.all` の読み込み（`AdminSubmissionsPage` の `fetchLists` など）が `responseError` を通さず 401 を区別していなければ、手本にしない。
+- 逆に、2 つの API の両方が揃わないと意味がない画面は 1 つの関数で `Promise.all` する。そのときも `responseError` を使い、どちらかが 401 なら 401 として例外にする（`AdminSubmissionsPage` の `fetchLists` が手本）。
 
 ## 6. 操作して読み直す
 
@@ -59,19 +59,21 @@ SKILL.md の「データの読み込み」「操作」の補足。新しく書�
 
 流れ:
 
-1. `runningRef.current` が立っていれば何もしない。立てて、`setRunning(action)`、前の結果を消す。
+1. `runningRef.current` が立っていれば何もしない。立てて、`setRunning(action)`、前の結果を消す。送り先は URL の値ではなく、読み込んだタスクの ID（`load.task.id`）。
 2. 呼ぶ前に、その時点の `aliveRef.current` を控える。応答のあとで `alive.current` が false なら、何もせず終える（別のタスクへ移ったあとの応答で、新しい画面を書き換えない）。
-3. `res.ok` なら成功の結果を出し、`await reload()` でサーバーの最新を読み直す。読み直しが終わるまで `runningRef` を下ろさない。
-4. 409 は本文を `conflictMessage` で文にし、「最新の状態を表示しています。」を添えて読み直す。404 は読み直す。401 は `{ kind: "unauthorized" }` にして `LoadError reason="unauthorized"` を出す。
+3. 確認（辞退）を開いたまま待っていたなら、ここで閉じる。`res.ok` なら成功の結果を出し、`await reload()` でサーバーの最新を読み直す。読み直しが終わるまで `runningRef` を下ろさない。
+4. 409 は本文を `conflictMessage` で文にし、「最新の状態を表示しています。」を添えて読み直す。404 は読み直す。401 は `setResult({ kind: "unauthorized" })` にして、`ActionResult` に「ログインし直す」の案内を出させる。
 5. それ以外は例外にして `catch` で `console.error` に残し、決まった文（「処理に失敗しました。もう一度お試しください。」）を出す。
 6. `finally` で ref と state を下ろす。
+
+結果は `<ActionResult result={result} />` で出す。結果が出るとその囲みへフォーカスが移る。
 
 `reload` は世代番号（`generation`）を増やしてから読み、戻ったときに番号が最新のときだけ `setLoad` する。表示中の内容は読み終わるまで残す（ちらつかせない）。
 
 ## 7. 運営の承認系の操作
 
-手本: `apps/web/src/pages/adminApproval.tsx` の `useAdminAction`、`ActionResult`、`ActionButton`、`RowConfirm`
+手本: `apps/web/src/pages/adminApproval.tsx` の `useAdminAction`、`ActionButton`、`RowConfirm`（中で共通の `components/ConfirmAction.tsx` を使う）と、結果の `components/ActionResult.tsx`
 
-- 承認・非承認・取り消しを足すときはこれらを使う。行の中の確認、Esc でやめる、やめたら開いたボタンへフォーカスを戻す、結果へフォーカスを移す、を引き受けている。
-- 同じファイルに `useLatestLoad`・`formatJst`・`UserBadge`・`displayName` のような独自の読み込み・表記の道具が残っていても使わない。`useLoad`・`format.ts`・`UserLink`/`Avatar` を使う。
-- 確認の表示（`ConfirmAction`）は、いまの形のまま広げない。開いたときに確定ボタンへフォーカスを移すことと、確認を `role="status"` の `Notice` の中に置くことが `a11y-checks` の「キーボードとフォーカス」「live region」に合わず、型も承認専用（`ActionTarget`）だからである。確認を足す・直すときは、先に `ConfirmAction` を直して承認以外でも使える形にし、`components/` へ移してから、どの画面でもその 1 つを使う（手順は SKILL.md の「操作」）。すでに直っていれば、そのまま使う。
+- 承認・非承認・取り消しを足すときはこれらを使う。二重送信の防止（`pending`）、行の中の確認、Esc でやめる、やめたら開いたボタンへフォーカスを戻す、結果へフォーカスを移す、401 を「ログインし直す」にする、を引き受けている。
+- 一覧の読み込みは同じファイルの `useLatestLoad`（読み直しのあいだ前の一覧を出したまま）。表記の `formatJst`・`UserBadge` は残っていても使わず、`format.ts`・`UserLink`/`Avatar` を使う。
+- 承認以外の確認（辞退、入力の途中の「戻る」など）も、同じ `ConfirmAction` を使う。使い方と使う側の決まりは SKILL.md の「操作」。

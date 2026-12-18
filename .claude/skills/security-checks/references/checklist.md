@@ -44,7 +44,7 @@ git diff origin/main... | grep -nE '^\+.*(ghp_|gho_|discord(app)?\.com/api/webho
 ## 3. 情報を返しすぎない
 
 - [ ] 他人についての項目が、#28 の 6 節の一覧（ID・表示名・GitHub のユーザー名・アイコン・ポイント・順位・有効な獲得履歴）に収まる。
-- [ ] 応答を shared の応答スキーマで `parse` している。そのスキーマの `extend` の元（`taskSchema` など）に、運営の ID・`isAdmin`・承認者が入っていない。
+- [ ] 応答を shared の応答スキーマで `parse` している。そのスキーマの `extend` の元に、運営の ID・`isAdmin`・承認者が入っていない（メンバー向けのタスクは `taskBaseSchema` から。`createdBy` を持つ `taskSchema` から extend していない）。SELECT の列も同じ（`member-tasks.ts` の `memberTaskColumns`）。
 - [ ] 他人のユーザー情報に `publicUserSchema` を使っている。`toPublicUser` を他人に使っていない。
 - [ ] 取り消しの記録や取り組み中のタスクを、本人以外に返していない（`selectPublicHistory` と `selectMyHistory` の使い分け）。
 - [ ] 確かめ方: メンバーの Cookie で API を呼び、JSON のキーを一覧にして見る。
@@ -105,10 +105,11 @@ git diff origin/main... | grep -nE '^\+.*(ghp_|gho_|discord(app)?\.com/api/webho
 
 ## 10. ヘッダー・量・依存
 
-- [ ] ヘッダーを付けるなら、`apps/web/public/_headers`（画面）と `secureHeaders()`（`/api`）の両方。CSP の許可先は `fonts.googleapis.com`、`fonts.gstatic.com`、`avatars.githubusercontent.com` から始め、足りないものはブラウザの console の CSP 違反で確かめる。
-- [ ] 確かめ方: `pnpm build` のあと `pnpm --filter @app/web preview` で開き、`curl -sI http://localhost:<port>/` と `curl -sI http://localhost:<port>/api/auth/me` でヘッダーを見る。
+- [ ] ヘッダーは `apps/web/public/_headers`（画面）と `apps/api/src/index.ts` の `apiSecureHeaders`（`/api`）の両方に残っている。`.use("/api/*", apiSecureHeaders)` が `.route("/api", api)` より前にある。
+- [ ] 外から読み込む先（フォント・画像・スクリプト）を増やした変更で、`_headers` の CSP にも足している。足りないものはブラウザの console の CSP 違反で確かめる。`packages/shared` の `z.config({ jitless: true })` が残っている（消すと zod が eval を試して CSP 違反が出る）。
+- [ ] 確かめ方: `_headers` は `pnpm dev` では効かない。`pnpm build` のあと `pnpm --filter @app/web preview` で開き、`curl -sI http://localhost:<port>/` と `curl -sI http://localhost:<port>/api/auth/me` でヘッダーを見る。
 - [ ] 書き込みの API を繰り返し呼んで行が無制限に増えないか。増えるなら報告し、対策の仕組みを入れる前に相談する。
-- [ ] 本文の上限（`hono/body-limit`）と、一覧の件数の上限。
+- [ ] 本文を読むルートに `jsonBodyLimit`（`apps/api/src/body-limit.ts`）が validator より前に付いている。一覧の件数に上限がある。
 - [ ] `pnpm audit --prod` の結果。開発用だけの指摘は情報として扱う。
 
 ## 11. API のテストで確かめる書き方
@@ -162,6 +163,6 @@ curl -s -i -X POST http://localhost:5173/api/tasks/<taskId>/participation \
   -H "Cookie: session=<トークン>" -H "Origin: https://evil.example"
 ```
 
-`hc` の `param` の扱いの漏れ（決まりは `hono-patterns` の「hc の `param` に渡す値」）は curl では再現しない（ブラウザの `useParams` がデコードした値を `hc` がそのまま埋め込み、`fetch` が `..` を畳むところで起きる）。ブラウザで `http://localhost:5173/users/..%2Ftasks` や `http://localhost:5173/tasks/..%2Fme%2Fsummary` を開き、ネットワークのリクエスト（`read_network_requests`）で実際に呼ばれた API のパスを見る。
+`hc` の `param` の扱いの漏れ（決まりは `hono-patterns` の「hc の `param` に渡す値」）は curl では再現しない（ブラウザの `useParams` がデコードした値を `hc` がそのまま埋め込み、`fetch` が `..` を畳むところで起きる）。ブラウザで `http://localhost:5173/users/..%2Ftasks` や `http://localhost:5173/tasks/..%2Fme%2Fsummary` を開き、ネットワークのリクエスト（`read_network_requests`）で実際に呼ばれた API のパスを見る。`isId` が効いていれば、API は呼ばれずに「見つかりません」が出る。
 
 `--remote` は付けない。本番の DB に触る。

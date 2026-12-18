@@ -106,6 +106,12 @@ describe("DELETE /api/admin/things/:id", () => {
 });
 ```
 
+JSON の本文を受け取るルートは、さらに次を書く（手本は `apps/api/test/admin-tasks.test.ts`）。
+
+- Content-Type なし・`text/plain` の本文は 415 `unsupported_media_type` で、DB に何も入らない。「Content-Type なし」は `request` で送り、本文を `new TextEncoder().encode(...)` のバイト列にする（文字列の本文には `text/plain` が自動で付き、`sendJson` は JSON の Content-Type を必ず付けるため）。
+- 64KB（`MAX_BODY_BYTES`、`src/body-limit.ts`）を超える本文は 413 `payload_too_large`。ちょうど 64KB は通ることも確かめる。
+- 日時の入力（締め切りなど）は `Date.now()` からの相対で作る。タスクの作成 API はいまより前の締め切りを断るので、決まった日付はいずれ過去になってテストが落ちる。締め切りを過ぎたタスクが要るときは、作ったあとに DB で `closes_at` を書き換える（`participation.test.ts` の `createTask` の `pastClosesAt`）。
+
 状態を持つ操作は、さらに次を書く。
 
 - 押せない状態から押すと 409 と正しい `error`（`status` などの補足も `toEqual` で）

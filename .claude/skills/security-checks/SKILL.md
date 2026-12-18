@@ -36,6 +36,9 @@ description: "このリポジトリの変更や差分を、セキュリティの
 | 入力           | `packages/shared/src/index.ts` の zod スキーマ（`z.strictObject`）を API と画面で共有                                    | `apps/api/src/tasks/admin-routes.ts` の validator                                    |
 | 出力           | 応答を shared の応答スキーマで `parse` してから返す。他人の情報は `publicUserSchema` の形                                | `packages/shared/src/index.ts`                                                       |
 | Discord        | `isDiscordWebhookUrl`、`sanitizeForDiscord`、`allowed_mentions: { parse: [] }`、`redirect: "manual"`、`runAfterResponse` | `apps/api/src/discord/notify.ts`                                                     |
+| 本文の大きさ   | `jsonBodyLimit`（64KB を超えたら 413）。本文を読むルートごとに付ける                                                     | `apps/api/src/body-limit.ts`、`apps/api/src/tasks/admin-routes.ts`                   |
+| URL の ID      | `isId`（英数字・`_`・`-` の 1〜64 文字）。合わなければ API を呼ばない                                                    | `apps/web/src/ids.ts`                                                                |
+| ヘッダー       | 画面と静的ファイルは `_headers`（CSP など）、`/api` は `apiSecureHeaders`（`secureHeaders`）                             | `apps/web/public/_headers`、`apps/api/src/index.ts`                                  |
 | 未処理の例外   | `app.onError` が中身を出さずに `internal_server_error` を返す                                                            | `apps/api/src/index.ts`                                                              |
 | 秘密情報       | `.dev.vars`（Git 対象外）と `wrangler secret put`。型は `Bindings`                                                       | `apps/api/src/env.ts`、`apps/web/.dev.vars.example`                                  |
 
@@ -53,7 +56,7 @@ description: "このリポジトリの変更や差分を、セキュリティの
 ### 情報を返しすぎない
 
 - 他人について返す項目は、仕様（#28 の 6 節）で決まったもの（ID・表示名・GitHub のユーザー名・アイコン・ポイント・順位・有効な獲得履歴）だけにする。運営かどうか、承認者、取り消しの記録、取り組み中のタスクは返さない。
-- 応答は shared の応答スキーマで `parse` してから返す（`memberTaskSchema.parse` など）。`z.object` は知らないキーを落とすので、SELECT に余計な列が混ざっても出ていかない。ただしスキーマ自体に項目があれば出ていく。**メンバー向けのスキーマを運営用のスキーマから `extend` すると、`createdBy` のような運営の ID がそのまま出る**ので、extend の元に何が入っているかを確かめる。
+- 応答は shared の応答スキーマで `parse` してから返す（`memberTaskSchema.parse` など）。`z.object` は知らないキーを落とすので、SELECT に余計な列が混ざっても出ていかない。ただしスキーマ自体に項目があれば出ていく。**メンバー向けのスキーマを運営用のスキーマから `extend` すると、`createdBy` のような運営の ID がそのまま出る。** そのため `packages/shared` では、メンバーにも運営にも返してよい項目だけの土台 `taskBaseSchema`（export していない）を置き、運営用の `taskSchema`（`createdBy` あり）とメンバー向けの `memberTaskSchema` をそれぞれそこから `extend` している。運営用から `omit` する形にしないのは、運営用に項目が増えたときにメンバー向けへ自動で混ざるため。新しいメンバー向けのスキーマも、extend の元に何が入っているかを確かめる。SELECT の列も同じで、メンバー向けの問い合わせ（`tasks/member-tasks.ts`）は列を `memberTaskColumns` に 1 つずつ書いている（`getTableColumns` から除く形にしない）。ここに運営だけの列（`created_by` など）を足さない。
 - 他人の情報には `publicUserSchema` の形を使う。`toPublicUser`（`auth/routes.ts`）は本人用で `isAdmin` を含むので、他人を返す処理に流用しない。
 - 404 と 403 の出し分けで、存在や権限を推測されないかも見る。メンバーが他人の資源に触れるときは、404 に寄せるのが基本。
 
@@ -96,7 +99,7 @@ description: "このリポジトリの変更や差分を、セキュリティの
 
 - React のテキストとして出す限りエスケープされる。`dangerouslySetInnerHTML` は使わない。Markdown の表示などで要るなら、相談してから無害化の方法を決める。
 - **ユーザーが入れた URL を `href` や `src` に入れるときは、`https:`（と必要なら `http:`）だけを許す。** `javascript:` や `data:` を通さない。GitHub から受け取るアバターの URL も外部の値として扱う。
-- クエリの値（`login_error` など）やエラーの文字列をそのまま画面に出さない。決めたキーの一覧から文言を選び、知らない値は固定の文言にする。値を埋め込むと、偽の案内文を出すのに使われる。
+- クエリの値（`login_error` など）やエラーの文字列をそのまま画面に出さない。決めたキーの一覧から文言を選び、知らない値は固定の文言にする。値を埋め込むと、他人に送った URL で偽の案内文（「このサイトは移転しました。◯◯ でログインしてください」など）を出すのに使われる。手本は `LoginPage.tsx` の `LOGIN_ERRORS` と `loginErrorMessage`（`Object.hasOwn` で確かめてから引く。`LOGIN_ERRORS[code]` だけだと `toString` などの継承したキーに当たる）。
 - 例外のメッセージ（`e.message`）を利用者向けの表示に使わない。開発用の文言や内部の情報が出る。
 
 ### エラーとログ
@@ -106,14 +109,16 @@ description: "このリポジトリの変更や差分を、セキュリティの
 
 ### セキュリティヘッダー
 
-- ヘッダーが付いているかを確かめる。付けるなら、静的ファイル（画面）は `apps/web/public/_headers`、`/api` は hono 同梱の `secureHeaders()`（`hono/secure-headers`）の 2 か所にそろえて付ける。`wrangler.jsonc` の `run_worker_first` で `/api/*` は Worker が返すので、`_headers` は API の応答には効かない。
-- CSP を書くときは、実際に読み込んでいる外部の先だけを許す。`apps/web/index.html` の Google Fonts（`fonts.googleapis.com`、`fonts.gstatic.com`）と、アバターの `avatars.githubusercontent.com`。`frame-ancestors 'none'`、`X-Content-Type-Options: nosniff`、`Referrer-Policy` も合わせて見る。
-- 開発サーバー（Vite）は HMR のためにインラインのスクリプトを使うので、CSP は本番のビルドで確かめる。
+- 付ける場所は 2 か所。画面と静的ファイルは `apps/web/public/_headers`（CSP、`X-Content-Type-Options: nosniff`、`Referrer-Policy`、`X-Frame-Options: DENY`、`Permissions-Policy`）、`/api` は `apps/api/src/index.ts` の `apiSecureHeaders`（hono 同梱の `secureHeaders`。CSP は `default-src 'none'`）。`wrangler.jsonc` の `run_worker_first` で `/api/*` は Worker が返すので、`_headers` は API の応答には効かない。片方を変えたら、もう片方とそろっているか（`Referrer-Policy` など）を見る。
+- **外から読み込む先を増やしたら、`_headers` の CSP にも足す。** いま許しているのは自分のオリジンと、Google Fonts（`fonts.googleapis.com`、`fonts.gstatic.com`）、アバターの `avatars.githubusercontent.com`、画像の `data:` だけ。`script-src` は `'self'` だけで、インラインのスクリプトと eval は許していない。
+- zod は `packages/shared/src/index.ts` の `z.config({ jitless: true })` で eval を使わずに検証している。これを消すと、zod が `new Function` を試すたびにブラウザが CSP 違反を報告する。CSP に `'unsafe-eval'` を足して済ませない。
+- HSTS は、本番のドメインが決まるまで付けない決まり（`index.ts` は `strictTransportSecurity: false`、`_headers` にも書いていない）。付けるときは、`includeSubDomains` が独自ドメインのサブドメインにも長く残ることを考えて相談する。
+- `_headers` は `pnpm dev` では効かない（Vite の HMR もインラインのスクリプトを使う）。CSP やヘッダーは `pnpm build` のあとの `vite preview` で確かめる（手順は [references/checklist.md](references/checklist.md) の 10 節）。
 
 ### 量の制限
 
 - レート制限の仕組みがあるかを確かめる。なければ、新しい書き込みの API を足すときに、繰り返し呼ばれて行が無制限に増えないか（参加 ⇔ 辞退の往復で `released` の行が増える、など）を見る。仕組みを足すなら、新しいパッケージや Cloudflare の機能を入れる前に相談する。
-- 本文の大きさは `hono/body-limit`（hono 同梱）で制限できる。一覧 API の件数の上限も合わせて見る。
+- 本文を読む新しいルートに `jsonBodyLimit`（`apps/api/src/body-limit.ts`）が付いているか。付け方は `hono-patterns` の 4 節。一覧 API の件数の上限も合わせて見る。
 
 ### 外部への fetch と Webhook
 
@@ -131,12 +136,12 @@ description: "このリポジトリの変更や差分を、セキュリティの
 
 ### 開発用の仕組みを残さない
 
-- 雛形の `POST /api/health`（未ログインで DB に書ける確認用のルート）と、それを呼ぶ画面の部品が残っていないかを確かめる。公開前に消す前提のものである。同じような確認用のルートや、権限を飛ばすデバッグ用の分岐を新しく足さない。どうしても足すなら、公開前に消す一覧（README の「本番に出すとき」）に載せる。
+- 雛形にあった `/api/health`（未ログインで DB に書ける確認用のルート）と、それを呼ぶホームの「DB との接続（確認用）」は消した。使われなくなった `health_checks` テーブルは、README の「本番に出すとき」の一覧に残っている。同じような確認用のルートや、権限を飛ばすデバッグ用の分岐を新しく足さない。どうしても足すなら、公開前に消す一覧（README の「本番に出すとき」）に載せる。
 - 開発用の案内（`.dev.vars` の場所など）がメンバーの画面に出ないかも見る。
 
 ### 画面から API を呼ぶとき
 
-- URL のパラメータ（`useParams` の値）を `hc` の `param` にそのまま渡していないか。`..%2F` などで別の API のパスに差し替えられ、POST / DELETE が別の資源に飛ぶ。`encodeURIComponent` だけでは `..` が残るので、形（UUID）の確認があるか、書き込みに API の応答の ID を使っているかまで見る。決まりは `hono-patterns` の「hc の `param` に渡す値」にある。
+- URL のパラメータ（`useParams` の値）を、`apps/web/src/ids.ts` の `isId` を通さずに `hc` の `param` に渡していないか。`..%2F` などで別の API のパスに差し替えられ、POST / DELETE が別の資源に飛ぶ。`encodeURIComponent` だけでは `..` が残るので、形の確認と、書き込みに API の応答の ID を使っているかまで見る。決まりは `hono-patterns` の「hc の `param` に渡す値」にある。
 - API の失敗は `responseError` で例外にし、401 を `UnauthorizedError` として扱う。応答の本文をそのまま表示しない。
 
 ### 依存
@@ -146,14 +151,16 @@ description: "このリポジトリの変更や差分を、セキュリティの
 
 ## このリポジトリで実際にあった落とし穴
 
-一般化して書いている。似た形を見つけたら、直っているかどうかをその場で確かめる。
+一般化して書いている。直ったものも、同じ形が別の場所に出やすいので残している。似た形を見つけたら、直っているかどうかをその場で確かめる。
 
-- 誰でも呼べる確認用の書き込みエンドポイントが、本番に出す前提の雛形に残っていた。`api` に直接足したルートには認証がかからないことを確かめる。
-- メンバー向けの応答スキーマが運営用のタスクのスキーマを extend していて、作成者（運営）の ID と名前が返っていた。他人について返す項目が仕様の一覧に収まっているかを、スキーマの extend の元までたどって確かめる。
-- URL のパラメータを `hc` の `param` にそのまま渡していた。パスの差し替えができないかを確かめる。
-- ログイン画面が、知らない `login_error` の値を文言に埋め込んで表示していた。クエリの値を表示に使っていないかを確かめる。
+- 誰でも呼べる確認用の書き込みエンドポイント（`/api/health`）が、本番に出す前提の雛形に残っていた。`api` に直接足したルートには認証がかからないことを確かめる。
+- メンバー向けの応答スキーマが運営用のタスクのスキーマを extend していて、作成者（運営）の ID と名前が返っていた（いまは `taskBaseSchema` から書いている）。他人について返す項目が仕様の一覧に収まっているかを、スキーマの extend の元と SELECT の列までたどって確かめる。
+- URL のパラメータを `hc` の `param` にそのまま渡していた。`isId` を通しているか、パスの差し替えができないかを確かめる。
+- ログイン画面が、知らない `login_error` の値を文言に埋め込んで表示していた。クエリの値を表示に使っていないか、固定の一覧から `Object.hasOwn` で引いているかを確かめる（「XSS と表示」）。
+- 運営の GitHub ID の環境変数を `Number()` で読み、`"1e3"` や `"0x10"` を書き間違えると意図しない ID（1000、16）が運営になった。読み方は `validation-checks` の「環境変数と外部から来る値」。
 - GitHub アカウントがあれば誰でもメンバーになれ、外す手段がなかった。ユーザーを止める仕組みがログインと `loadUser` の両方で効いているかを確かめる。
-- セキュリティヘッダーがどこにも付いていなかった。`_headers` と `secureHeaders()` の両方を確かめる。
+- セキュリティヘッダーがどこにも付いていなかった。`_headers` と `apiSecureHeaders` の両方が残っているか、読み込み先を増やした変更で CSP を足しているかを確かめる。
+- 本文の大きさに上限がなかった。本文を読むルートに `jsonBodyLimit` が付いているかを確かめる（`hono-patterns` の 4 節）。
 - レート制限がなく、参加と辞退の往復で行が増え続けた。書き込みの API で行が無制限に増えないかを確かめる。
 - 問題がなかったところ（守りの手本として使える）: admin のルートすべての 403、Origin チェック + SameSite=Lax、state + PKCE、セッション固定化の対策、条件付き書き込み + batch、strictObject による mass assignment の防止、Discord の無害化。
 

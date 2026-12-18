@@ -17,7 +17,10 @@ description: "apps/api（Hono + Cloudflare Workers + D1/drizzle）の API を実
 ```
 apps/web/worker/index.ts      Worker の入口。@app/api の app を export するだけ（処理は書かない）
 apps/web/src/api.ts           hc<AppType>("/") の client と、失敗の扱い（responseError・failureOf）
-apps/api/src/index.ts         app・api・adminRoutes を組み立て、onError と /api/* の 404 を置く。AppType を export
+apps/web/src/ids.ts           URL から来た ID の形を確かめる isId
+apps/web/public/_headers      画面と静的ファイルのセキュリティヘッダー（/api には効かない）
+apps/api/src/index.ts         app・api・adminRoutes を組み立て、onError、/api/* の secureHeaders と 404 を置く。AppType を export
+apps/api/src/body-limit.ts    本文の大きさの上限 jsonBodyLimit（64KB、超えたら 413）
 apps/api/src/env.ts           Bindings（D1 と秘密情報）と AppEnv（c.var.user）
 apps/api/src/auth/            ログイン（routes.ts）、セッションと middleware（session.ts）、乱数とハッシュ（crypto.ts）
 apps/api/src/tasks/           タスク・参加・承認のルートと、その SQL（participation.ts、member-tasks.ts など）
@@ -67,17 +70,20 @@ packages/shared/src/index.ts  画面と API で共有する zod スキーマ・�
 - スキーマは `packages/shared/src/index.ts` に zod で書き、画面と API の両方で同じものを使う。API 側にスキーマを別に書かない。
 - `apps/api` は zod に直接依存していない。`hono/validator` の `validator` と、スキーマを形だけで受け取る `Parser<T>` 型で検証する。`@hono/zod-validator` を足したり、API で `z` を import したりしない（依存が増えるため）。
 - 既存の部品:
-  - 本文（JSON）: `tasks/admin-routes.ts` の `taskJson(schema)`。失敗すると 400 `{ ok: false, error: "invalid_input", issues }`。`issues` は zod の issue のままで、画面が項目ごとのエラーに使う。
+  - 本文（JSON）: `tasks/admin-routes.ts` の `taskJson(schema)`（そのファイルの中だけの関数で、export していない）。Content-Type が JSON でなければ 415、検証に失敗すると 400 `{ ok: false, error: "invalid_input", issues }`。`issues` は zod の issue のままで、画面が項目ごとのエラーに使う。
+  - 本文の大きさ: `apps/api/src/body-limit.ts` の `jsonBodyLimit`。64KB（`MAX_BODY_BYTES`）を超える本文を 413 `{ ok: false, error: "payload_too_large" }` で断る（hono の `bodyLimit` の既定はテキストの応答なので、形をそろえてある）。
   - クエリ: `points/validate.ts` の `validQuery(schema, "invalid_xxx")` と `validPageQuery`（カーソル）。失敗すると 400 `{ ok: false, error }`。
   - ハンドラの中では `c.req.valid("json")` / `c.req.valid("query")` で検証済みの値を取る。こうするとクライアント（hc）にも入力の型が伝わる。
 - 別のファイルで JSON の検証が要るときは、`taskJson` をコピーして 3 つ目を作らず、共通の場所へ移すことを提案する（`Parser<T>` はすでに 2 か所にある）。
 - 本文が要らない操作（判定依頼など）は、本文を受け取らない。
-- `validator("json")` は Content-Type が JSON でないと本文を読まず `{}` として検証する。そのため全項目が「必須」のエラーになり、原因が分かりにくい。JSON の本文を受け取るルートでは、検証の前に Content-Type を確かめて 415 `unsupported_media_type` を返す（`taskJson` のような検証の部品の中で確かめるとよい）。`api` 全体の middleware にはしない。承認・非承認・取り消し・ログアウトや、hc の `$post({ param })` のように本文も Content-Type もない POST が正しく使われているため。
-- 本文の大きさの上限（`bodyLimit`）や、検証の観点の一覧は validation-checks スキルにある。
+- **JSON の本文を受け取るルートは、`jsonBodyLimit` → `taskJson(schema)` → ハンドラの順に付ける**（`.post("/", jsonBodyLimit, taskJson(createTaskSchema), async (c) => …)`）。上限は本文を読む前に効かないと意味がないので、validator より前に置く。
+- **415 の理由**: `validator("json")` は Content-Type が JSON でないと本文を読まず `{}` として検証する。そのため全項目が「必須」のエラーになり、原因が分かりにくい。`taskJson` はその前に Content-Type を確かめ（`isJsonContentType`。`application/json` と `application/◯◯+json`、`charset` などは無視）、合わなければ 415 `unsupported_media_type` を返す。
+- 415 の確認も `jsonBodyLimit` も、`api` 全体の middleware にはしない。承認・非承認・取り消し・ログアウトや、hc の `$post({ param })` のように本文も Content-Type もない POST が正しく使われているため。
+- 別のファイルで JSON の本文を受けるときは、上の「`taskJson` を共通の場所へ移す」提案と合わせて、415 の確認と `jsonBodyLimit` を落とさない。検証の観点の一覧は validation-checks スキルにある。
 
 ## 5. 応答とエラーの形
 
-- 成功: 中身をそのまま返す。返す前に `packages/shared` の応答スキーマで `parse` する（例: `memberTaskListSchema.parse(rows)`、`rankingResponseSchema.parse({...})`）。`z.object` は知らない項目を落とすので、DB の余計な列がうっかり出ていくのも防げる。
+- 成功: 中身をそのまま返す。返す前に `packages/shared` の応答スキーマで `parse` する（例: `memberTaskListSchema.parse(rows)`、`rankingResponseSchema.parse({...})`）。`z.object` は知らない項目を落とすので、DB の余計な列がうっかり出ていくのも防げる。ただしスキーマにある項目は出ていくので、メンバー向けの応答スキーマは運営用のものから `extend` しない（`memberTaskSchema` は、`createdBy` を持つ `taskSchema` ではなく、土台の `taskBaseSchema` から書いてある。詳しくは security-checks の「情報を返しすぎない」）。
 - 失敗: `return c.json({ ok: false, error: "snake_case" }, status)`。補足は同じ階層に足す（`issues`、`status`、`closedReasons`）。画面で `ok` や `error` の値で型を絞りたいときは `as const` を付けて、リテラルの型を確実に残す（`tasks/routes.ts` の `participationError`、`index.ts` の `ok: true as const`）。
 - `throw new HTTPException(...)` は使わない。`index.ts` の `onError` は、JSON の読み取りの失敗（`invalid_json`）以外の `HTTPException` を `getResponse()` でそのまま返すので、`{ ok: false }` の形にならない。
 - 予期しない例外は `onError` が 500 `internal_server_error` にする。DB の失敗を個別に捕まえるときも、ログには `console.error("〜に失敗しました", error)` を残し、利用者には決まった `error` だけを返す。例外の中身を応答に入れない。
@@ -86,17 +92,17 @@ packages/shared/src/index.ts  画面と API で共有する zod スキーマ・�
 
 ### ステータスコードの使い分け（実際に使っている error 名）
 
-| コード    | いつ                                                                  | error の例                                                                                                                                   |
-| --------- | --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| 200 / 201 | 成功。作成は 201                                                      | —                                                                                                                                            |
-| 204       | 成功して返す本文がない（削除）                                        | —                                                                                                                                            |
-| 400       | 入力の形が違う                                                        | `invalid_input`（`issues` つき）、`invalid_json`、`invalid_period`、`invalid_cursor`                                                         |
-| 401       | 未ログイン・セッション切れ                                            | `unauthorized`                                                                                                                               |
-| 403       | ログイン済みだが権限がない                                            | `forbidden`、`bad_origin`、`own_progress`                                                                                                    |
-| 404       | 対象がない（URL の ID が見つからない）                                | `not_found`                                                                                                                                  |
-| 409       | 形は正しいが、いまの状態ではできない・同時に押されて負けた            | `invalid_state`、`invalid_transition`、`already_participating`、`not_recruiting`、`already_granted`、`already_reversed`、`has_point_entries` |
-| 413 / 415 | 本文が大きすぎる / JSON 以外の本文（使うならこの error 名にそろえる） | `payload_too_large`、`unsupported_media_type`                                                                                                |
-| 500       | サーバーの不具合                                                      | `internal_server_error`                                                                                                                      |
+| コード    | いつ                                                                | error の例                                                                                                                                   |
+| --------- | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| 200 / 201 | 成功。作成は 201                                                    | —                                                                                                                                            |
+| 204       | 成功して返す本文がない（削除）                                      | —                                                                                                                                            |
+| 400       | 入力の形が違う                                                      | `invalid_input`（`issues` つき）、`invalid_json`、`invalid_period`、`invalid_cursor`                                                         |
+| 401       | 未ログイン・セッション切れ                                          | `unauthorized`                                                                                                                               |
+| 403       | ログイン済みだが権限がない                                          | `forbidden`、`bad_origin`、`own_progress`                                                                                                    |
+| 404       | 対象がない（URL の ID が見つからない）                              | `not_found`                                                                                                                                  |
+| 409       | 形は正しいが、いまの状態ではできない・同時に押されて負けた          | `invalid_state`、`invalid_transition`、`already_participating`、`not_recruiting`、`already_granted`、`already_reversed`、`has_point_entries` |
+| 413 / 415 | 本文が大きすぎる（`jsonBodyLimit`） / JSON 以外の本文（`taskJson`） | `payload_too_large`、`unsupported_media_type`                                                                                                |
+| 500       | サーバーの不具合                                                    | `internal_server_error`                                                                                                                      |
 
 - 400 と 409 を混ぜない。「入力を直せば通る」なら 400、「状態が変われば通る（やり直しても同じとは限らない）」なら 409。
 - 新しい `error` 名を足したら、画面がそれをどう見せるかも決める。複数の画面で使う名前は `packages/shared` に定数で置く（`ADMIN_ACTION_ERRORS` のように）。
@@ -116,11 +122,11 @@ packages/shared/src/index.ts  画面と API で共有する zod スキーマ・�
 
 hc は `param` の値をエンコードせず、そのまま URL に埋め込む（`hono/client` の `replaceUrlParam`）。画面の `useParams()` はデコード済みの値を返すので、`/users/..%2Ftasks` を開くと `../tasks` が `param` に入り、`fetch` が `..` を畳んで別の API（`/api/tasks`）を呼ぶ。POST や DELETE なら、別の資源への操作になる。次の 3 つを重ねて守る。
 
-1. **URL から来た ID は、API を呼ぶ前に形を確かめる。** ID はどれも `crypto.randomUUID()` の UUID なので、UUID の形でなければ呼ばずに「見つかりません」にする。確かめる関数は `packages/shared` に 1 つ置いて使い回す（まだ無ければ足す）。
-2. **`param` には `encodeURIComponent` した値を渡す。** `/` や `?` や `#` を含む値でパスが崩れるのを防ぐ。ただし、これだけでは足りない。`encodeURIComponent("..")` は `..` のままで、`%2E%2E` と書いても URL の決まりで `..` と同じに畳まれる。だから 1 の形の確認が要る。
-3. **書き込み（POST・PATCH・DELETE）の `param` には、URL の値ではなく、読み込んだ API の応答に入っている ID を使う**（`task.id` など）。応答の ID は DB にある値なので、URL に何を書かれても別のパスにはならない。
+1. **URL から来た ID は、API を呼ぶ前に `apps/web/src/ids.ts` の `isId` で形を確かめる。** 英数字・`_`・`-` だけの 1〜64 文字（`/^[0-9A-Za-z_-]{1,64}$/`）でなければ、API を呼ばずに「見つかりません」にする（`TaskDetailPage`・`UserPage`・`AdminParticipantsPage` の外側の部品）。UUID に限らないのは、手元の D1 に入れたテスト用の ID（`test-member-1` など）も開けるようにするため。`.`・`/`・`%`・空白を含まないので、パスの差し替えはできない。形の確認を自前で書かない。
+2. **エンコードではなく形で弾く。** `encodeURIComponent("..")` は `..` のままで、`%2E%2E` と書いても URL の決まりで `..` と同じに畳まれるので、エンコードだけでは守れない。`isId` を通った値はエンコードの要る文字を含まないので、`param` にはそのまま渡してよい（既存の画面はそうしている）。ID 以外の値を `param` に渡すルートを作るときは、同じように形を決めて確かめる。
+3. **書き込み（POST・PATCH・DELETE）の `param` には、URL の値ではなく、読み込んだ API の応答に入っている ID を使う**（`TaskDetailPage` の `load.task.id`、運営の操作の行の ID）。応答の ID は DB にある値なので、URL に何を書かれても別のパスにはならない。
 
-`<Link to>` で URL を組み立てるときも `encodeURIComponent` する（`UserLink.tsx` や `TasksPage.tsx` がその形）。
+`<Link to>` で URL を組み立てるときは `encodeURIComponent` する（`UserLink.tsx`、`TasksPage.tsx`、`AdminTaskNewPage.tsx` の作成後のリンクがその形）。
 
 ## 7. D1 と drizzle
 
@@ -132,7 +138,7 @@ hc は `param` の値をエンコードせず、そのまま URL に埋め込む
 - 一意制約・外部キー違反は、`isUniqueError`（`tasks/admin-approval-routes.ts`）と `isForeignKeyError`（`tasks/admin-routes.ts`）で見分けて 409 にする。新しく書かない。
 - raw SQL は `db.prepare(sql).bind(...)` で値を渡す。文字列に値を埋め込まない。drizzle の `` sql`...${value}` `` も値はバインドされる。`sql.raw` は定数（`schema.ts` の `sqlStringList`）にだけ使う。
 - batch に入れた select は列名で値を取り出すので、同じ名前の列（`id`、`status`、`created_at`）を並べると取り違える。``sql`${progress.id}`.as("progress_id")`` のように別名を付ける。
-- 作成・更新の応答は `.returning()` で DB に入った行を返す。入力から組み立てた値を返すと、DB の既定値やトリムの結果とずれる。
+- 作成・更新の応答は `.returning()` で DB に入った行を返す（`tasks/admin-routes.ts` の編集がその形）。入力から組み立てた値を返すと、DB の既定値や DB 側で決まる値とずれる。同じファイルのタスクの作成は、まだ組み立てた値（`task`）を 201 で返しているので、手本にしない。触るときは `.returning()` に直すことを提案する。
 - テーブルを変えたら `pnpm db:generate` で SQL と `meta/` を作り、両方コミットする。適用済みのマイグレーションは書き換えない。
 
 ## 8. 外部への fetch と、応答のあとの処理
@@ -145,7 +151,7 @@ Discord への通知（`apps/api/src/discord/notify.ts`）が見本。外部に�
 - fetch はモジュールの読み込み時に取り出して持たない。呼ぶときに `fetch(...)` を引く（workerd で Illegal invocation になり、テストの `vi.spyOn` も効かなくなる）。差し替えたいときは `postToDiscord` のように引数で受け取る。
 - Webhook の URL やトークンは秘密。ログにも例外のメッセージにも出さない。失敗のログには種類（`error.name`）や HTTP のステータスだけを残す。
 - 送り先の URL は形を厳しく確かめる（`isDiscordWebhookUrl`）。設定の間違いで別の宛先に内容を送らないため。
-- 利用者の文字列を外部の本文に埋め込むときは無害化する（`sanitizeForDiscord`、`allowed_mentions: { parse: [] }`）。表示名は `displayName(name, githubUsername)` で決める（空や空白だけの名前はユーザー名にする）。
+- 利用者の文字列を外部の本文に埋め込むときは無害化する（`sanitizeForDiscord`、`allowed_mentions: { parse: [] }`）。表示名は `discord/notify.ts` の `displayName(name, githubUsername)` で決める（空や空白だけの名前はユーザー名にする。画面の `apps/web/src/format.ts` の `displayName(user)` とは別の関数で、こちらは `trim()` だけで確かめる）。
 
 ## 9. 安全面
 
@@ -154,9 +160,10 @@ Discord への通知（`apps/api/src/discord/notify.ts`）が見本。外部に�
 - Cookie は `httpOnly: true`、`secure: isSecure(c)`、`sameSite: "Lax"`、`path` を必ず付ける（`session.ts` の `startSession`）。消すときは付けたときと同じ `path` と `secure` で `deleteCookie` する。
 - セッションの Cookie には生の値、DB にはそのハッシュ（`sha256Hex`）を入れる。比べるときは `safeEqual` を使う（`auth/crypto.ts`）。
 - ほかの人について返すときは、決めた項目だけを返す。`publicUserColumns`（承認のルート、`points/queries.ts`）と `publicUserSchema` を使い、`users` の行をそのまま返さない。`isAdmin` や作成者・承認者など「誰が運営か」が分かる情報を、メンバー向けの応答に混ぜていないか確かめる。
-- ログインなしで DB に書き込めるルートを作らない。確認用のルートを足したら、公開する前に消す計画を立てる（`POST /api/health` がその例）。
+- ログインなしで DB に書き込めるルートを作らない。確認用のルートを足したら、公開する前に消す計画を立てる（雛形の `/api/health` は誰でも DB に書き込めたので消した）。
 - 繰り返し押せる操作で、行が際限なく増えないか確かめる（参加 ⇔ 辞退のたびに進捗の行が増える、など）。必要なら上限や間隔を相談する。
-- セキュリティヘッダー（`hono/secure-headers` の `secureHeaders`）と本文の上限（`hono/body-limit` の `bodyLimit`）は、`index.ts` に入っているかを確かめる。無ければ、新しいパッケージを足さず hono に同梱のものを使う。どちらもすべてのリクエストにかけてよいので、`api` のチェーンの先頭に置き、エラーは `{ ok: false, error }` の形にそろえる（415 の確認はルートごと。4 節を参照）。`secureHeaders` が効くのは `/api` の応答だけで、画面（静的ファイル）には効かない。画面のヘッダーは、Cloudflare の `_headers` ファイル（`apps/web/public/_headers`）があるかを確かめる。
+- 本文の上限は 4 節のとおりルートごとに `jsonBodyLimit` を付ける。
+- `/api` の応答のセキュリティヘッダーは、`index.ts` の `apiSecureHeaders`（hono 同梱の `secureHeaders`）が付ける。`app` のチェーンで `.use("/api/*", apiSecureHeaders)` を `.route("/api", api)` より前に置いているので、エラーや 404 の応答にも付く。この順番を変えない。画面と静的ファイルのヘッダーは `apps/web/public/_headers` で、`/api` には効かない。どちらも中身（CSP、HSTS を付けていない理由）の点検は security-checks の「セキュリティヘッダー」にある。
 
 ## 10. Workers ならではの注意
 
@@ -177,16 +184,17 @@ Discord への通知（`apps/api/src/discord/notify.ts`）が見本。外部に�
 
 ## このリポジトリで実際にあった落とし穴
 
-次のことが過去に起きている。同じ形を作らないよう、書くときとレビューのときに確かめる。
+次のことが過去に見つかっている。直ったものも、同じ形が別のルートに出やすいので残している。書くときとレビューのときに確かめる。
 
-- 本文なし・`text/plain` の POST が `{}` として検証され、全項目が必須のエラーで返った。JSON の本文を受け取るルートでは、Content-Type を確かめずに検証へ進めない。
-- 作成 API の 201 が、DB の行ではなく入力から組み立てた値を返していた。`.returning()` の行を返す。
+- 本文なし・`text/plain` の POST が `{}` として検証され、全項目が必須のエラーで返った。JSON の本文を受け取るルートが、`taskJson` と同じく Content-Type を確かめて 415 を返しているか確かめる（4 節）。
+- 作成 API の 201 が、DB の行ではなく入力から組み立てた値を返していた（タスクの作成はまだこの形）。作成・更新の応答が `.returning()` の行か確かめる（7 節）。
+- 本文の大きさに上限がなかった。本文を読むルートに `jsonBodyLimit` が validator より前に付いているか確かめる（4 節）。
 - 検証エラーの形が API ごとにばらばら（`invalid_input` + `issues`、`invalid_period`、`invalid_cursor`、`invalid_json`）で、根っこのエラー文が zod の英語のままだった。新しく足すときは既存の形に合わせ、画面が出す文は日本語にする。
-- hc の `param` に、URL から取った値をそのまま渡していて、`..%2F` で別の API を呼べた。6 節の「hc の `param` に渡す値」の 3 つ（形の確認・エンコード・書き込みには応答の ID）を守る。
-- メンバー向けのタスク API が作成者を返し、誰が運営か推測できた。返す項目が仕様（issue #28 の 6 節）に合っているか確かめる。
-- ログインなしで DB に書き込める確認用のルートが残っていた。公開の前に消す。
-- 運営の GitHub ID の環境変数を `Number()` で読み、`"1e3"` が 1000 になった。環境変数の数値は `/^\d+$/` で確かめてから数値にする。`auth/routes.ts` の `adminIds` を触るときは、この読み方になっているか確かめる。
-- 本文の大きさの上限、セキュリティヘッダーがなかった。`bodyLimit`・`secureHeaders` が入っているか確かめる。
+- hc の `param` に、URL から取った値をそのまま渡していて、`..%2F` で別の API を呼べた。6 節の「hc の `param` に渡す値」の 3 つ（`isId` での形の確認・エンコードに頼らない・書き込みには応答の ID）を守っているか確かめる。
+- メンバー向けのタスク API が作成者を返し、誰が運営か推測できた。返す項目が仕様（issue #28 の 6 節）に合っているか、応答スキーマの `extend` の元までたどって確かめる（5 節）。
+- ログインなしで DB に書き込める確認用のルート（`/api/health`）が残っていた。同じようなルートを足していないか確かめる。
+- 運営の GitHub ID の環境変数を `Number()` で読み、`"1e3"` が 1000 になった。環境変数の読み方は validation-checks の「環境変数と外部から来る値」を見る。
+- セキュリティヘッダーがなかった。`/api` の `apiSecureHeaders` と画面の `_headers` が残っているか確かめる（9 節）。
 
 ## 新しいルートを足すときの手順
 

@@ -12,7 +12,7 @@ SKILL.md の「テスト」の補足。README の「画面のテストの書き�
 
 ## 1. 前提
 
-- Vitest + React Testing Library + `@testing-library/user-event` + jsdom。設定は `apps/web/vitest.config.ts`、後片付けは `apps/web/test/setup.ts`（`cleanup` と `vi.restoreAllMocks` をテストごとに呼ぶ。`window.scrollTo` は何もしない関数に置き換え済み）。
+- Vitest + React Testing Library + `@testing-library/user-event` + jsdom。設定は `apps/web/vitest.config.ts`、後片付けは `apps/web/test/setup.ts`（`cleanup`・`vi.restoreAllMocks`・`resetPageTitleForTest` をテストごとに呼ぶ。`window.scrollTo` は何もしない関数に置き換え済み。jsdom には `window.matchMedia` がない）。
 - **globals は切ってある**。`describe`・`test`・`expect`・`vi` は `vitest` から import する。
 - **jest-dom と axe は入っていない**。`toBeInTheDocument`・`toHaveFocus`・`toHaveAccessibleName`・`toBeDisabled` は使えない。ライブラリを足す提案もしない。代わりに次で確かめる。
   - ある: `expect(screen.getByRole(…)).toBeTruthy()` か `findByRole` を `await` する
@@ -54,7 +54,12 @@ SKILL.md の「テスト」の補足。README の「画面のテストの書き�
 | 「もっと見る」の重複・古い応答                                     | `TimelineSection.test.tsx`、`UserPage.test.tsx`                                                            |
 | 401 で再ログインの案内を出し、押すとログインページへ移る           | `SessionExpired.test.tsx`（`/api/auth/me` の答えを途中で未ログインに変える）                               |
 | フォームの事前検証と、API の `issues` の割り当て                   | `AdminTaskNewPage.test.tsx`                                                                                |
+| 失敗したらエラーの要約へフォーカス、要約のリンクで欄へ移る         | `AdminTaskNewPage.test.tsx`「投稿に失敗すると、要約にフォーカスが移り…」                                   |
 | 行の中の確認・Esc・フォーカスの戻り・結果へのフォーカス            | `AdminSubmissionsPage.test.tsx`                                                                            |
+| `ConfirmAction` の初期フォーカス・「送信中…」・確認中の他の操作    | `TaskDetailPage.test.tsx`「辞退は確認を挟み…」「辞退を確定したら、応答が返るまで…」                        |
+| 操作の 401 で「ログインし直す」を出す                              | `TaskDetailPage.test.tsx`「操作が 401 なら…」                                                              |
+| 操作の送り先が URL の値ではなく応答の ID                           | `TaskDetailPage.test.tsx`「操作は URL の値ではなく、読み込んだタスクの ID に送る」                         |
+| ページを移ったときの見出しへのフォーカス                           | `components/PageTitle.test.tsx`（`setup.ts` がテストごとに `resetPageTitleForTest` を呼ぶ）                |
 
 遅れて届く応答のテストの型:
 
