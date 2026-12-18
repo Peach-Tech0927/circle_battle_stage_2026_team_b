@@ -1,5 +1,5 @@
 import type { MemberTask } from "@app/shared";
-import { and, asc, desc, eq, getTableColumns, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ne, sql } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
 import { alias } from "drizzle-orm/sqlite-core";
 import { progress, tasks } from "../db/schema";
@@ -10,8 +10,22 @@ import { closedReasonsOf } from "./recruitment";
 // 表示の判定と参加の SQL の条件が食い違わないことは、test/member-tasks.test.ts で確かめている。
 // 作成者（created_by）は読まない。タスクを作るのは運営だけなので、返すと誰が運営か分かってしまう（#28 の 6 節）。
 
-/** 返すタスクの列。作成者の列を除く */
-const { createdBy: _createdBy, ...memberTaskColumns } = getTableColumns(tasks);
+/**
+ * 返すタスクの列。作成者（created_by）は含めない。
+ * getTableColumns から除く形にしないのは、tasks に列が増えてもメンバー向けへ自動で混ざらないようにするため
+ */
+const memberTaskColumns = {
+  id: tasks.id,
+  title: tasks.title,
+  description: tasks.description,
+  rewardPoints: tasks.rewardPoints,
+  createdAt: tasks.createdAt,
+  updatedAt: tasks.updatedAt,
+  status: tasks.status,
+  capacity: tasks.capacity,
+  closesAt: tasks.closesAt,
+  type: tasks.type,
+};
 
 /** そのタスクの参加者の数。外れた人（released）を除く。participation.ts で定員を数えるのと同じ条件 */
 const participantCountSql = sql<number>`(select count(*) from ${progress} where ${progress.taskId} = ${tasks.id} and ${progress.status} != 'released')`;

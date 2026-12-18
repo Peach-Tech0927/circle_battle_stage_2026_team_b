@@ -235,11 +235,17 @@ describe("PATCH /api/admin/tasks/:taskId（編集）", () => {
   });
 
   test("運営は編集でき、200 と編集後のタスクが返る", async () => {
-    const { cookie } = await loginAsAdmin();
+    const { cookie, user } = await loginAsAdmin();
     const task = await createTask(cookie);
     const res = await sendJson("PATCH", `/api/admin/tasks/${task.id}`, edited, cookie);
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ ...edited, id: task.id, createdAt: task.createdAt });
+    // 運営向けの応答には作成者（createdBy）が残る
+    expect(await res.json()).toMatchObject({
+      ...edited,
+      id: task.id,
+      createdAt: task.createdAt,
+      createdBy: user.id,
+    });
   });
 
   test("存在しないタスクは 404", async () => {

@@ -1,4 +1,4 @@
-import { describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { app } from "../src/index";
 import { MAX_BODY_BYTES } from "../src/body-limit";
 import { loginAsAdmin, loginAsMember, request, send, sendJson } from "./helpers";
@@ -21,6 +21,10 @@ describe("確認用の /api/health", () => {
 });
 
 describe("/api のセキュリティヘッダー", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   const expectSecureHeaders = (res: Response) => {
     expect(res.headers.get("Content-Security-Policy")).toBe(
       "default-src 'none'; frame-ancestors 'none'",
@@ -50,6 +54,22 @@ describe("/api のセキュリティヘッダー", () => {
       },
       413,
     ],
+    [
+      "壊れた JSON（HTTPException を通る 400）",
+      async () => {
+        const { cookie } = await loginAsAdmin();
+        return request("/api/admin/tasks", {
+          method: "POST",
+          headers: {
+            Cookie: cookie,
+            "Content-Type": "application/json",
+            Origin: "http://localhost",
+          },
+          body: "{",
+        });
+      },
+      400,
+    ],
     ["ログインの開始（リダイレクト）", () => send("GET", "/api/auth/login"), 302],
   ];
   test.each(cases)("%s", async (_label, call, status) => {
@@ -65,6 +85,5 @@ describe("/api のセキュリティヘッダー", () => {
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ ok: false, error: "internal_server_error" });
     expectSecureHeaders(res);
-    vi.restoreAllMocks();
   });
 });
