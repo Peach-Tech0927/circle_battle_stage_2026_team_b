@@ -1,6 +1,20 @@
 import { sql } from "drizzle-orm";
-import { check, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
-import { PROGRESS_RELEASED_REASONS, PROGRESS_STATUSES, TASK_STATUSES } from "@app/shared";
+import {
+  type AnySQLiteColumn,
+  check,
+  index,
+  integer,
+  sqliteTable,
+  text,
+  uniqueIndex,
+} from "drizzle-orm/sqlite-core";
+import {
+  POINT_ENTRY_REASONS,
+  PROGRESS_RELEASED_REASONS,
+  PROGRESS_STATUSES,
+  TASK_STATUSES,
+  TASK_TYPES,
+} from "@app/shared";
 
 /** CHECK に埋める文字列の一覧を作る。sql`` に配列をそのまま入れると ? になるため */
 const sqlStringList = (values: readonly string[]) =>
@@ -67,6 +81,11 @@ export const tasks = sqliteTable(
     capacity: integer("capacity"),
     /** 募集を締め切る予定の日時（ISO 8601, UTC、ミリ秒付き）。null は無期限 */
     closesAt: text("closes_at"),
+    /**
+     * タスクの種類。作成後は変えない。
+     * 既定値は、種類を足す前からある行と、まだ type を渡さない作成 API のために contribution にしている
+     */
+    type: text("type", { enum: TASK_TYPES }).notNull().default("contribution"),
   },
   (table) => [
     check("tasks_title_length", sql`length(${table.title}) between 1 and 50`),
@@ -80,12 +99,19 @@ export const tasks = sqliteTable(
       "tasks_capacity_range",
       sql`${table.capacity} is null or (typeof(${table.capacity}) = 'integer' and ${table.capacity} between 1 and 500)`,
     ),
+    check("tasks_type_values", sql`${table.type} in (${sqlStringList(TASK_TYPES)})`),
+    // 成長タスクは常時解放なので、定員と締め切りを持たせない
+    check(
+      "tasks_growth_unlimited",
+      sql`${table.type} != 'growth' or (${table.capacity} is null and ${table.closesAt} is null)`,
+    ),
   ],
 );
 
 /**
- * 参加ごとの記録。辞退・非承認後も履歴を残し、再参加時は新しい行を作る。
- * 付与済みのポイントの記録が消えないよう、タスクと参加者は進捗が残っている間は削除できない（restrict）。
+ * 参加ごとの記録。参加の状態だけを持ち、ポイントは point_entries に記録する。
+ * 辞退・非承認後も履歴を残し、再参加時は新しい行を作る。
+ * 参加の記録が消えないよう、タスクと参加者は進捗が残っている間は削除できない（restrict）。
  */
 export const progress = sqliteTable(
   "progress",
@@ -100,29 +126,86 @@ export const progress = sqliteTable(
     status: text("status", { enum: PROGRESS_STATUSES }).notNull().default("in_progress"),
     /** 本人による辞退か、運営による非承認か */
     releasedReason: text("released_reason", { enum: PROGRESS_RELEASED_REASONS }),
-    /** 承認した時点の tasks.reward_points。あとでタスクのポイントを編集しても変えない */
-    awardedPoints: integer("awarded_points"),
-    /** 承認した日時（ISO 8601, UTC、ミリ秒付き） */
-    completedAt: text("completed_at"),
-    /** 承認した運営。承認者が削除されると null になるので、完了でも必須にしない */
-    approvedBy: text("approved_by").references(() => users.id, { onDelete: "set null" }),
     /** 参加した日時（ISO 8601, UTC、ミリ秒付き）。初回は更新日時と同じ値にする */
     createdAt: text("created_at").notNull(),
-    /** ISO 8601, UTC（ミリ秒付き）。辞退・非承認の日時としても使う */
+    /** ISO 8601, UTC（ミリ秒付き）。辞退・非承認・承認の日時としても使う */
     updatedAt: text("updated_at").notNull(),
   },
   (table) => [
     uniqueIndex("progress_active_task_user_unique")
       .on(table.taskId, table.userId)
       .where(sql`${table.status} != 'released'`),
+    // タスクの削除と有効な付与の判定では、外れた行も含めてタスクごとに探す。上の索引は released を除くので使えない
+    index("progress_task_id_idx").on(table.taskId),
     check("progress_status_values", sql`${table.status} in (${sqlStringList(PROGRESS_STATUSES)})`),
     check(
       "progress_released_reason",
       sql`(${table.status} = 'released' and ${table.releasedReason} is not null and ${table.releasedReason} in (${sqlStringList(PROGRESS_RELEASED_REASONS)})) or (${table.status} != 'released' and ${table.releasedReason} is null)`,
     ),
+  ],
+);
+
+/**
+ * ポイントの台帳。合計・獲得履歴・ランキング・タイムラインはすべてここから毎回集計する。
+ * 行は消さず、書き換えない。承認の取り消しは、元の付与の符号を反転したマイナスの行を足す。
+ * 記録が消えないよう、参照先のユーザー・進捗・付与の行は削除できない（restrict）。
+ */
+export const pointEntries = sqliteTable(
+  "point_entries",
+  {
+    id: text("id").primaryKey(),
+    /** 誰のポイントか */
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    /** 点数。取り消しはマイナス */
+    points: integer("points").notNull(),
+    reason: text("reason", { enum: POINT_ENTRY_REASONS }).notNull(),
+    /** どの進捗の分か。adjustment では null になりうる */
+    progressId: text("progress_id").references(() => progress.id, { onDelete: "restrict" }),
+    /** 取り消した付与の行の ID。reversal の行だけが持つ */
+    reversesEntryId: text("reverses_entry_id").references((): AnySQLiteColumn => pointEntries.id, {
+      onDelete: "restrict",
+    }),
+    /**
+     * 付与した時点のタスク名。あとでタスク名を編集しても履歴の表示を変えないために残す。
+     * adjustment はタスクに結び付かないことがあるので、そのときは空文字を入れる（NULL にすると表示側の分岐が増えるため）
+     */
+    taskTitle: text("task_title").notNull(),
+    /**
+     * 同じ操作の二重記録を防ぐ鍵。付与は grant:<進捗の ID>:<その進捗で何回目の付与か>、
+     * 取り消しは reverse:<取り消す付与の行の ID>
+     */
+    dedupeKey: text("dedupe_key").notNull(),
+    /** 操作した運営。リクエストの本文ではなく、ログイン中の運営から入れる。その人が削除されたら null */
+    createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
+    /** 付与・取り消しの日時（ISO 8601, UTC、ミリ秒付き） */
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("point_entries_dedupe_key_unique").on(table.dedupeKey),
+    // 1 つの付与は 1 回しか取り消せない。付与の行は NULL なので、SQLite では何行あってもよい
+    uniqueIndex("point_entries_reverses_entry_id_unique").on(table.reversesEntryId),
+    // タイムライン（新しい順）と週ごとの集計に使う。続きは created_at と id のカーソルで取るので id も含める
+    index("point_entries_created_at_id_idx").on(table.createdAt, table.id),
+    // その人の合計・獲得履歴に使う。履歴も created_at と id のカーソルで取る
+    index("point_entries_user_id_created_at_id_idx").on(table.userId, table.createdAt, table.id),
+    // タスクを削除できるか（台帳に記録があるか）の判定に使う
+    index("point_entries_progress_id_idx").on(table.progressId),
     check(
-      "progress_completion_fields",
-      sql`(${table.status} = 'completed' and ${table.awardedPoints} is not null and typeof(${table.awardedPoints}) = 'integer' and ${table.awardedPoints} between 1 and 10000 and ${table.completedAt} is not null) or (${table.status} != 'completed' and ${table.awardedPoints} is null and ${table.completedAt} is null and ${table.approvedBy} is null)`,
+      "point_entries_reason_values",
+      sql`${table.reason} in (${sqlStringList(POINT_ENTRY_REASONS)})`,
+    ),
+    check("point_entries_points_integer", sql`typeof(${table.points}) = 'integer'`),
+    // 理由ごとの決まり。行をまたぐ条件（元の付与と同じ人・同じ進捗か）は書けないので、API 側で元の行から値を引く
+    check(
+      "point_entries_reason_fields",
+      sql`(${table.reason} = 'task' and ${table.points} >= 1 and ${table.progressId} is not null and ${table.reversesEntryId} is null) or (${table.reason} = 'reversal' and ${table.points} <= -1 and ${table.progressId} is not null and ${table.reversesEntryId} is not null) or (${table.reason} = 'adjustment' and ${table.points} != 0 and ${table.reversesEntryId} is null)`,
+    ),
+    // タスクに結び付く行は、表示するタスク名を必ず持つ
+    check(
+      "point_entries_task_title",
+      sql`${table.reason} = 'adjustment' or length(${table.taskTitle}) >= 1`,
     ),
   ],
 );
@@ -130,3 +213,4 @@ export const progress = sqliteTable(
 export type UserRow = typeof users.$inferSelect;
 export type TaskRow = typeof tasks.$inferSelect;
 export type ProgressRow = typeof progress.$inferSelect;
+export type PointEntryRow = typeof pointEntries.$inferSelect;

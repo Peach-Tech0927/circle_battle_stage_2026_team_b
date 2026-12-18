@@ -29,6 +29,13 @@
       "when": 1797606650303,
       "tag": "0003_progress",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1797610147255,
+      "tag": "0004_point_entries",
+      "breakpoints": true
     }
   ]
 }

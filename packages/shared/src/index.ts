@@ -40,10 +40,23 @@ export const TASK_STATUSES = ["open", "closed"] as const;
 export const taskStatusSchema = z.enum(TASK_STATUSES, "状態は open か closed を指定してください");
 export type TaskStatus = z.infer<typeof taskStatusSchema>;
 
+/**
+ * タスクの種類。growth は成長、contribution は貢献、real はリアル（値だけ定義し、作成画面では選べない）。
+ * 増やすときはここを変更し、pnpm db:generate を実行する
+ */
+export const TASK_TYPES = ["growth", "contribution", "real"] as const;
+
 /** 進捗の状態。増やすときはここを変更し、pnpm db:generate を実行する */
 export const PROGRESS_STATUSES = ["in_progress", "submitted", "completed", "released"] as const;
 /** 参加を外れた理由。member は本人の辞退、admin は運営の非承認 */
 export const PROGRESS_RELEASED_REASONS = ["member", "admin"] as const;
+
+/**
+ * ポイントの台帳に行を足した理由。task はタスク完了、reversal は承認の取り消し、
+ * adjustment は運営による修正（値だけ定義し、初期は使わない）。
+ * 増やすときはここを変更し、pnpm db:generate を実行する
+ */
+export const POINT_ENTRY_REASONS = ["task", "reversal", "adjustment"] as const;
 
 /** APIで返すタスク1件のデータ */
 export const taskSchema = z.object({

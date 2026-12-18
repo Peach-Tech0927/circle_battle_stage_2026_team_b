@@ -15,7 +15,9 @@ export default defineConfig(async () => {
           // apps/web/wrangler.jsonc と同じ値にする。あちらを変えたら、ここも合わせる
           compatibilityDate: "2026-12-01",
           compatibilityFlags: ["nodejs_compat"],
-          d1Databases: ["DB"],
+          // MIGRATION_DB はテスト専用。マイグレーションを自動では流さず、行が入った状態から 0004 を流すテスト
+          // （test/migration-0004.test.ts）で使う。本番の wrangler.jsonc には足さない
+          d1Databases: ["DB", "MIGRATION_DB"],
           // テストの準備でマイグレーションを流すためだけのバインディング（test/apply-migrations.ts で使う）
           bindings: { TEST_MIGRATIONS: migrations },
         },
