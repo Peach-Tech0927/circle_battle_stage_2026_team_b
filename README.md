@@ -191,6 +191,8 @@ URL は `https://discord.com/api/webhooks/（ID）/（トークン）` の形で
 - 画面のリンクを隠すだけでは守れません。権限の判定は必ず API 側で行います。
 - GitHub のアカウントがあれば誰でもログインしてメンバーになれます。関係のない人は、運営が無効にして外します（「メンバーの無効化」）。
 - GitHub の表示名は、ログインのたびに整えてから保存します（`packages/shared` の `sanitizeProfileName`）。制御文字と、文字の向きを変える制御文字を取り除き、空や見えない文字だけになったら `NULL` にします（画面ではユーザー名を出します）。
+- 本文（JSON）を受け取る API には、`validator("json")` より前に `jsonBodyLimit`（`apps/api/src/body-limit.ts`）を付けます。64KB を超える本文は 413（`{ ok: false, error: "payload_too_large" }`）で断ります（Content-Length で分かるときは、本文を読まずに断ります）。
+- セキュリティヘッダー（Content-Security-Policy など）は、画面と静的ファイルには `apps/web/public/_headers`、`/api` には `apps/api/src/index.ts` の `secureHeaders` で付けます。外から読み込むもの（フォント・画像など）を増やしたら、`_headers` の Content-Security-Policy にも足してください。`_headers` は Cloudflare の静的アセットが読むファイルで、`pnpm dev` では効きません（`pnpm build` のあとの `vite preview` では効きます）。
 
 ### ログイン後の戻り先
 
@@ -208,9 +210,15 @@ URL は `https://discord.com/api/webhooks/（ID）/（トークン）` の形で
 - 無効にすると、その人のセッションをすべて消し、参加中・承認待ちの参加を外れ（`released`、理由は `admin`）にします。定員はその分空きます。獲得済みのポイント（台帳）と、完了した参加の記録は残り、ランキングなどの表示も変わりません。
 - 自分自身は無効にできません。ほかの運営は無効にできます。
 - 有効に戻すと、またログインできます。外れた参加は戻りません。
+- 運営が全員無効になって画面から戻せなくなったときは、DB を直接書き換えて有効に戻します。`apps/web` で次を実行します（`123456` は戻したい人の GitHub の数値 ID。「GitHub ログインの設定」の調べ方を参照）。手元の DB は `--local`、本番の DB は `--remote` を付けます。
+
+  ```sh
+  pnpm exec wrangler d1 execute peachtech-app-db --local --command "UPDATE users SET disabled_at = NULL WHERE github_id = 123456"
+  ```
+
+  `peachtech-app-db` は `apps/web/wrangler.jsonc` の `database_name` です。戻した人は、次のログインから使えます。
+
 - 再ログインしても無効は解けません（ログインで更新するのは GitHub のユーザー名・表示名・アイコンと、`ADMIN_GITHUB_IDS` による運営のフラグだけです）。
-- 本文（JSON）を受け取る API には、`validator("json")` より前に `jsonBodyLimit`（`apps/api/src/body-limit.ts`）を付けます。64KB を超える本文は 413（`{ ok: false, error: "payload_too_large" }`）で断ります（Content-Length で分かるときは、本文を読まずに断ります）。
-- セキュリティヘッダー（Content-Security-Policy など）は、画面と静的ファイルには `apps/web/public/_headers`、`/api` には `apps/api/src/index.ts` の `secureHeaders` で付けます。外から読み込むもの（フォント・画像など）を増やしたら、`_headers` の Content-Security-Policy にも足してください。`_headers` は Cloudflare の静的アセットが読むファイルで、`pnpm dev` では効きません（`pnpm build` のあとの `vite preview` では効きます）。
 
 ## ポイントを読む API
 
@@ -260,7 +268,9 @@ URL は `https://discord.com/api/webhooks/（ID）/（トークン）` の形で
 | `POST /api/admin/members/:userId/enable`  | 解除。無効にした日時を消す                                                                                               |
 
 - 断るときは `{ ok: false, error }` を返します。`error` は、対象がない `not_found`（404）、自分自身を無効にしようとした `cannot_disable_self`（400）、すでに無効な `already_disabled`（409）、無効になっていない人を解除しようとした `not_disabled`（409）です。
-- 自分自身かどうか・すでに無効かどうかは、書き込みの条件（`WHERE`）に入れています。セッションの削除と参加を外すのも「その人が無効になっている」条件付きなので、断られたときは何も消えません。
+- 自分自身かどうか・すでに無効かどうかは、書き込みの条件（`WHERE`）に入れています。セッションの削除と参加を外すのは「その人が無効で、操作した運営本人ではない」ときだけなので、自分自身や存在しない ID を指定して断られたときは何も消えません。
+- すでに無効な人をもう一度無効にすると、409（`already_disabled`）を返しますが、後始末（セッションの削除と参加を外すこと）はもう一度流れます。無効な人に残ったセッションや参加を消すだけなので、害はありません。
+- 参加・判定の依頼・取り下げ・辞退の書き込みにも「本人が有効」を条件に入れています（`apps/api/src/tasks/participation.ts`）。リクエストの途中で無効にされた人は、書き込めずに 401 になります。
 - 無効にした日時（`disabledAt`）は、この運営向けの API だけが返します。メンバー向けの `userSchema`・`publicUserSchema` には入れません。
 
 ## タスクの参加の流れ（メンバーの API）
