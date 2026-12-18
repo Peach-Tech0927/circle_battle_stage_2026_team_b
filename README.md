@@ -144,6 +144,24 @@ ADMIN_GITHUB_IDS=
 - ログイン中のユーザーは、API の中で `c.var.user` から取れます。未ログインなら `null` です。
 - 画面のリンクを隠すだけでは守れません。権限の判定は必ず API 側で行います。
 
+## ポイントを読む API
+
+ポイントは台帳（`point_entries`）から毎回集計して返します。合計や順位は保存していません。どれもログインが必要です。応答の形は `packages/shared/src/index.ts` の zod スキーマ（`rankingResponseSchema` など）にあり、画面からは `apps/web/src/api.ts` の `client` で型付きで呼べます。
+
+| URL                                       | 返すもの                                                                                          |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `GET /api/ranking?period=week`            | 今週のランキング（合計 1 以上の人だけ。同点は同じ順位）と、自分の順位・合計                       |
+| `GET /api/ranking?period=total`           | 累計のランキング。形は今週と同じ                                                                  |
+| `GET /api/ranking/rising`                 | 急上昇（今週の合計 − 先週の合計 が大きい順に 3 人）                                               |
+| `GET /api/timeline?cursor=…`              | 全員の有効な獲得を新しい順に 30 件ずつ                                                            |
+| `GET /api/me/summary`                     | マイページ用。自分の情報・合計と順位・取り組み中のタスク・獲得履歴（取り消しも含む）の 1 ページ目 |
+| `GET /api/me/history?cursor=…`            | 自分の獲得履歴の続き                                                                              |
+| `GET /api/users/:userId`                  | ほかの人のページ用。名前・アイコン・合計と順位・有効な獲得履歴の 1 ページ目だけ                   |
+| `GET /api/users/:userId/history?cursor=…` | ほかの人の獲得履歴の続き                                                                          |
+
+- 週は日本時間の月曜 0:00 から次の月曜 0:00 の手前までです（`apps/api/src/points/week.ts`）。
+- 続きを取るときは、応答の `nextCursor` をそのまま `cursor` に渡します。`nextCursor` が `null` なら続きはありません。
+
 ## コマンド
 
 | コマンド                | すること                                                                                                           |
@@ -219,7 +237,8 @@ const list = await send("GET", "/api/tasks", member.cookie);
 - `loginAsMember()` と `loginAsAdmin()` は、呼ぶたびにユーザーを 1 人作ってログインした状態にし、`cookie`（そのまま Cookie ヘッダーに入れる値）と `user`（作ったユーザーの行）を返します。
 - `sendJson` は `Content-Type: application/json` を自動で付けます。自分で `request` を使って JSON を送るときは、これを忘れると 400 になります。
 - DB を直接見たいときは、`import { env } from "cloudflare:workers"` の `env.DB` を Drizzle に渡します。
-- 進捗や台帳の行は、まだ作る API がないので、`helpers.ts` の `insertProgress`（進捗）、`insertGrant`（付与）、`insertReversal`（取り消し）で DB に直接入れて用意します。
+- 進捗や台帳の行は、まだ作る API がないので、`helpers.ts` の `insertProgress`（進捗）、`insertGrant`（付与）、`insertReversal`（取り消し）で DB に直接入れて用意します。`insertGrant` と `insertReversal` は、最後の引数で `createdAt`（日時）を指定できます。
+- 日時で結果が変わる API（ランキングなど）は、`points-helpers.ts` の `freezeTime` で「いま」を固定して試します。`login()` より先に呼びます（セッションの期限が「いま」から決まるため）。
 - テストの設定は `apps/api/vitest.config.ts` にあります。`apps/web/wrangler.jsonc` の `compatibility_date` などを変えたときは、こちらも合わせます。
 
 ### 画面のテストの書き方
