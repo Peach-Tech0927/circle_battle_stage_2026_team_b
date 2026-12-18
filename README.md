@@ -83,6 +83,7 @@ ADMIN_GITHUB_IDS=
 書き換えたら `pnpm dev` を起動し直してください。
 
 - 自分の数値 ID は、`https://api.github.com/users/（自分のユーザー名）` を開いて `"id"` を見ると分かります。
+- `ADMIN_GITHUB_IDS` の値は、半角の数字だけのものを読みます。`1e3` や `0x10` のような値は無視されます。
 - `ADMIN_GITHUB_IDS` に書いた人は、次にログインしたときに運営になります。一度運営になった人は、ここから消しても運営のままです。運営から外すときは、ここから ID を消したうえで、DB の `users.is_admin` を 0 にします（ここに残っていると、次のログインでまた運営になります）。
 - OAuth App のコールバック URL は `http://localhost:5173/api/auth/callback` です。
 
@@ -94,8 +95,7 @@ ADMIN_GITHUB_IDS=
 2. 「GitHub でログイン」を押す
 3. GitHub の画面に移るので、「Authorize」を押す（GitHub にログインしていなければ、先にログインを求められる）
 4. ホームに戻り、「ようこそ、◯◯ さん。」と表示されれば成功
-5. 「接続を確認する」を押して回数が表示されれば、画面・API・DB がつながっている
-6. 右上の「ログアウト」を押すと、ログインページに戻る
+5. 右上の「ログアウト」を押すと、ログインページに戻る
 
 `ADMIN_GITHUB_IDS` に自分の ID を書いた人は、ホームの「権限」が「運営」になり、右上に「運営画面へ」が出ます。
 
@@ -183,6 +183,8 @@ URL は `https://discord.com/api/webhooks/（ID）/（トークン）` の形で
 - ログインが必要な API には `requireUser` を付けます（`apps/api/src/auth/session.ts`）。
 - ログイン中のユーザーは、API の中で `c.var.user` から取れます。未ログインなら `null` です。
 - 画面のリンクを隠すだけでは守れません。権限の判定は必ず API 側で行います。
+- 本文（JSON）を受け取る API には、`validator("json")` より前に `jsonBodyLimit`（`apps/api/src/body-limit.ts`）を付けます。64KB を超える本文は 413（`{ ok: false, error: "payload_too_large" }`）で断ります（Content-Length で分かるときは、本文を読まずに断ります）。
+- セキュリティヘッダー（Content-Security-Policy など）は、画面と静的ファイルには `apps/web/public/_headers`、`/api` には `apps/api/src/index.ts` の `secureHeaders` で付けます。外から読み込むもの（フォント・画像など）を増やしたら、`_headers` の Content-Security-Policy にも足してください。`_headers` は Cloudflare の静的アセットが読むファイルで、`pnpm dev` では効きません（`pnpm build` のあとの `vite preview` では効きます）。
 
 ## ポイントを読む API
 
@@ -234,7 +236,8 @@ URL は `https://discord.com/api/webhooks/（ID）/（トークン）` の形で
 | 判定の依頼を取り下げる | `DELETE /api/tasks/:taskId/participation/submission` | 承認待ち                           | 自分の進捗（`in_progress`）      |
 | 辞退する               | `DELETE /api/tasks/:taskId/participation`            | 参加中・承認待ち                   | 自分の進捗（`released`・本人）   |
 
-- 一覧・詳細は `packages/shared` の `memberTaskSchema` の形で返します。タスクの項目に加えて、参加人数 `participantCount`（参加中・承認待ち・完了の合計）、募集の状態 `recruitmentStatus`（`open` / `closed`）とその理由 `closedReasons`（`manual` 手動で終了 / `deadline_passed` 締め切りを過ぎた / `capacity_reached` 満員）、自分の外れていない進捗 `myProgress`（参加の API が返すのと同じ形。外れたあと・未参加なら `null`）、作成者 `creator` が入ります。
+- 一覧・詳細は `packages/shared` の `memberTaskSchema` の形で返します。タスクの項目に加えて、参加人数 `participantCount`（参加中・承認待ち・完了の合計）、募集の状態 `recruitmentStatus`（`open` / `closed`）とその理由 `closedReasons`（`manual` 手動で終了 / `deadline_passed` 締め切りを過ぎた / `capacity_reached` 満員）、自分の外れていない進捗 `myProgress`（参加の API が返すのと同じ形。外れたあと・未参加なら `null`）が入ります。
+- タスクを作るのは運営だけなので、一覧・詳細は作成者（`createdBy`）を返しません。返すと誰が運営か分かってしまうためです（#28 の 6 節）。作成者は運営向けの作成・編集 API（`taskSchema`）だけが返します。
 - 参加などの操作の応答は自分の進捗（`myProgressSchema`）だけです。画面は、成功したら詳細を読み直して参加人数や募集の状態を更新します。
 - 募集中かどうかは、一覧・詳細も参加の API も `closedReasonsOf`（`apps/api/src/tasks/recruitment.ts`）で決めます。参加の SQL の条件（`participation.ts`）と食い違わないことは `apps/api/test/member-tasks.test.ts` で確かめています。片方を変えたら、もう片方も合わせます。
 - 募集終了・締め切り・満員で止まるのは新しい参加だけです。参加済みの人の判定依頼・取り下げ・辞退は続けられます。
@@ -336,6 +339,7 @@ const list = await send("GET", "/api/tasks", member.cookie);
 apps/web/         画面（React + Vite + Tailwind CSS）。Worker の設定（wrangler.jsonc）もここ
   src/pages/        ページ
   src/components/   ボタンなどの部品
+  public/_headers   画面と静的ファイルに付けるセキュリティヘッダー（CSP など）
 apps/api/         API（Hono）と DB の定義（Drizzle）
 packages/shared/  画面と API で共有する型・zod スキーマ・定数
 firmware/         BLE デバイスのファームウェア（中身はこれから）
@@ -368,7 +372,7 @@ SELECT * FROM users;
 | `tasks`         | 作成されたタスクとその詳細。`type` は種類（`growth` 成長 / `contribution` 貢献 / `real` リアル） |
 | `progress`      | タスクへの参加の記録。参加で 1 行増え、辞退・非承認のあとも残る                                  |
 | `point_entries` | ポイントの台帳。承認で 1 行増え、承認を取り消すとマイナスの行が 1 行増える。行は消さない         |
-| `health_checks` | 「接続を確認する」を押した記録。確認用                                                           |
+| `health_checks` | 雛形の確認用に使っていたテーブル。いまはどこからも使っていない（別の変更で消す）                 |
 | `d1_migrations` | 適用済みのマイグレーションの記録。自動で作られるので触らない                                     |
 
 `users` の主な列:
@@ -416,7 +420,7 @@ SELECT * FROM users;
 
 - Cloudflare に本番用の D1 を作り、`apps/web/wrangler.jsonc` の `database_id` をその ID に置き換える
 - 本番の D1 にマイグレーションを適用する（ローカル用の `pnpm db:migrate:local` では本番には反映されない）
-- 確認用の `POST /api/health` と `health_checks` テーブルを消す（誰でも DB に書き込めるため）
+- 使っていない `health_checks` テーブルを消す（誰でも DB に書き込めた確認用の `/api/health` は消してある）
 - 本番用の OAuth App を作り、`GITHUB_CLIENT_ID`・`GITHUB_CLIENT_SECRET`・`ADMIN_GITHUB_IDS` を Cloudflare に登録する
 - Discord 通知を使うなら、`DISCORD_MEMBER_WEBHOOK_URL`・`DISCORD_ADMIN_WEBHOOK_URL` を `wrangler secret put` で登録する（「Discord 通知の設定」）
 

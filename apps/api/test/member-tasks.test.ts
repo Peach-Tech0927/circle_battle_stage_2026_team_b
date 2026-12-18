@@ -138,16 +138,30 @@ describe("一覧・詳細に足した項目", () => {
     });
   });
 
-  test("作成者は ID・表示名・GitHub ユーザー名・アイコンだけを返す（運営かどうかは返さない）", async () => {
+  // タスクを作るのは運営だけなので、作成者が分かると誰が運営か分かってしまう（#28 の 6 節）。
+  // 型の上では消えていても値が残っていないか、パースする前の生の応答で確かめる
+  test("一覧・詳細は作成者（createdBy・creator）を返さない", async () => {
     const { task, creator } = await insertTask();
     const member = await loginAsMember();
 
-    expect((await detail(task.id, member)).creator).toEqual({
-      id: creator.user.id,
-      name: null,
-      githubUsername: creator.user.githubUsername,
-      avatarUrl: null,
-    });
+    const detailRes = await send("GET", `/api/tasks/${task.id}`, member.cookie);
+    expect(detailRes.status).toBe(200);
+    const detailText = await detailRes.text();
+    const listRes = await send("GET", "/api/tasks", member.cookie);
+    expect(listRes.status).toBe(200);
+    const list = (await listRes.json()) as Record<string, unknown>[];
+    const item = list.find((t) => t.id === task.id);
+
+    for (const body of [JSON.parse(detailText) as Record<string, unknown>, item]) {
+      expect(body).toBeDefined();
+      expect(body).not.toHaveProperty("createdBy");
+      expect(body).not.toHaveProperty("creator");
+    }
+    // 別の名前の項目にも、作成者の ID や GitHub のユーザー名が混ざっていない
+    for (const text of [detailText, JSON.stringify(item)]) {
+      expect(text).not.toContain(creator.user.id);
+      expect(text).not.toContain(creator.user.githubUsername);
+    }
   });
 
   test("一覧は新しいタスクから並ぶ", async () => {
@@ -161,12 +175,6 @@ describe("一覧・詳細に足した項目", () => {
 
   test("未ログインは 401", async () => {
     expect((await send("GET", "/api/tasks")).status).toBe(401);
-  });
-
-  test("作成者がいなければ creator は null", async () => {
-    const { task } = await insertTask({ createdBy: null });
-    const member = await loginAsMember();
-    expect((await detail(task.id, member)).creator).toBeNull();
   });
 });
 

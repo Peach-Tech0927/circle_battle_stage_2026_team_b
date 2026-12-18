@@ -1,21 +1,14 @@
 import { z } from "zod";
 
+// zod は、速く検証するために new Function が使えるかを試す。画面の CSP（apps/web/public/_headers）は
+// eval を許していないので、試すたびにブラウザが CSP 違反として報告する。試さずに eval なしで検証させる
+z.config({ jitless: true });
+
 /**
  * 画面に出すアプリ名。変えるときはここだけ直す。
  * （Cloudflare 側のリソース名やパッケージ名には使っていない）
  */
 export const APP_NAME = "PeachTech App";
-
-/** GET / POST /api/health の応答。画面・API・DB がつながっているかの確認用 */
-export const healthResponseSchema = z.object({
-  ok: z.literal(true),
-  /** これまでに確認した回数（POST のたびに D1 に 1 行記録している） */
-  count: z.number().int().nonnegative(),
-  /** 今回の確認時刻（ISO 8601, UTC） */
-  checkedAt: z.string(),
-});
-
-export type HealthResponse = z.infer<typeof healthResponseSchema>;
 
 /** 画面に渡してよいユーザー情報 */
 export const userSchema = z.object({
@@ -133,13 +126,19 @@ export const myProgressSchema = z.object({
 });
 export type MyProgress = z.infer<typeof myProgressSchema>;
 
-/** APIで返すタスク1件のデータ */
-export const taskSchema = z.object({
+/**
+ * 運営の作成・編集 API（/api/admin/tasks）が返すタスク 1 件。作成者の ID（createdBy）を含む。
+ * メンバー向けの API には memberTaskSchema を使う（作成者を返さない）
+ */
+/**
+ * メンバーにも運営にも返してよいタスクの項目。運営だけに返す項目（createdBy など）はここに足さない。
+ * taskSchema から omit せず土台を分けるのは、運営向けに項目が増えてもメンバー向けへ自動で混ざらないようにするため
+ */
+const taskBaseSchema = z.object({
   id: z.string(),
   title: z.string(),
   description: z.string(),
   rewardPoints: z.number().int(),
-  createdBy: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
   status: taskStatusSchema,
@@ -148,15 +147,14 @@ export const taskSchema = z.object({
   type: taskTypeSchema,
 });
 
-/** 一覧APIは、タスクの配列を返す */
-export const taskListSchema = z.array(taskSchema);
+export const taskSchema = taskBaseSchema.extend({
+  createdBy: z.string().nullable(),
+});
 
 export type Task = z.infer<typeof taskSchema>;
 
-export type TaskList = z.infer<typeof taskListSchema>;
-
 /**
- * ほかの人に見せてよいユーザー情報。運営かどうか（isAdmin）は含めない（#28 の 6 節）。タスクの作成者にも使う。
+ * ほかの人に見せてよいユーザー情報。運営かどうか（isAdmin）は含めない（#28 の 6 節）。
  * userSchema から pick せず別に書くのは、userSchema に項目が増えてもここへ自動で混ざらないようにするため
  */
 export const publicUserSchema = z.object({
@@ -172,9 +170,11 @@ export const closedReasonSchema = z.enum(CLOSED_REASONS);
 
 /**
  * メンバー向けの一覧・詳細（GET /api/tasks、GET /api/tasks/:taskId）が返すタスク 1 件。
- * 運営の作成・編集 API は taskSchema の形のまま返すので、別のスキーマにしている
+ * タスクを作るのは運営だけなので、作成者（createdBy）を返すと誰が運営か分かってしまう。
+ * #28 の 6 節（ほかの人が運営かどうかを API は返さない）に合わせ、作成者は含めない。
+ * 運営の作成・編集 API は taskSchema の形（createdBy あり）で返す
  */
-export const memberTaskSchema = taskSchema.extend({
+export const memberTaskSchema = taskBaseSchema.extend({
   /** 外れた人（released）を除く参加者の数。参加中・承認待ち・完了の合計で、定員もこれで数える */
   participantCount: z.number().int().nonnegative(),
   /** closedReasons が空なら open、1 件以上なら closed */
@@ -187,8 +187,6 @@ export const memberTaskSchema = taskSchema.extend({
   myProgress: myProgressSchema
     .extend({ status: z.enum(["in_progress", "submitted", "completed"]) })
     .nullable(),
-  /** 作成者。作成者が削除されていれば null */
-  creator: publicUserSchema.nullable(),
 });
 export const memberTaskListSchema = z.array(memberTaskSchema);
 export type MemberTask = z.infer<typeof memberTaskSchema>;
