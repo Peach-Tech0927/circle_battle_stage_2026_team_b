@@ -133,6 +133,11 @@ async function fetchDetail(taskId: string): Promise<Load> {
 
 export function TaskDetailPage() {
   const { taskId = "" } = useParams();
+  // タスクが変わったら中身を作り直し、前のタスクの表示・結果・確認・実行中の状態を持ち越さない
+  return <TaskDetail key={taskId} taskId={taskId} />;
+}
+
+function TaskDetail({ taskId }: { taskId: string }) {
   const me = useMe();
   const [load, setLoad] = useState<Load>({ state: "loading" });
   /** 実行中の操作。押せないようにし、二重に送らない */
@@ -147,6 +152,18 @@ export function TaskDetailPage() {
   const generation = useRef(0);
   /** 操作の実行中か。state は次の描画まで変わらないので、続けて押されたときの判定にはこちらを使う */
   const runningRef = useRef(false);
+  /**
+   * この画面がまだ表示されているか。別のタスクへ移ると作り直されるので、前の画面で走っていた操作の応答が
+   * あとから届いても、読み直しや結果の表示をしないために使う
+   */
+  const aliveRef = useRef<{ current: boolean }>({ current: true });
+  useEffect(() => {
+    const alive = { current: true };
+    aliveRef.current = alive;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
 
   /** 詳細を読み直す。表示中の内容は、読み終わるまでそのまま残す。最後に始めた読み込みの結果だけを使う */
   const reload = useCallback(async () => {
@@ -181,7 +198,10 @@ export function TaskDetailPage() {
     const texts = actionTexts[action];
     const failed = texts.failed;
     try {
+      const alive = aliveRef.current;
       const res = await callAction(action, taskId);
+      // 応答を待つあいだに画面を離れていたら、何もしない
+      if (!alive.current) return;
       if (res.ok) {
         // 成長タスクは「挑戦する」なので、結果の言葉もそろえる
         const growthJoin =

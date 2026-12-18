@@ -1,5 +1,5 @@
 import type { MemberTask } from "@app/shared";
-import { screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import { type Handler, deferred, me, renderApp } from "../../test/fake-api";
@@ -362,6 +362,62 @@ describe("操作", () => {
     expect(await screen.findByText("参加しました")).toBeTruthy();
     expect(callsOf(fetchMock).filter((call) => call.startsWith("POST"))).toEqual([
       "POST /api/tasks/t1/participation",
+    ]);
+  });
+});
+
+describe("別のタスクへの移動", () => {
+  const taskB = memberTask({ id: "t2", title: "紹介文を書く" });
+
+  test("同じ詳細の画面で A → B に移ると、B の読み込み中は A の内容とボタンが出ない", async () => {
+    const pendingB = deferred<Response>();
+    mockApiInOrder({
+      "GET /api/tasks/t1": [ok(memberTask())],
+      "GET /api/tasks/t2": [() => pendingB.promise],
+    });
+    const { navigate } = renderApp("/tasks/t1");
+    await screen.findByRole("heading", { level: 1, name: "部室の掃除" });
+
+    act(() => {
+      void navigate("/tasks/t2");
+    });
+
+    expect(await screen.findByText("読み込み中…")).toBeTruthy();
+    expect(screen.queryByRole("heading", { level: 1, name: "部室の掃除" })).toBeNull();
+    expect(button("やります")).toBeNull();
+
+    pendingB.resolve(Response.json(taskB));
+    expect(await screen.findByRole("heading", { level: 1, name: "紹介文を書く" })).toBeTruthy();
+  });
+
+  test("移動後に A の操作の応答が届いても、B の表示は変わらず、A の成功メッセージも出ない", async () => {
+    const pendingSubmit = deferred<Response>();
+    const fetchMock = mockApiInOrder({
+      "GET /api/tasks/t1": [ok(memberTask({ participantCount: 1, myProgress: inProgress }))],
+      "POST /api/tasks/t1/participation/submission": [() => pendingSubmit.promise],
+      "GET /api/tasks/t2": [ok(taskB)],
+    });
+    const { navigate } = renderApp("/tasks/t1");
+    await userEvent.click(await screen.findByRole("button", { name: "判定をお願いする" }));
+
+    act(() => {
+      void navigate("/tasks/t2");
+    });
+    await screen.findByRole("heading", { level: 1, name: "紹介文を書く" });
+
+    // A の判定依頼の応答が、移動のあとに届く
+    pendingSubmit.resolve(Response.json(myProgress("submitted")));
+    await pendingSubmit.promise;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(screen.getByRole("heading", { level: 1, name: "紹介文を書く" })).toBeTruthy();
+    expect(screen.queryByText("判定をお願いしました")).toBeNull();
+    expect(button("やります")).not.toBeNull();
+    // A の詳細を読み直しにいかない
+    expect(callsOf(fetchMock)).toEqual([
+      "GET /api/tasks/t1",
+      "POST /api/tasks/t1/participation/submission",
+      "GET /api/tasks/t2",
     ]);
   });
 });
