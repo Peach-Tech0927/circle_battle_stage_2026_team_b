@@ -20,16 +20,6 @@ import {
 const sqlStringList = (values: readonly string[]) =>
   sql.raw(values.map((v) => `'${v}'`).join(", "));
 
-/**
- * 雛形で画面・API・DB のつながりを確かめるのに使っていたテーブル。
- * 確認用の API（/api/health）は消したので、いまはどこからも使っていない。テーブルは別の変更で消す。
- */
-export const healthChecks = sqliteTable("health_checks", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  /** 確認時刻（ISO 8601, UTC） */
-  checkedAt: text("checked_at").notNull(),
-});
-
 /** ログインしたことのある人。全員がメンバーで、一部の人だけ運営の権限も持つ */
 export const users = sqliteTable("users", {
   id: text("id").primaryKey(),
@@ -42,6 +32,12 @@ export const users = sqliteTable("users", {
   avatarUrl: text("avatar_url"),
   /** 運営かどうか。運営でもメンバーとして普通にタスクに取り組める */
   isAdmin: integer("is_admin", { mode: "boolean" }).notNull().default(false),
+  /**
+   * 運営が無効にした日時（ISO 8601, UTC）。有効な人は null。
+   * 無効な人はログインできず、持っているセッションも使えない（auth/session.ts の loadUser）。
+   * 獲得したポイント（台帳）や過去の参加の記録は残す
+   */
+  disabledAt: text("disabled_at"),
   /** ISO 8601, UTC */
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),

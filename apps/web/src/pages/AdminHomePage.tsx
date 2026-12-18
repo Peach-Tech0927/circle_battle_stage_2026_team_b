@@ -23,6 +23,15 @@ export function AdminHomePage() {
         <p>メンバーが取り組むタスクを作成します。</p>
         <ButtonLink to="/admin/tasks/new">タスクを作成する</ButtonLink>
       </Card>
+
+      <Card title="メンバー">
+        <p>
+          ログインしたことのある人の一覧です。関係のない人がログインしていたら、ここから無効にできます。
+        </p>
+        <ButtonLink to="/admin/members" variant="outline">
+          メンバーを見る
+        </ButtonLink>
+      </Card>
     </>
   );
 }

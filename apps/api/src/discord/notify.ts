@@ -1,3 +1,4 @@
+import { sanitizeProfileName } from "@app/shared";
 // Discord の Webhook への通知（#28 の 7 節）。
 // 通知は抜けることがある補助の機能として扱う。送りっぱなしで再送せず、失敗しても例外を外に出さない。
 // Webhook の URL はそれ自体が秘密（知っていれば誰でも投稿できる）なので、ログにも例外にも出さない。
@@ -71,9 +72,12 @@ function clampContent(content: string): string {
   return `${content.slice(0, end)}…`;
 }
 
-/** 表示名。名前が空なら GitHub のユーザー名にする */
+/**
+ * 表示名。画面の displayName と同じく sanitizeProfileName（@app/shared）で整え、
+ * 空や見えない文字だけ（整える前に保存された名前も含む）なら GitHub のユーザー名にする
+ */
 export function displayName(name: string | null | undefined, githubUsername: string): string {
-  return name && name.trim() !== "" ? name : githubUsername;
+  return sanitizeProfileName(name) ?? githubUsername;
 }
 
 export type MemberNotice = {

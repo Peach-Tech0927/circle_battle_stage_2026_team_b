@@ -13,12 +13,16 @@ import { closedReasonsOf } from "./recruitment";
 // どの操作も「いまの状態がこれなら変える」という条件付きの 1 文で書き込む。
 // 同時に押されて 1 行も変わらなかったときは成功にせず、なぜ変わらなかったかを 409 で返す。
 // ポイントは運営の承認でだけ付く（#28）ので、ここでは台帳に触らない。
+// どの書き込みにも「その人が有効（users.disabled_at IS NULL）」を条件に入れる。無効化は loadUser で弾くが、
+// loadUser を通った直後に運営が無効にしたリクエストが、そのあと書き込めないようにするため。
 //
 // 外れた人（released）を除くと、同じ人・同じタスクの進捗は 1 行まで（索引 progress_active_task_user_unique）。
 // なので「本人の進捗」は task_id と user_id で 1 行に決まる。
 
 /** 操作がうまくいかなかった理由。route でそのまま HTTP の応答にする */
 export type ParticipationError =
+  /** 操作した本人が、運営に無効にされている（リクエストの途中で無効にされた）。ログインしていない扱いにする */
+  | { error: "unauthorized" }
   /** タスクがない */
   | { error: "not_found" }
   /** すでに参加中か承認待ち */
@@ -55,6 +59,10 @@ function toMyProgress(row: ProgressDbRow): MyProgress {
   };
 }
 
+/** その人が有効（運営に無効にされていない）か。?n はユーザーの ID の番号 */
+const userIsActive = (n: number) =>
+  `EXISTS (SELECT 1 FROM users u WHERE u.id = ?${n} AND u.disabled_at IS NULL)`;
+
 /** 外れた人を除く参加者の数（参加中・承認待ち・完了の合計）を数える SQL。定員はこれで数える */
 const ACTIVE = "status != 'released'";
 
@@ -63,7 +71,10 @@ function rowsOf(results: readonly { results: unknown[] }[], n: number): unknown[
   return results[n]?.results ?? [];
 }
 
-/** 失敗の理由を調べるための読み取り。書き込みと同じ batch（＝同じトランザクション）で流し、書き込みの直後の状態を読む */
+/**
+ * 失敗の理由を調べるための読み取り。書き込みと同じ batch（＝同じトランザクション）で流し、書き込みの直後の状態を読む。
+ * 順に、タスクの状態、本人の外れていない進捗、本人が有効か
+ */
 function diagnose(db: D1Database, taskId: string, userId: string) {
   return [
     db
@@ -76,7 +87,13 @@ function diagnose(db: D1Database, taskId: string, userId: string) {
     db
       .prepare(`SELECT status FROM progress WHERE task_id = ?1 AND user_id = ?2 AND ${ACTIVE}`)
       .bind(taskId, userId),
+    db.prepare(`SELECT ${userIsActive(1)} AS active`).bind(userId),
   ] as const;
+}
+
+/** diagnose の 3 つ目（本人が有効か）の結果。書き込みの batch の 4 文目にあたる */
+function isActive(results: readonly { results: unknown[] }[]): boolean {
+  return (rowsOf(results, 3)[0] as { active: number } | undefined)?.active === 1;
 }
 
 type TaskState = {
@@ -108,6 +125,7 @@ export async function join(
              OR (SELECT count(*) FROM progress p WHERE p.task_id = t.id AND p.${ACTIVE}) < t.capacity)
            AND NOT EXISTS (
              SELECT 1 FROM progress p WHERE p.task_id = t.id AND p.user_id = ?2 AND p.${ACTIVE})
+           AND ${userIsActive(2)}
          RETURNING *`,
       )
       .bind(crypto.randomUUID(), userId, now, taskId),
@@ -117,6 +135,7 @@ export async function join(
   const row = rowsOf(results, 0)[0] as ProgressDbRow | undefined;
   if (row) return { ok: true, progress: toMyProgress(row) };
 
+  if (!isActive(results)) return { error: "unauthorized" };
   const task = rowsOf(results, 1)[0] as TaskState | undefined;
   if (!task) return { error: "not_found" };
   // 参加済みなら、募集の状態より先にそれを伝える（満員のタスクに参加済みの人が押した場合など）
@@ -150,7 +169,7 @@ export async function transition(
     db
       .prepare(
         `UPDATE progress SET status = ?1, released_reason = ?2, updated_at = ?3
-         WHERE task_id = ?4 AND user_id = ?5 AND status IN (${fromList})
+         WHERE task_id = ?4 AND user_id = ?5 AND status IN (${fromList}) AND ${userIsActive(5)}
          RETURNING *`,
       )
       .bind(to.status, to.releasedReason, now, taskId, userId, ...from),
@@ -160,6 +179,7 @@ export async function transition(
   const row = rowsOf(results, 0)[0] as ProgressDbRow | undefined;
   if (row) return { ok: true, progress: toMyProgress(row) };
 
+  if (!isActive(results)) return { error: "unauthorized" };
   if (rowsOf(results, 1).length === 0) return { error: "not_found" };
   const current = (rowsOf(results, 2)[0] as { status: ProgressStatus } | undefined)?.status;
   if (!current) return { error: "not_participating" };

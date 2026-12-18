@@ -61,7 +61,11 @@ export async function endSession(c: Context<AppEnv>): Promise<void> {
   deleteCookie(c, SESSION_COOKIE, { path: "/", secure: isSecure(c) });
 }
 
-/** Cookie からログイン中のユーザーを調べて c.var.user に入れる。未ログインなら null */
+/**
+ * Cookie からログイン中のユーザーを調べて c.var.user に入れる。未ログインなら null。
+ * 運営が無効にした人（disabled_at がある人）も null にする。無効化はここで弾くのが本体で、
+ * 無効化のときにセッションを消すのは後始末（ログインと無効化が同時に走って、セッションが残っても使えない）
+ */
 export const loadUser = createMiddleware<AppEnv>(async (c, next) => {
   c.set("user", null);
   const token = getCookie(c, SESSION_COOKIE);
@@ -71,7 +75,9 @@ export const loadUser = createMiddleware<AppEnv>(async (c, next) => {
       .from(sessions)
       .innerJoin(users, eq(users.id, sessions.userId))
       .where(eq(sessions.id, await sha256Hex(token)));
-    if (row && row.expiresAt > nowSeconds()) c.set("user", row.user);
+    if (row && row.expiresAt > nowSeconds() && row.user.disabledAt === null) {
+      c.set("user", row.user);
+    }
   }
   await next();
 });

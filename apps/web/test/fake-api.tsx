@@ -1,6 +1,12 @@
 import type { PublicUser, User } from "@app/shared";
 import { render } from "@testing-library/react";
-import { MemoryRouter, type NavigateFunction, useNavigate } from "react-router";
+import {
+  type Location,
+  MemoryRouter,
+  type NavigateFunction,
+  useLocation,
+  useNavigate,
+} from "react-router";
 import { vi } from "vitest";
 import { App } from "../src/App";
 import { AuthProvider } from "../src/auth";
@@ -59,21 +65,37 @@ function CaptureNavigate({ onReady }: { onReady: (navigate: NavigateFunction) =>
   return null;
 }
 
+/** いまの場所（パス・クエリ・#）を、テストから見られるよう外へ渡す */
+function CaptureLocation({ onChange }: { onChange: (location: Location) => void }) {
+  onChange(useLocation());
+  return null;
+}
+
 /**
  * ログイン済みの状態で、アプリ全体を指定した URL から表示する（ルートの登録も一緒に確かめる）。
- * 返す navigate で、表示したまま別の URL へ移れる（移ったあとの表示は findBy で待つ）
+ * 返す navigate で、表示したまま別の URL へ移れる（移ったあとの表示は findBy で待つ）。
+ * location() は、いまの場所を「パス + クエリ + #」の文字列で返す
  */
 export function renderApp(path: string) {
   let navigate: NavigateFunction = () => {};
+  let current: Location | null = null;
   const result = render(
     <MemoryRouter initialEntries={[path]}>
       <CaptureNavigate onReady={(n) => (navigate = n)} />
+      <CaptureLocation onChange={(l) => (current = l)} />
       <AuthProvider>
         <App />
       </AuthProvider>
     </MemoryRouter>,
   );
-  return { ...result, navigate: (to: string) => navigate(to) };
+  return {
+    ...result,
+    navigate: (to: string) => navigate(to),
+    location: () => {
+      const l = current as Location | null;
+      return l ? l.pathname + l.search + l.hash : "";
+    },
+  };
 }
 
 /** 応答を止めておき、あとで返せる Promise を作る（応答待ちのあいだの操作を試すため） */

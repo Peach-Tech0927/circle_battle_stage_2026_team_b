@@ -3,6 +3,7 @@ import {
   closesAtPastIssues,
   createTaskSchema,
   memberTaskSchema,
+  sanitizeProfileName,
   taskTextLength,
   updateTaskSchema,
 } from "./index";
@@ -361,5 +362,52 @@ describe("taskTextLength", () => {
     ["\\r\\n は 1 文字", "あ\r\nい", 3],
   ])("%s", (_, value, expected) => {
     expect(taskTextLength(value)).toBe(expected);
+  });
+});
+
+describe("sanitizeProfileName", () => {
+  test("ふつうの名前はそのまま。前後の空白は取る", () => {
+    expect(sanitizeProfileName("桃 太郎")).toBe("桃 太郎");
+    expect(sanitizeProfileName("  Momo Taro \u3000")).toBe("Momo Taro");
+  });
+
+  test("制御文字・双方向制御文字を取り除く", () => {
+    expect(sanitizeProfileName("\u202Eevil\u202C")).toBe("evil");
+    expect(sanitizeProfileName("桃\u2067太\u2069郎\u200E\u200F\u061C")).toBe("桃太郎");
+    expect(sanitizeProfileName("a\u0000b\u0007c\u007fd\u0085e")).toBe("abcde");
+    expect(sanitizeProfileName("桃\n太\t郎\r")).toBe("桃太郎");
+    expect(sanitizeProfileName("\u202A\u202B\u202C\u202D\u2066\u2068 桃 ")).toBe("桃");
+  });
+
+  test("空・空白だけ・見えない文字だけ・取り除いたら何も残らないなら null", () => {
+    for (const name of [
+      "",
+      "   ",
+      "\u3000",
+      "\u200b",
+      "\u200b\u200d\ufeff",
+      "\u202E\u202C",
+      "\n\t",
+      "\u2800",
+    ]) {
+      expect(sanitizeProfileName(name), JSON.stringify(name)).toBeNull();
+    }
+  });
+
+  test("単独サロゲートは取り除き、それしかなければ null", () => {
+    expect(sanitizeProfileName("桃\uD800太\uDFFF郎")).toBe("桃太郎");
+    expect(sanitizeProfileName("\uD83D")).toBeNull();
+    expect(sanitizeProfileName(" \uDC00 ")).toBeNull();
+    // ペアになったサロゲート（絵文字）は残す
+    expect(sanitizeProfileName("桃\uD83C\uDF51")).toBe("桃\u{1F351}");
+  });
+
+  test("null・undefined は null", () => {
+    expect(sanitizeProfileName(null)).toBeNull();
+    expect(sanitizeProfileName(undefined)).toBeNull();
+  });
+
+  test("絵文字（ZWJ でつないだものも）は残す", () => {
+    expect(sanitizeProfileName(`桃${FAMILY}`)).toBe(`桃${FAMILY}`);
   });
 });

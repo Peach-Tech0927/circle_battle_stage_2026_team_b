@@ -1,4 +1,4 @@
-import type { MeResponse } from "@app/shared";
+import { type MeResponse, safeNextPath, sanitizeProfileName } from "@app/shared";
 import { drizzle } from "drizzle-orm/d1";
 import { type Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
@@ -7,19 +7,62 @@ import type { AppEnv } from "../env";
 import { pkceChallenge, randomToken, safeEqual } from "./crypto";
 import { endSession, isSecure, startSession } from "./session";
 
+// GitHub でのログイン（OAuth + PKCE）。流れ:
+//   1. GET /api/auth/login    … state と PKCE の verifier を Cookie に入れ、GitHub の同意画面へ送る。
+//                                ?next= があれば、検証してから別の Cookie に入れる（ログインのあとに戻る先）
+//   2. GET /api/auth/callback … state を確かめ、GitHub のユーザー情報を取り、users に保存する。
+//                                無効な人はセッションを作らずにログインページへ戻す。
+//                                成功したらセッションを作り、戻り先（検証し直したもの）か / へ移す
+// 失敗はどれも /login?login_error=<理由> へ戻す。理由の文は画面（apps/web/src/pages/LoginPage.tsx）で決める。
+
 /** GitHub との通信を待つ上限 */
 const GITHUB_TIMEOUT_MS = 10_000;
 
-/** ログインの途中だけ使う Cookie。state と PKCE の verifier を入れる */
-const TX_COOKIE = "oauth_tx";
+/** ログインの途中だけ使う Cookie の共通の設定。/api/auth の中でしか送らせない */
 const TX_PATH = "/api/auth";
 const TX_SECONDS = 60 * 10;
+
+/** state と PKCE の verifier を "<state>.<verifier>" の形で入れる Cookie */
+const TX_COOKIE = "oauth_tx";
+/**
+ * ログインのあとに戻る先を入れる Cookie。TX_COOKIE とは分ける（あちらは "." で区切って読むので、値を足すと壊れる）。
+ * GitHub に渡す redirect_uri や state には入れない
+ */
+const NEXT_COOKIE = "oauth_next";
+
+/** ログイン画面に返すエラーの理由。画面の LoginPage.tsx の文と対応させる */
+type LoginError =
+  | "not_configured"
+  | "denied"
+  | "invalid_state"
+  | "github_failed"
+  | "server_error"
+  | "disabled";
 
 /** GitHub の API が返すユーザー情報（項目名は GitHub のもの。login がユーザー名） */
 type GitHubUser = { id: number; login: string; name: string | null; avatar_url: string | null };
 
 function callbackUrl(requestUrl: string): string {
   return `${new URL(requestUrl).origin}/api/auth/callback`;
+}
+
+function loginErrorRedirect(c: Context<AppEnv>, error: LoginError) {
+  return c.redirect(`/login?login_error=${error}`);
+}
+
+/** ログインの途中だけ使う Cookie を入れる。HttpOnly・SameSite=Lax・https なら Secure（セッションの Cookie と同じ） */
+function setTxCookie(c: Context<AppEnv>, name: string, value: string) {
+  setCookie(c, name, value, {
+    httpOnly: true,
+    secure: isSecure(c),
+    sameSite: "Lax",
+    path: TX_PATH,
+    maxAge: TX_SECONDS,
+  });
+}
+
+function deleteTxCookie(c: Context<AppEnv>, name: string) {
+  deleteCookie(c, name, { path: TX_PATH, secure: isSecure(c) });
 }
 
 /**
@@ -86,26 +129,59 @@ async function fetchGitHubUser(
   return {
     id: user.id,
     login: user.login,
-    name: user.name ?? null,
-    avatar_url: user.avatar_url ?? null,
+    name: typeof user.name === "string" ? user.name : null,
+    avatar_url: typeof user.avatar_url === "string" ? user.avatar_url : null,
   };
+}
+
+/**
+ * ユーザーを保存する（2 回目以降は GitHub の最新の値で更新する）。保存した行を返す。
+ * 表示名は sanitizeProfileName で整えてから保存する（制御文字・双方向制御文字を除き、見えない文字だけなら null）。
+ * 無効にした日時（disabled_at）は更新しない。再ログインで無効が解けないようにするため
+ */
+async function upsertUser(c: Context<AppEnv>, github: GitHubUser): Promise<UserRow> {
+  const now = new Date().toISOString();
+  const profile = {
+    githubUsername: github.login,
+    name: sanitizeProfileName(github.name),
+    avatarUrl: github.avatar_url,
+    updatedAt: now,
+  };
+  // 設定に書いてある人は運営にする。書いていない人の運営フラグは変えない
+  const grantAdmin = adminIds(c.env.ADMIN_GITHUB_IDS).has(github.id);
+  const [user] = await drizzle(c.env.DB)
+    .insert(users)
+    .values({
+      id: crypto.randomUUID(),
+      githubId: github.id,
+      isAdmin: grantAdmin,
+      createdAt: now,
+      ...profile,
+    })
+    .onConflictDoUpdate({
+      target: users.githubId,
+      set: grantAdmin ? { ...profile, isAdmin: true } : profile,
+    })
+    .returning();
+  if (!user) throw new Error("ユーザーを保存できませんでした");
+  return user;
 }
 
 export const authRoutes = new Hono<AppEnv>()
   // ログイン開始。GitHub の同意画面へ送る
   .get("/login", async (c) => {
     if (!c.env.GITHUB_CLIENT_ID || !c.env.GITHUB_CLIENT_SECRET) {
-      return c.redirect("/login?login_error=not_configured");
+      return loginErrorRedirect(c, "not_configured");
     }
     const state = randomToken();
     const verifier = randomToken();
-    setCookie(c, TX_COOKIE, `${state}.${verifier}`, {
-      httpOnly: true,
-      secure: isSecure(c),
-      sameSite: "Lax",
-      path: TX_PATH,
-      maxAge: TX_SECONDS,
-    });
+    setTxCookie(c, TX_COOKIE, `${state}.${verifier}`);
+    // 戻り先は検証してから入れる。使えない値や指定がなければ、前のログインの途中で残った戻り先も消す
+    // （やめたログインの戻り先に、あとの別のログインで移らないように）
+    const next = safeNextPath(c.req.query("next"));
+    if (next) setTxCookie(c, NEXT_COOKIE, next);
+    else deleteTxCookie(c, NEXT_COOKIE);
+
     const url = new URL("https://github.com/login/oauth/authorize");
     url.searchParams.set("client_id", c.env.GITHUB_CLIENT_ID);
     url.searchParams.set("redirect_uri", callbackUrl(c.req.url));
@@ -118,15 +194,17 @@ export const authRoutes = new Hono<AppEnv>()
   // GitHub からの戻り先
   .get("/callback", async (c) => {
     const tx = getCookie(c, TX_COOKIE);
-    // 一度きりの値なので、成否にかかわらず消す
-    deleteCookie(c, TX_COOKIE, { path: TX_PATH, secure: isSecure(c) });
+    const next = getCookie(c, NEXT_COOKIE);
+    // どちらも一度きりの値なので、成否にかかわらず消す
+    deleteTxCookie(c, TX_COOKIE);
+    deleteTxCookie(c, NEXT_COOKIE);
 
     const code = c.req.query("code");
     const state = c.req.query("state");
     const [expectedState, verifier] = (tx ?? "").split(".");
-    if (c.req.query("error")) return c.redirect("/login?login_error=denied");
+    if (c.req.query("error")) return loginErrorRedirect(c, "denied");
     if (!code || !state || !expectedState || !verifier || !safeEqual(state, expectedState)) {
-      return c.redirect("/login?login_error=invalid_state");
+      return loginErrorRedirect(c, "invalid_state");
     }
 
     // 通信の失敗や GitHub の想定外の応答も、500 にせずログイン画面のエラーとして返す
@@ -136,53 +214,26 @@ export const authRoutes = new Hono<AppEnv>()
     } catch (e) {
       console.error("GitHub との通信に失敗しました:", e instanceof Error ? e.name : "unknown");
     }
-    if (!github) return c.redirect("/login?login_error=github_failed");
+    if (!github) return loginErrorRedirect(c, "github_failed");
 
     try {
-      await saveUserAndStartSession(c, github);
+      const user = await upsertUser(c, github);
+      // 運営が無効にした人には、セッションを作らない
+      if (user.disabledAt !== null) return loginErrorRedirect(c, "disabled");
+      await startSession(c, user.id);
     } catch (e) {
       console.error("ログインの保存に失敗しました:", e instanceof Error ? e.message : "unknown");
-      return c.redirect("/login?login_error=server_error");
+      return loginErrorRedirect(c, "server_error");
     }
-    return c.redirect("/");
+    // Cookie の値は利用者の手元で書き換えられるので、入れるときに確かめていても、使う前にもう一度確かめる
+    return c.redirect(safeNextPath(next) ?? "/");
   })
   .post("/logout", async (c) => {
     await endSession(c);
     return c.json({ ok: true as const });
   })
-  // 自分の情報。未ログインなら user は null
+  // 自分の情報。未ログイン（無効にされた人も含む）なら user は null
   .get("/me", (c) => {
     const body: MeResponse = { user: c.var.user ? toPublicUser(c.var.user) : null };
     return c.json(body);
   });
-
-/** ユーザーを保存（2 回目以降は更新）し、新しいセッションを発行する */
-async function saveUserAndStartSession(c: Context<AppEnv>, github: GitHubUser): Promise<void> {
-  {
-    const now = new Date().toISOString();
-    const profile = {
-      githubUsername: github.login,
-      name: github.name,
-      avatarUrl: github.avatar_url,
-      updatedAt: now,
-    };
-    // 設定に書いてある人は運営にする。書いていない人の運営フラグは変えない
-    const grantAdmin = adminIds(c.env.ADMIN_GITHUB_IDS).has(github.id);
-    const [user] = await drizzle(c.env.DB)
-      .insert(users)
-      .values({
-        id: crypto.randomUUID(),
-        githubId: github.id,
-        isAdmin: grantAdmin,
-        createdAt: now,
-        ...profile,
-      })
-      .onConflictDoUpdate({
-        target: users.githubId,
-        set: grantAdmin ? { ...profile, isAdmin: true } : profile,
-      })
-      .returning();
-    if (!user) throw new Error("ユーザーを保存できませんでした");
-    await startSession(c, user.id);
-  }
-}

@@ -1,4 +1,4 @@
-import { isInvisibleOnly } from "@app/shared";
+import { sanitizeProfileName } from "@app/shared";
 
 // 画面に出す日時・ポイント・順位・名前の書き方。どの画面も同じ表記になるよう、ここにまとめる。
 // 日時は、見ている人の端末のタイムゾーンに関係なく、日本時間で出す（週の区切りも日本時間のため）。
@@ -66,17 +66,12 @@ export function formatRank(rank: number | null): string {
 }
 
 /**
- * 文字の並ぶ向きを変える制御文字（U+202A〜202E、U+2066〜2069、U+200E、U+200F、U+061C）。
- * 名前に混ざっていると、隣に並ぶ文（「◯◯ さんの『タスク名』」など）の見え方まで入れ替わるので、表示の前に取り除く
- */
-const BIDI_CONTROLS = /[\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C]/g;
-
-/**
  * 画面に出す名前。どの画面もこの関数を通す。
- * GitHub の表示名がない人と、表示名が見えない文字だけ（空・空白・ゼロ幅スペースなど。向きの制御文字を除いたあと）の人は、
- * GitHub のユーザー名を出す。見えない文字だけかは、タスクのタイトル・説明の検証と同じ isInvisibleOnly で決める
+ * 表示名は、ログインで保存するときと同じ sanitizeProfileName（@app/shared）で整える。
+ * 制御文字と、文字の並ぶ向きを変える制御文字（混ざっていると、隣に並ぶ「◯◯ さんの『タスク名』」などの見え方まで入れ替わる）を取り除き、
+ * 整えたあとに空や見えない文字だけ（空白・ゼロ幅スペースなど）になる人と、表示名がない人は、GitHub のユーザー名を出す。
+ * 保存するときにも整えているが、整える前に保存された名前があるので、表示の前にも通す
  */
 export function displayName(user: { name: string | null; githubUsername: string }): string {
-  const name = user.name?.replace(BIDI_CONTROLS, "").trim();
-  return name && !isInvisibleOnly(name) ? name : user.githubUsername;
+  return sanitizeProfileName(user.name) ?? user.githubUsername;
 }

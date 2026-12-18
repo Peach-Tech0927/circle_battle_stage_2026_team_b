@@ -10,6 +10,8 @@ z.config({ jitless: true });
  */
 export const APP_NAME = "PeachTech App";
 
+export { LOGIN_NEXT_MAX, loginPagePath, loginStartPath, safeNextPath } from "./login-next";
+
 /** 画面に渡してよいユーザー情報 */
 export const userSchema = z.object({
   id: z.string(),
@@ -227,6 +229,24 @@ const INVISIBLE_ONLY = /^[\s\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]*$/u;
 /** 見えない文字だけの値（空も含む）か。タイトル・説明の検証と、画面の表示名（displayName）で使う */
 export function isInvisibleOnly(value: string): boolean {
   return INVISIBLE_ONLY.test(value);
+}
+
+/** 表示名から取り除く文字。タイトルに使えない文字（FORBIDDEN_SINGLE_LINE）と同じ集まりで、全部を置き換えるため g を付ける */
+const PROFILE_NAME_STRIP = new RegExp(FORBIDDEN_SINGLE_LINE.source, "gu");
+/** 単独サロゲート（LONE_SURROGATE）をすべて取り除くため、g を付けたもの。u があるので、ペアになった絵文字には当たらない */
+const LONE_SURROGATES = new RegExp(LONE_SURROGATE.source, "gu");
+
+/**
+ * GitHub の表示名（Name 欄）を、保存・表示してよい形に整える。整えた結果がなければ null。
+ * 制御文字（改行・タブも含む）と双方向制御文字（隣に並ぶ文の見え方まで入れ替えられる）、
+ * 単独サロゲート（D1 に入れると U+FFFD に化ける）を取り除き、前後の空白を取る。
+ * 空や見えない文字だけ（isInvisibleOnly）になったら null にする（画面ではユーザー名を出す）。
+ * ログインで保存するとき（apps/api/src/auth/routes.ts）と、画面の displayName（整える前に保存された名前のため）で使う
+ */
+export function sanitizeProfileName(name: string | null | undefined): string | null {
+  if (typeof name !== "string") return null;
+  const cleaned = name.replace(PROFILE_NAME_STRIP, "").replace(LONE_SURROGATES, "").trim();
+  return isInvisibleOnly(cleaned) ? null : cleaned;
 }
 
 /** 説明の改行を \n にそろえる（Windows の \r\n、古い Mac の \r） */
@@ -651,6 +671,50 @@ export const ADMIN_ACTION_ERRORS = [
   "not_reversible",
 ] as const;
 export type AdminActionError = (typeof ADMIN_ACTION_ERRORS)[number];
+
+// ---- 運営のメンバーの管理（/api/admin/members） ----
+
+/**
+ * 運営が見るメンバー 1 人。運営だけが見るので、運営かどうか（isAdmin）と無効にした日時を含む。
+ * メンバー向けの userSchema・publicUserSchema には disabledAt を足さない（本人やほかの人に返さないため）
+ */
+export const adminMemberSchema = z.object({
+  id: z.string(),
+  githubUsername: z.string(),
+  name: z.string().nullable(),
+  avatarUrl: z.string().nullable(),
+  isAdmin: z.boolean(),
+  /** 無効にした日時（ISO 8601, UTC）。有効な人は null */
+  disabledAt: z.string().nullable(),
+});
+
+/** GET /api/admin/members の応答。ログインしたことのある人を、最初にログインした順に全員 */
+export const adminMembersResponseSchema = z.object({
+  items: z.array(adminMemberSchema),
+});
+
+/** POST /api/admin/members/:userId/disable・enable の応答。変えたあとのメンバー */
+export const adminMemberActionResponseSchema = z.object({
+  ok: z.literal(true),
+  member: adminMemberSchema,
+});
+
+/**
+ * メンバーの無効化・解除が断られたときの error（対象がない not_found は 404）。
+ *   cannot_disable_self … 自分自身は無効にできない（400）
+ *   already_disabled    … すでに無効になっている（409。ほかの運営が先に操作した場合など）
+ *   not_disabled        … 無効になっていない（409。解除しようとしたとき）
+ */
+export const ADMIN_MEMBER_ERRORS = [
+  "cannot_disable_self",
+  "already_disabled",
+  "not_disabled",
+] as const;
+export type AdminMemberError = (typeof ADMIN_MEMBER_ERRORS)[number];
+
+export type AdminMember = z.infer<typeof adminMemberSchema>;
+export type AdminMembersResponse = z.infer<typeof adminMembersResponseSchema>;
+export type AdminMemberActionResponse = z.infer<typeof adminMemberActionResponseSchema>;
 
 export type AdminSubmission = z.infer<typeof adminSubmissionSchema>;
 export type AdminSubmissionsResponse = z.infer<typeof adminSubmissionsResponseSchema>;
