@@ -110,10 +110,6 @@ export const progress = sqliteTable(
       .on(table.taskId, table.userId)
       .where(sql`${table.status} != 'released'`),
     check(
-      "progress_awarded_points_range",
-      sql`typeof(${table.awardedPoints}) = 'integer' and ${table.awardedPoints} between 1 and 10000`,
-    ),
-    check(
       "progress_status_values",
       sql`${table.status} in ('in_progress', 'submitted', 'completed', 'released')`,
     ),

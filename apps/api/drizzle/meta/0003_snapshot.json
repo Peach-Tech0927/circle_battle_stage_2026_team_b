@@ -151,10 +151,6 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {
-        "progress_awarded_points_range": {
-          "name": "progress_awarded_points_range",
-          "value": "typeof(\"progress\".\"awarded_points\") = 'integer' and \"progress\".\"awarded_points\" between 1 and 10000"
-        },
         "progress_status_values": {
           "name": "progress_status_values",
           "value": "\"progress\".\"status\" in ('in_progress', 'submitted', 'completed', 'released')"
