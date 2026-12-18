@@ -6,8 +6,8 @@ import { Button } from "../components/Button";
 import { ConfirmAction } from "../components/ConfirmAction";
 import { displayName } from "../format";
 
-// 承認画面（AdminSubmissionsPage）と参加者の画面（AdminParticipantsPage）で共通の道具。
-// 承認・非承認・取り消しの呼び出しと結果の文、読み直しの世代管理、日時とメンバーの表示をまとめる。
+// 運営画面（承認画面 AdminSubmissionsPage、参加者の画面 AdminParticipantsPage、メンバーの画面 AdminMembersPage）で共通の道具。
+// 承認・非承認・取り消し・メンバーの無効化と解除の呼び出しと結果の文、読み直しの世代管理、日時とメンバーの表示をまとめる。
 // 結果の表示（ActionResult）と確認（ConfirmAction）は、メンバーの画面と共通の部品を使う。
 
 const jstFormat = new Intl.DateTimeFormat("ja-JP", {
@@ -73,15 +73,17 @@ export function useLatestLoad<T>(fetcher: () => Promise<T>) {
   return { state, setState, reload };
 }
 
-export type ActionKind = "approve" | "reject" | "reverse";
+export type ActionKind = "approve" | "reject" | "reverse" | "disable" | "enable";
 
-/** 操作の対象。label は結果の文に使う（例: 「◯◯ さんの『タスク名』」） */
+/** 操作の対象。label は結果の文に使う（例: 「◯◯ さんの『タスク名』」、メンバーの無効化・解除では「◯◯ さん」） */
 export type ActionTarget = { kind: ActionKind; id: string; label: string; points?: number };
 
 const successTitles: Record<ActionKind, string> = {
   approve: "承認しました",
   reject: "非承認にしました",
   reverse: "承認を取り消しました",
+  disable: "無効にしました",
+  enable: "有効に戻しました",
 };
 
 function successMessage(target: ActionTarget): string {
@@ -90,6 +92,11 @@ function successMessage(target: ActionTarget): string {
     return `${target.label}を承認しました${points}。`;
   }
   if (target.kind === "reject") return `${target.label}を非承認にしました。`;
+  if (target.kind === "disable") {
+    return `${target.label}を無効にしました。ログイン中のセッションを切り、参加中・承認待ちのタスクから外しました。`;
+  }
+  if (target.kind === "enable")
+    return `${target.label}を有効に戻しました。次からログインできます。`;
   return `${target.label}の承認を取り消し、承認待ちに戻しました。`;
 }
 
@@ -97,6 +104,8 @@ const failureTitles: Record<ActionKind, string> = {
   approve: "承認できませんでした",
   reject: "非承認にできませんでした",
   reverse: "承認を取り消せませんでした",
+  disable: "無効にできませんでした",
+  enable: "有効に戻せませんでした",
 };
 
 /** API が返した error を、利用者に伝える文にする */
@@ -112,6 +121,12 @@ function failureMessage(status: number, error: string | undefined): string {
       return "この承認はすでに取り消されています。最新の一覧を読み込み直しました。";
     case "not_reversible":
       return "この記録は取り消せません。";
+    case "cannot_disable_self":
+      return "自分自身は無効にできません。";
+    case "already_disabled":
+      return "ほかの運営が先に無効にしています。最新の一覧を読み込み直しました。";
+    case "not_disabled":
+      return "ほかの運営が先に有効に戻しています。最新の一覧を読み込み直しました。";
   }
   if (status === 404) return "対象が見つかりませんでした。最新の一覧を読み込み直しました。";
   if (status === 403) return "この操作は運営のみ利用できます。";
@@ -128,11 +143,23 @@ function callApi(kind: ActionKind, id: string) {
       return client.api.admin["point-entries"][":entryId"].reverse.$post({
         param: { entryId: id },
       });
+    case "disable":
+      return client.api.admin.members[":userId"].disable.$post({ param: { userId: id } });
+    case "enable":
+      return client.api.admin.members[":userId"].enable.$post({ param: { userId: id } });
   }
 }
 
-/** 確認を挟む操作の、問いかけ・補足・確定ボタンの文。承認はあとで取り消せるので確認しない */
+/** 確認を挟む操作の、問いかけ・補足・確定ボタンの文。承認とメンバーの解除はあとで取り消せるので確認しない */
 function confirmTexts(target: ActionTarget) {
+  if (target.kind === "disable") {
+    return {
+      question: `${target.label}を無効にしますか？`,
+      detail:
+        "ログイン中のセッションは切れ、参加中・承認待ちのタスクから外れます。獲得済みのポイントは残ります。有効に戻しても、外れたタスクは戻りません。",
+      confirmLabel: "無効化を確定する",
+    };
+  }
   if (target.kind === "reject") {
     return {
       question: `${target.label}を非承認にしますか？`,

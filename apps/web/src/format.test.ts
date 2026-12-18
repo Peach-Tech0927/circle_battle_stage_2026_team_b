@@ -72,3 +72,8 @@ test("文字の向きを変える制御文字は取り除き、それしかな�
   ).toBe("momo");
   expect(displayName({ name: "桃\u2067太\u2069郎", githubUsername: "momo" })).toBe("桃太郎");
 });
+
+test("表示名の制御文字（改行・タブなど）も取り除き、それしかなければ GitHub のユーザー名を出す", () => {
+  expect(displayName({ name: "桃\n太\t郎\u0000", githubUsername: "momo" })).toBe("桃太郎");
+  expect(displayName({ name: "\u0007\u007f\u0085", githubUsername: "momo" })).toBe("momo");
+});

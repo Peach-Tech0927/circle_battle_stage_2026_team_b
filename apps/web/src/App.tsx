@@ -1,9 +1,11 @@
-import { Navigate, Outlet, Route, Routes } from "react-router";
+import { loginPagePath } from "@app/shared";
+import { Navigate, Outlet, Route, Routes, useLocation } from "react-router";
 import { useAuth } from "./auth";
 import { Button } from "./components/Button";
 import { Layout } from "./components/Layout";
 import { Notice } from "./components/Notice";
 import { AdminHomePage } from "./pages/AdminHomePage";
+import { AdminMembersPage } from "./pages/AdminMembersPage";
 import { AdminParticipantsPage } from "./pages/AdminParticipantsPage";
 import { AdminSubmissionsPage } from "./pages/AdminSubmissionsPage";
 import { AdminTaskNewPage } from "./pages/AdminTaskNewPage";
@@ -44,10 +46,20 @@ function WaitForAuth() {
   return <Outlet />;
 }
 
-/** ログインしていなければ、ログインページへ送る */
+/**
+ * ログインしていなければ、ログインページへ送る。いまの場所（パス・クエリ・#）を next に載せ、ログインのあとにここへ戻す。
+ * ログインの期限切れの「ログインし直す」（SessionExpired）も、ログイン状態を確かめ直してここを通るので、同じく戻ってこられる。
+ * 自分でログアウトしたときは next を付けない（次にログインした人が、前の人のいたページに移らないように）
+ */
 function RequireUser() {
-  const { me } = useAuth();
-  if (!me) return <Navigate to="/login" replace />;
+  const { me, loggedOut } = useAuth();
+  const location = useLocation();
+  if (!me) {
+    if (loggedOut) return <Navigate to="/login" replace />;
+    return (
+      <Navigate to={loginPagePath(location.pathname + location.search + location.hash)} replace />
+    );
+  }
   return <Outlet />;
 }
 
@@ -77,6 +89,7 @@ export function App() {
               <Route path="tasks/new" element={<AdminTaskNewPage />} />
               <Route path="submissions" element={<AdminSubmissionsPage />} />
               <Route path="tasks/:taskId/participants" element={<AdminParticipantsPage />} />
+              <Route path="members" element={<AdminMembersPage />} />
               <Route path="*" element={<NotFoundPage />} />
             </Route>
             <Route path="*" element={<NotFoundPage />} />
