@@ -184,8 +184,8 @@ URL は `https://discord.com/api/webhooks/（ID）/（トークン）` の形で
 - ログインが必要な API には `requireUser` を付けます（`apps/api/src/auth/session.ts`）。
 - ログイン中のユーザーは、API の中で `c.var.user` から取れます。未ログインなら `null` です。
 - 画面のリンクを隠すだけでは守れません。権限の判定は必ず API 側で行います。
-- 本文（JSON）を受け取る API には、`validator("json")` より前に `jsonBodyLimit`（`apps/api/src/body-limit.ts`）を付けます。64KB を超える本文は読まずに 413（`{ ok: false, error: "payload_too_large" }`）で断ります。
-- セキュリティヘッダー（Content-Security-Policy など）は、画面と静的ファイルには `apps/web/public/_headers`、`/api` には `apps/api/src/index.ts` の `secureHeaders` で付けます。外から読み込むもの（フォント・画像など）を増やしたら、`_headers` の Content-Security-Policy にも足してください。`_headers` は `pnpm dev` では効かず、`pnpm build` のあとの `vite preview` と本番で効きます。
+- 本文（JSON）を受け取る API には、`validator("json")` より前に `jsonBodyLimit`（`apps/api/src/body-limit.ts`）を付けます。64KB を超える本文は 413（`{ ok: false, error: "payload_too_large" }`）で断ります（Content-Length で分かるときは、本文を読まずに断ります）。
+- セキュリティヘッダー（Content-Security-Policy など）は、画面と静的ファイルには `apps/web/public/_headers`、`/api` には `apps/api/src/index.ts` の `secureHeaders` で付けます。外から読み込むもの（フォント・画像など）を増やしたら、`_headers` の Content-Security-Policy にも足してください。`_headers` は Cloudflare の静的アセットが読むファイルで、`pnpm dev` では効きません（`pnpm build` のあとの `vite preview` では効きます）。
 
 ## ポイントを読む API
 
