@@ -69,7 +69,7 @@ description: "このリポジトリの変更や差分を、セキュリティの
 ### OAuth とログイン
 
 - `state` と PKCE の verifier は `oauth_tx` Cookie（`path=/api/auth`、10 分）に入れ、コールバックで成否にかかわらず消す。比較は `safeEqual`。この流れを変えるときは、state の検証を飛ばす分岐ができていないかを見る。
-- **ログイン後に戻る先（`next` など）を足すときは、`/` で始まり `//` や `/\` で始まらない相対パスだけを許す。** 外部の URL や `javascript:` を受けるとオープンリダイレクトになる。戻り先は state と一緒に `oauth_tx` に入れ、クエリから直接読まない。
+- **ログイン後に戻る先（`next`）は shared の `safeNextPath` だけで判定する。** `/` で始まる同じオリジンのパスだけを許し、`//`・`/\`・`/api/`・`/login` を断る。外部の URL や `javascript:` を受けるとオープンリダイレクトになる。戻り先は `/api/auth/login` で検証して別の Cookie（`oauth_next`）に入れ、コールバックでもう一度検証してから移る。`oauth_tx` は `.` で分けて読むので、同じ Cookie に足さない。
 - `redirect_uri` はリクエストの origin から作っている（`callbackUrl`）。Host を偽れる経路を足さない。
 - GitHub のアクセストークンは保存していない。必要になっても DB やログに残さない。scope は `read:user` から広げない。
 
