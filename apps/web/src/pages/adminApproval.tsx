@@ -215,6 +215,8 @@ export function useAdminAction(onDone: (target: ActionTarget, ok: boolean) => vo
     } finally {
       pending.current = false;
       setBusy(false);
+      // 確認を開いたまま待っていたなら、結果が出たので閉じる（フォーカスは ActionResult へ移る）
+      setConfirming(null);
     }
   }
 
@@ -229,15 +231,15 @@ export function useAdminAction(onDone: (target: ActionTarget, ok: boolean) => vo
     setConfirming({ target, opener });
   }
 
-  /** 確認で「確定する」が押されたとき */
+  /** 確認で「確定する」が押されたとき。応答が返るまで確認は開いたままにし、「送信中…」を出す */
   function confirm() {
-    if (!confirming) return;
-    setConfirming(null);
+    if (!confirming || pending.current) return;
     void send(confirming.target);
   }
 
   /** 確認で「やめる」（か Esc）が押されたとき。開いたボタンへのフォーカスの戻しは ConfirmAction が行う */
   function cancel() {
+    if (pending.current) return;
     setConfirming(null);
   }
 
@@ -258,7 +260,7 @@ export function useAdminAction(onDone: (target: ActionTarget, ok: boolean) => vo
 /** 行に渡す操作の道具。useAdminAction の戻り値をそのまま渡す */
 export type RowActions = Pick<
   ReturnType<typeof useAdminAction>,
-  "locked" | "confirming" | "confirmingOpener" | "request" | "confirm" | "cancel"
+  "busy" | "locked" | "confirming" | "confirmingOpener" | "request" | "confirm" | "cancel"
 >;
 
 /** 行の中の操作ボタン 1 つ。押したボタンを控えて、確認をやめたときにフォーカスを戻せるようにする */
@@ -297,6 +299,7 @@ export function RowConfirm({ ids, actions }: { ids: string[]; actions: RowAction
       detail={<p>{texts.detail}</p>}
       confirmLabel={texts.confirmLabel}
       opener={actions.confirmingOpener}
+      busy={actions.busy}
       onConfirm={actions.confirm}
       onCancel={actions.cancel}
     />

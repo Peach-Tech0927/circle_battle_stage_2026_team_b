@@ -287,6 +287,58 @@ describe("操作", () => {
     ]);
   });
 
+  test("辞退を確定したら、応答が返るまで確認を開いたまま「送信中…」を出し、やめられない。返ったら閉じて結果へフォーカスを移す", async () => {
+    const pendingLeave = deferred<Response>();
+    await openWith(joined, {
+      [`DELETE /api/tasks/${T1}/participation`]: [() => pendingLeave.promise],
+      [`GET /api/tasks/${T1}`]: [ok(memberTask())],
+    });
+    const question = "このタスクを辞退しますか？";
+
+    await userEvent.click(screen.getByRole("button", { name: "辞退する" }));
+    await userEvent.click(screen.getByRole("button", { name: "辞退を確定する" }));
+
+    const group = screen.getByRole("group", { name: question });
+    const sending = within(group).getByRole("button", { name: "送信中…" });
+    expect(sending.getAttribute("aria-disabled")).toBe("true");
+    expect(
+      within(group).getByRole("button", { name: "やめる" }).getAttribute("aria-disabled"),
+    ).toBe("true");
+    // 送ったあとは、やめる・Esc を受け付けない
+    await userEvent.click(within(group).getByRole("button", { name: "やめる" }));
+    await userEvent.keyboard("{Escape}");
+    expect(screen.getByRole("group", { name: question })).toBeTruthy();
+
+    pendingLeave.resolve(
+      Response.json({ ...myProgress(), status: "released", releasedReason: "member" }),
+    );
+    expect(await screen.findByText("辞退しました")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole("group", { name: question })).toBeNull());
+    await waitFor(() => expect(document.activeElement?.textContent).toContain("辞退しました"));
+  });
+
+  test("辞退の確認を開いているあいだは、「判定をお願いする」を押せず、送らない", async () => {
+    const fetchMock = await openWith(joined);
+    await userEvent.click(screen.getByRole("button", { name: "辞退する" }));
+
+    const submit = screen.getByRole("button", { name: "判定をお願いする" });
+    expect(submit.getAttribute("aria-disabled")).toBe("true");
+    await userEvent.click(submit);
+    expect(callsOf(fetchMock)).toEqual([`GET /api/tasks/${T1}`]);
+    expect(screen.getByRole("group", { name: "このタスクを辞退しますか？" })).toBeTruthy();
+  });
+
+  test("辞退の確認を開いているあいだは、「判定の依頼を取り下げる」も押せない", async () => {
+    const submitted = memberTask({ participantCount: 1, myProgress: myProgress("submitted") });
+    const fetchMock = await openWith(submitted);
+    await userEvent.click(screen.getByRole("button", { name: "辞退する" }));
+
+    const withdraw = screen.getByRole("button", { name: "判定の依頼を取り下げる" });
+    expect(withdraw.getAttribute("aria-disabled")).toBe("true");
+    await userEvent.click(withdraw);
+    expect(callsOf(fetchMock)).toEqual([`GET /api/tasks/${T1}`]);
+  });
+
   test("409 not_recruiting なら理由を出し、最新の状態を読み直す", async () => {
     const full = memberTask({
       capacity: 1,

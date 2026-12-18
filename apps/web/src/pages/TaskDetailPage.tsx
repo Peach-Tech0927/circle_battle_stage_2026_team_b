@@ -209,11 +209,12 @@ function TaskDetail({ taskId }: { taskId: string }) {
   async function run(action: Action) {
     // 操作のボタンは読み込めたあとにしか出ない。送り先は URL の値ではなく、API が返したタスクの ID にする
     if (runningRef.current || load.state !== "ready") return;
+    // 辞退の確認を開いているあいだは、辞退の確定のほかは受け付けない
+    if (confirmingLeave !== null && action !== "leave") return;
     const targetId = load.task.id;
     runningRef.current = true;
     setRunning(action);
     setResult(null);
-    setConfirmingLeave(null);
     const texts = actionTexts[action];
     const failed = texts.failed;
     try {
@@ -221,6 +222,8 @@ function TaskDetail({ taskId }: { taskId: string }) {
       const res = await callAction(action, targetId);
       // 応答を待つあいだに画面を離れていたら、何もしない
       if (!alive.current) return;
+      // 辞退は応答が返るまで確認を開いたまま「送信中…」を出していたので、結果が出たら閉じる
+      setConfirmingLeave(null);
       if (res.ok) {
         // 成長タスクは「挑戦する」なので、結果の言葉もそろえる
         const growthJoin = action === "join" && load.task.type === "growth";
@@ -260,6 +263,7 @@ function TaskDetail({ taskId }: { taskId: string }) {
     } catch (e) {
       // 利用者には決まった文だけを見せ、詳しい原因は開発者ツールに残す
       console.error(`タスクの${texts.name}に失敗しました`, e);
+      setConfirmingLeave(null);
       setResult({
         kind: "error",
         title: failed,
@@ -348,11 +352,18 @@ function TaskDetail({ taskId }: { taskId: string }) {
         {(my?.status === "in_progress" || my?.status === "submitted") && (
           <div className="flex flex-wrap items-center gap-4">
             {my.status === "in_progress" ? (
-              <Button onClick={() => run("submit")} aria-disabled={busy}>
+              <Button
+                onClick={() => run("submit")}
+                aria-disabled={busy || confirmingLeave !== null}
+              >
                 {running === "submit" ? "送信中…" : "判定をお願いする"}
               </Button>
             ) : (
-              <Button variant="outline" onClick={() => run("withdraw")} aria-disabled={busy}>
+              <Button
+                variant="outline"
+                onClick={() => run("withdraw")}
+                aria-disabled={busy || confirmingLeave !== null}
+              >
                 {running === "withdraw" ? "送信中…" : "判定の依頼を取り下げる"}
               </Button>
             )}

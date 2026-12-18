@@ -427,3 +427,34 @@ test("操作で 401 が返ったら、ログインし直す案内を出してそ
   await waitFor(() => expect(document.activeElement?.contains(relogin)).toBe(true));
   expect(countOf("GET /api/admin/submissions")).toBe(1);
 });
+
+test("非承認を確定したら、応答が返るまで確認を開いたまま「送信中…」を出し、返ったら閉じて結果へフォーカスを移す", async () => {
+  server.submissions = [submission("p1", "桃 花子", "写真を撮る")];
+  const pending = deferred();
+  handler = (path, method) => {
+    if (method === "POST" && path === "/api/admin/progress/p1/reject") {
+      server.submissions = [];
+      return pending.promise;
+    }
+    return defaultHandler(path, method);
+  };
+  await renderPage();
+
+  await userEvent.click(within(rowOf("桃 花子")).getByRole("button", { name: "非承認にする" }));
+  await userEvent.click(within(rowOf("桃 花子")).getByRole("button", { name: "非承認を確定する" }));
+
+  const question = "桃 花子 さんの「写真を撮る」を非承認にしますか？";
+  const group = screen.getByRole("group", { name: question });
+  expect(within(group).getByRole("button", { name: "送信中…" }).getAttribute("aria-disabled")).toBe(
+    "true",
+  );
+  // 送ったあとは、やめる・Esc を受け付けない
+  await userEvent.keyboard("{Escape}");
+  expect(screen.getByRole("group", { name: question })).toBeTruthy();
+
+  pending.resolve(Response.json({ ok: true, progressId: "p1", status: "released" }));
+  const notice = await screen.findByRole("status");
+  expect(notice.textContent).toContain("非承認にしました");
+  expect(screen.queryByRole("group", { name: question })).toBeNull();
+  await waitFor(() => expect(notice.parentElement).toBe(document.activeElement));
+});
