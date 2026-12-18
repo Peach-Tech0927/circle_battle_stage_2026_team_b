@@ -304,3 +304,44 @@ describe("POST /api/admin/members/:userId/enable", () => {
     expect(await res.json()).toEqual({ ok: false, error: "not_found" });
   });
 });
+
+describe("loadUser の無効の判定", () => {
+  // 無効化で消したセッションに頼らず、loadUser だけで弾けることを確かめる。
+  // 無効にしたあとにセッションを DB に作り直す（ログインと無効化が同時に走って、セッションが残った状況）
+  test("無効な人のセッションが残っていても、API はログインしていない扱いにする", async () => {
+    const admin = await loginAsAdmin();
+    const target = await loginAsMember();
+    expect((await disable(target.user.id, admin.cookie)).status).toBe(200);
+
+    const cookie = await addSession(target.user.id);
+    expect((await send("GET", "/api/tasks", cookie)).status).toBe(401);
+    expect(await (await send("GET", "/api/auth/me", cookie)).json()).toEqual({ user: null });
+  });
+
+  test("無効な運営のセッションが残っていても、運営の API は 401", async () => {
+    const admin = await loginAsAdmin();
+    const otherAdmin = await loginAsAdmin();
+    expect((await disable(otherAdmin.user.id, admin.cookie)).status).toBe(200);
+
+    const cookie = await addSession(otherAdmin.user.id);
+    expect((await send("GET", "/api/admin/members", cookie)).status).toBe(401);
+  });
+});
+
+describe("すでに無効な人をもう一度無効にしたとき", () => {
+  test("409 を返す。後始末（セッションの削除・参加を外す）はもう一度流れる", async () => {
+    const admin = await loginAsAdmin();
+    const target = await loginAsMember();
+    expect((await disable(target.user.id, admin.cookie)).status).toBe(200);
+    // 無効にしたあとに残ったセッションと参加（ログインや参加と無効化が同時に走った場合）
+    await addSession(target.user.id);
+    const task = await insertTaskWithCapacity(5);
+    const row = await insertProgress(task.id, target.user.id, "in_progress");
+
+    const res = await disable(target.user.id, admin.cookie);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ ok: false, error: "already_disabled" });
+    expect(await sessionCount(target.user.id)).toBe(0);
+    expect(await progressOf(row.id)).toMatchObject({ status: "released", releasedReason: "admin" });
+  });
+});
