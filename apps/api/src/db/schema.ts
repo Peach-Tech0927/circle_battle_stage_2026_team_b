@@ -137,6 +137,11 @@ export const progress = sqliteTable(
       .where(sql`${table.status} != 'released'`),
     // タスクの削除と有効な付与の判定では、外れた行も含めてタスクごとに探す。上の索引は released を除くので使えない
     index("progress_task_id_idx").on(table.taskId),
+    // マイページの「取り組み中のタスク」（本人の参加中・承認待ちを新しい順）に使う。
+    // 外れた・完了の行は読まないので、その 2 つの状態だけを対象にして索引を小さくする
+    index("progress_user_active_created_at_id_idx")
+      .on(table.userId, table.createdAt, table.id)
+      .where(sql`${table.status} in ('in_progress', 'submitted')`),
     check("progress_status_values", sql`${table.status} in (${sqlStringList(PROGRESS_STATUSES)})`),
     check(
       "progress_released_reason",

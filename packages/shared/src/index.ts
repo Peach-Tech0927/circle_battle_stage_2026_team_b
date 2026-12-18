@@ -190,3 +190,178 @@ export const updateTaskSchema = taskFieldsSchema;
 /** スキーマからTypeScriptの型も作る */
 export type CreateTaskInput = z.infer<typeof createTaskSchema>;
 export type UpdateTaskInput = z.infer<typeof updateTaskSchema>;
+
+// ---- ポイントの台帳を読む API（ランキング・急上昇・タイムライン・マイページ・ユーザーのページ） ----
+
+/**
+ * ほかの人に見せてよいユーザー情報。運営かどうか（isAdmin）は含めない（#28 の 6 節）。
+ * userSchema から pick せず別に書くのは、userSchema に項目が増えてもここへ自動で混ざらないようにするため
+ */
+export const publicUserSchema = z.object({
+  id: z.string(),
+  githubUsername: z.string(),
+  name: z.string().nullable(),
+  avatarUrl: z.string().nullable(),
+});
+export type PublicUser = z.infer<typeof publicUserSchema>;
+
+/** 1 ページの件数。タイムラインと獲得履歴で共通 */
+export const POINT_PAGE_SIZE = 30;
+
+/**
+ * 続きを取るためのカーソル。最後に受け取った行の created_at と id を `_` でつないだもの。
+ * 画面は中身を解釈せず、応答の nextCursor をそのまま次のリクエストに渡す
+ */
+export const pointCursorSchema = z
+  .string()
+  .regex(
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z_[0-9A-Za-z-]{1,64}$/,
+    "カーソルが正しくありません",
+  )
+  // 形が合っていても 2026-02-30 のような実在しない日時は断る。Date に直して同じ文字列に戻るかで確かめる
+  .refine((value) => {
+    const createdAt = value.slice(0, value.indexOf("_"));
+    const time = Date.parse(createdAt);
+    return !Number.isNaN(time) && new Date(time).toISOString() === createdAt;
+  }, "カーソルが正しくありません");
+
+/** 続きを取る API のクエリ。cursor を省くと最初のページ */
+export const pointPageQuerySchema = z.object({ cursor: pointCursorSchema.optional() });
+
+/** ランキングの期間。week は今週（日本時間の月曜 0:00 から）、total は累計 */
+export const RANKING_PERIODS = ["week", "total"] as const;
+export const rankingQuerySchema = z.object({
+  period: z.enum(RANKING_PERIODS, "期間は week か total を指定してください"),
+});
+export type RankingPeriod = (typeof RANKING_PERIODS)[number];
+
+/** 週の境界（UTC の ISO 8601）。今週は weekStart 以上 nextWeekStart 未満 */
+const weekBoundsSchema = z.object({ weekStart: z.string(), nextWeekStart: z.string() });
+
+/** GET /api/ranking の応答。合計が 1 以上の人だけを、合計の多い順に並べる */
+export const rankingResponseSchema = weekBoundsSchema.extend({
+  period: z.enum(RANKING_PERIODS),
+  entries: z.array(
+    z.object({
+      /** 同点は同じ順位で、次の順位は飛ばす（1, 1, 3） */
+      rank: z.number().int().positive(),
+      user: publicUserSchema,
+      points: z.number().int(),
+    }),
+  ),
+  /** ログイン中の本人。合計が 0 以下なら rank は null（画面では「—」） */
+  me: z.object({ rank: z.number().int().positive().nullable(), points: z.number().int() }),
+});
+export type RankingResponse = z.infer<typeof rankingResponseSchema>;
+
+/** GET /api/ranking/rising の応答。今週の合計 − 先週の合計 が大きい順に 3 人まで */
+export const risingResponseSchema = weekBoundsSchema.extend({
+  entries: z.array(
+    z.object({
+      user: publicUserSchema,
+      /** 今週の合計 − 先週の合計 */
+      gain: z.number().int(),
+      weekPoints: z.number().int(),
+      lastWeekPoints: z.number().int(),
+    }),
+  ),
+});
+export type RisingResponse = z.infer<typeof risingResponseSchema>;
+
+/** タイムラインの 1 行。有効な獲得（取り消されていない、タスク完了の付与）だけ */
+export const timelineItemSchema = z.object({
+  /** 台帳の行の ID */
+  id: z.string(),
+  user: publicUserSchema,
+  /** 付与した時点のタスク名 */
+  taskTitle: z.string(),
+  points: z.number().int(),
+  /** 付与した日時（ISO 8601, UTC） */
+  createdAt: z.string(),
+});
+
+/** GET /api/timeline の応答。新しい順。nextCursor が null なら続きはない */
+export const timelineResponseSchema = z.object({
+  items: z.array(timelineItemSchema),
+  nextCursor: z.string().nullable(),
+});
+export type TimelineItem = z.infer<typeof timelineItemSchema>;
+export type TimelineResponse = z.infer<typeof timelineResponseSchema>;
+
+/** 合計ポイントと順位。順位は合計が 0 以下なら null */
+const pointStandingSchema = z.object({
+  totalPoints: z.number().int(),
+  weekPoints: z.number().int(),
+  totalRank: z.number().int().positive().nullable(),
+  weekRank: z.number().int().positive().nullable(),
+});
+
+/** ほかの人に見せる獲得履歴の 1 行。有効な獲得だけで、取り消しの記録は含めない */
+export const publicHistoryItemSchema = z.object({
+  id: z.string(),
+  taskTitle: z.string(),
+  points: z.number().int(),
+  createdAt: z.string(),
+});
+
+/**
+ * 本人に見せる獲得履歴の 1 行。付与・取り消し・運営の修正のすべて。
+ * reason が task で reversed が true なら、あとで取り消された付与。
+ * reason が reversal の行は、reversesEntryId が取り消した付与の行を指す
+ */
+export const myHistoryItemSchema = publicHistoryItemSchema.extend({
+  reason: z.enum(POINT_ENTRY_REASONS),
+  reversed: z.boolean(),
+  reversesEntryId: z.string().nullable(),
+});
+
+/** 取り組み中のタスク（参加中・承認待ち）の 1 件 */
+export const activeTaskSchema = z.object({
+  progressId: z.string(),
+  status: z.enum(["in_progress", "submitted"]),
+  /** 参加した日時 */
+  joinedAt: z.string(),
+  task: z.object({
+    id: z.string(),
+    title: z.string(),
+    type: taskTypeSchema,
+    rewardPoints: z.number().int(),
+    status: taskStatusSchema,
+  }),
+});
+
+/** GET /api/me/history の応答（マイページの獲得履歴の続き） */
+export const myHistoryResponseSchema = z.object({
+  items: z.array(myHistoryItemSchema),
+  nextCursor: z.string().nullable(),
+});
+
+/** GET /api/me/summary の応答。履歴は最初のページだけで、続きは /api/me/history で取る */
+export const mySummaryResponseSchema = pointStandingSchema.extend({
+  user: userSchema,
+  activeTasks: z.array(activeTaskSchema),
+  history: myHistoryResponseSchema,
+});
+
+/** GET /api/users/:userId/history の応答（ほかの人の獲得履歴の続き） */
+export const userHistoryResponseSchema = z.object({
+  items: z.array(publicHistoryItemSchema),
+  nextCursor: z.string().nullable(),
+});
+
+/**
+ * GET /api/users/:userId の応答。#28 の 6 節で決めた項目だけを返し、
+ * 取り組み中のタスク・取り消しの記録・運営かどうかは含めない
+ */
+export const userProfileResponseSchema = pointStandingSchema.extend({
+  user: publicUserSchema,
+  history: userHistoryResponseSchema,
+});
+
+export type PublicHistoryItem = z.infer<typeof publicHistoryItemSchema>;
+export type MyHistoryItem = z.infer<typeof myHistoryItemSchema>;
+export type ActiveTask = z.infer<typeof activeTaskSchema>;
+export type MyHistoryResponse = z.infer<typeof myHistoryResponseSchema>;
+export type MySummaryResponse = z.infer<typeof mySummaryResponseSchema>;
+export type UserHistoryResponse = z.infer<typeof userHistoryResponseSchema>;
+export type UserProfileResponse = z.infer<typeof userProfileResponseSchema>;

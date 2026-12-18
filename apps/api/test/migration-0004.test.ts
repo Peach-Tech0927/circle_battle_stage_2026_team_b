@@ -168,6 +168,8 @@ describe("行が入った DB に 0004 を流す", () => {
       "point_entries_user_id_created_at_id_idx",
       "progress_active_task_user_unique",
       "progress_task_id_idx",
+      // 0005 で足した索引。このテストは 0004 のあとの残りもすべて流すので、ここに出る
+      "progress_user_active_created_at_id_idx",
     ]);
   });
 

@@ -28,7 +28,11 @@ export type LoggedIn = {
  * ユーザーを 1 人作り、ログインした状態にする。
  * 本物のログインと同じく、Cookie には生の値、sessions.id にはその SHA-256 を入れる（src/auth/session.ts）。
  */
-export async function login({ isAdmin = false } = {}): Promise<LoggedIn> {
+export async function login({
+  isAdmin = false,
+  name = null,
+  avatarUrl = null,
+}: { isAdmin?: boolean; name?: string | null; avatarUrl?: string | null } = {}): Promise<LoggedIn> {
   const db = drizzle(env.DB);
   const now = new Date().toISOString();
   const githubId = nextGithubId++;
@@ -38,8 +42,8 @@ export async function login({ isAdmin = false } = {}): Promise<LoggedIn> {
       id: crypto.randomUUID(),
       githubId,
       githubUsername: `${isAdmin ? "admin" : "member"}-${githubId}`,
-      name: null,
-      avatarUrl: null,
+      name,
+      avatarUrl,
       isAdmin,
       createdAt: now,
       updatedAt: now,
@@ -127,11 +131,23 @@ export async function insertProgress(
   return row;
 }
 
+/** insertGrant・insertReversal で、日時やタスク名を指定したいときに渡す */
+export type EntryOptions = {
+  /** 付与・取り消しの日時（ISO 8601, UTC、ミリ秒付き）。省略するといま */
+  createdAt?: string;
+  /** 付与した時点のタスク名。省略すると「タスク」 */
+  taskTitle?: string;
+};
+
 /**
  * 台帳の付与の行を DB に直接入れる。承認の API ができるまでの下ごしらえ用。
  * 本物の承認と同じく、行の持ち主は進捗の参加者にする
  */
-export async function insertGrant(progressRow: ProgressRow, points = 10) {
+export async function insertGrant(
+  progressRow: ProgressRow,
+  points = 10,
+  { createdAt, taskTitle }: EntryOptions = {},
+) {
   const [row] = await drizzle(env.DB)
     .insert(pointEntries)
     .values({
@@ -140,9 +156,9 @@ export async function insertGrant(progressRow: ProgressRow, points = 10) {
       points,
       reason: "task",
       progressId: progressRow.id,
-      taskTitle: "タスク",
+      taskTitle: taskTitle ?? "タスク",
       dedupeKey: `grant:${progressRow.id}:${crypto.randomUUID()}`,
-      createdAt: new Date().toISOString(),
+      createdAt: createdAt ?? new Date().toISOString(),
     })
     .returning();
   if (!row) throw new Error("テスト用の付与の行を作れませんでした");
@@ -150,7 +166,10 @@ export async function insertGrant(progressRow: ProgressRow, points = 10) {
 }
 
 /** 付与の行を取り消すマイナスの行を DB に直接入れる */
-export async function insertReversal(grant: PointEntryRow) {
+export async function insertReversal(
+  grant: PointEntryRow,
+  { createdAt }: Pick<EntryOptions, "createdAt"> = {},
+) {
   const [row] = await drizzle(env.DB)
     .insert(pointEntries)
     .values({
@@ -162,7 +181,7 @@ export async function insertReversal(grant: PointEntryRow) {
       reversesEntryId: grant.id,
       taskTitle: grant.taskTitle,
       dedupeKey: `reverse:${grant.id}`,
-      createdAt: new Date().toISOString(),
+      createdAt: createdAt ?? new Date().toISOString(),
     })
     .returning();
   if (!row) throw new Error("テスト用の取り消しの行を作れませんでした");
