@@ -8,7 +8,7 @@ import { Link } from "react-router";
 type Variant = "solid" | "outline" | "text";
 type Size = "lg" | "md" | "sm";
 
-/** キーボード操作のときに出る枠。濃いピンクの線を、少し離して引く（どの背景でもコントラスト比 3 以上） */
+/** キーボード操作のときに出る枠。濃いピンクの線を、部品の外へ少し離して引く（枠が乗る cream・白・薄いピンクの上でコントラスト比 3 以上） */
 export const focusRing =
   "focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-pink-700";
 

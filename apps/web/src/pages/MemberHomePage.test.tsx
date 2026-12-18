@@ -1,7 +1,8 @@
 import type { ActiveTask, MySummaryResponse, RankingResponse } from "@app/shared";
 import { screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
-import { me, mockApi, publicUser, renderApp } from "../../test/fake-api";
+import { callsTo, me, mockApi, publicUser, renderApp } from "../../test/fake-api";
 
 // ホーム（/）の、あいさつの帯と今週のランキングの小窓。みんなの獲得は TimelineSection.test.tsx で確かめる。
 
@@ -160,4 +161,41 @@ test("ランキングを読み込めなくても、目立つエラーにはせ�
 
   expect(await screen.findByText("ランキングを読み込めませんでした。")).toBeTruthy();
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("今週まだだれも獲得していなければ、小窓にそう書き、今週の期間も出す", async () => {
+  mockApi({
+    "GET /api/timeline": emptyTimeline,
+    "GET /api/me/summary": () => Response.json(summary()),
+    "GET /api/ranking": () => Response.json(weekRanking([])),
+  });
+  renderApp("/");
+
+  expect(await screen.findByText("今週はまだ、ポイントを獲得した人がいません。")).toBeTruthy();
+  const panel = screen.getByRole("complementary", { name: "今週のランキング" });
+  expect(panel.textContent).toContain("12月14日（月）〜12月20日（日）");
+});
+
+test("数字の読み込みに失敗したあと「もう一度読み込む」を押すと、読み直して数字を出す", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  let fail = true;
+  const fetchMock = mockApi({
+    "GET /api/timeline": emptyTimeline,
+    "GET /api/ranking": () => Response.json(weekRanking([])),
+    "GET /api/me/summary": () =>
+      fail
+        ? Response.json({ ok: false, error: "internal_server_error" }, { status: 500 })
+        : Response.json(summary({ weekPoints: 15 })),
+  });
+  renderApp("/");
+
+  await screen.findByText("あなたのポイントを読み込めませんでした。");
+  fail = false;
+  await userEvent.click(screen.getByRole("button", { name: "もう一度読み込む" }));
+
+  const greeting = screen.getByRole("region", { name: "あいさつ" });
+  expect(
+    (await within(greeting).findByText("今週", { selector: "dt" })).nextElementSibling?.textContent,
+  ).toBe("15pt");
+  expect(callsTo(fetchMock, "/api/me/summary")).toHaveLength(2);
 });

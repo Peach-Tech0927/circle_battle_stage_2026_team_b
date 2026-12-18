@@ -96,7 +96,7 @@ function RankingList({ data }: { data: RankingResponse }) {
       <dl className="grid grid-cols-2 gap-2 sm:max-w-md">
         <div className="rounded-2xl bg-pink-100 px-4 py-3">
           <dt className="text-xs font-bold text-pink-800">あなたの順位</dt>
-          <dd className="font-num text-2xl font-semibold">{formatRank(data.me.rank)}</dd>
+          <dd className="font-num text-2xl font-bold">{formatRank(data.me.rank)}</dd>
         </div>
         <div className="rounded-2xl bg-pink-100 px-4 py-3">
           <dt className="text-xs font-bold text-pink-800">あなたの{label}の合計</dt>
@@ -123,7 +123,7 @@ function RankingList({ data }: { data: RankingResponse }) {
                 }`}
               >
                 <span
-                  className={`flex h-10 min-w-14 shrink-0 items-center justify-center rounded-full px-2 font-num text-lg font-semibold ${
+                  className={`flex h-10 min-w-14 shrink-0 items-center justify-center rounded-full px-2 font-num text-lg font-bold ${
                     entry.rank === 1 ? "bg-butter-300 text-butter-800" : "bg-sand-200 text-ink"
                   }`}
                 >

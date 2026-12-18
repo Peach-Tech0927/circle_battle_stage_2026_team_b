@@ -1,3 +1,4 @@
+import type { RankingResponse } from "@app/shared";
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
@@ -6,7 +7,17 @@ import { memberTask, myProgress } from "../../test/tasks";
 
 // タスク一覧（/tasks）。fetch を差し替えて、本物の API には送らない。
 
-/** 種類の枠（Card の section）を、見出しの名前で探す */
+/** 横の今週のランキングの小窓には、だれもいない今週を返す（小窓の中身は MemberHomePage.test.tsx で確かめる） */
+const emptyRanking = () =>
+  Response.json({
+    period: "week",
+    weekStart: "2026-12-13T15:00:00.000Z",
+    nextWeekStart: "2026-12-20T15:00:00.000Z",
+    entries: [],
+    me: { rank: null, points: 0 },
+  } satisfies RankingResponse);
+
+/** 種類の枠（TypeSection の section）を、見出しの名前で探す */
 const section = (name: string) =>
   screen.getByRole("heading", { level: 2, name }).closest("section") as HTMLElement;
 
@@ -16,6 +27,7 @@ const itemOf = (scope: HTMLElement, title: string) =>
 
 test("種類ごとに分けて、タイトル・ポイント・募集・参加人数・締め切り・自分の状態を出す", async () => {
   mockApi({
+    "GET /api/ranking": emptyRanking,
     "GET /api/tasks": () =>
       Response.json([
         memberTask({
@@ -69,13 +81,19 @@ test("種類ごとに分けて、タイトル・ポイント・募集・参加�
 });
 
 test("タスクがない種類は、ないことを言葉で出す", async () => {
-  mockApi({ "GET /api/tasks": () => Response.json([memberTask({ type: "contribution" })]) });
+  mockApi({
+    "GET /api/ranking": emptyRanking,
+    "GET /api/tasks": () => Response.json([memberTask({ type: "contribution" })]),
+  });
   renderApp("/tasks");
   expect(await screen.findByText("いまは成長タスクがありません。")).toBeTruthy();
 });
 
 test("ヘッダーの「タスク」から開け、いまのページとして示す", async () => {
-  mockApi({ "GET /api/tasks": () => Response.json([]) });
+  mockApi({
+    "GET /api/ranking": emptyRanking,
+    "GET /api/tasks": () => Response.json([]),
+  });
   renderApp("/tasks");
   const link = await screen.findByRole("link", { name: "タスク" });
   expect(link.getAttribute("href")).toBe("/tasks");
@@ -85,6 +103,7 @@ test("ヘッダーの「タスク」から開け、いまのページとして�
 test("読み込みに失敗したら、エラーとやり直しのボタンを出す", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   mockApi({
+    "GET /api/ranking": emptyRanking,
     "GET /api/tasks": () =>
       Response.json({ ok: false, error: "internal_server_error" }, { status: 500 }),
   });
@@ -96,6 +115,7 @@ test("読み込みに失敗したら、エラーとやり直しのボタンを�
 test("ログインの期限が切れていたら（401）、ログインし直す案内を出す", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   mockApi({
+    "GET /api/ranking": emptyRanking,
     "GET /api/tasks": () => Response.json({ ok: false, error: "unauthorized" }, { status: 401 }),
   });
   renderApp("/tasks");
@@ -103,15 +123,13 @@ test("ログインの期限が切れていたら（401）、ログインし直�
 });
 
 test("上のタブで種類を絞り込め、絞り込みは URL に残る", async () => {
-  vi.spyOn(console, "error").mockImplementation(() => {});
   mockApi({
+    "GET /api/ranking": emptyRanking,
     "GET /api/tasks": () =>
       Response.json([
         memberTask({ id: "c1", title: "イベントの写真" }),
         memberTask({ id: "g1", title: "GitHub に草を生やす", type: "growth" }),
       ]),
-    // 横のランキングの小窓は、このテストでは見ない
-    "GET /api/ranking": () => Response.json({ ok: false, error: "x" }, { status: 500 }),
   });
   renderApp("/tasks?type=growth");
 
@@ -121,26 +139,33 @@ test("上のタブで種類を絞り込め、絞り込みは URL に残る", asy
   expect(screen.queryByRole("link", { name: "イベントの写真" })).toBeNull();
 
   const filter = screen.getByRole("navigation", { name: "タスクの種類" });
+  const tab = (name: string) => within(filter).getByRole("link", { name });
+  // どのタブも、種類を URL の ?type= に入れたリンクにする
   expect(
-    within(filter).getByRole("link", { name: "成長タスク" }).getAttribute("aria-current"),
-  ).toBe("page");
-  expect(
-    within(filter).getByRole("link", { name: "すべて" }).getAttribute("aria-current"),
-  ).toBeNull();
+    within(filter)
+      .getAllByRole("link")
+      .map((link) => link.getAttribute("href")),
+  ).toEqual(["/tasks", "/tasks?type=growth", "/tasks?type=contribution", "/tasks?type=real"]);
+  expect(tab("成長タスク").getAttribute("aria-current")).toBe("page");
+  expect(tab("すべて").getAttribute("aria-current")).toBeNull();
 
   // 「すべて」に戻すと、どの種類も出る
-  await userEvent.click(within(filter).getByRole("link", { name: "すべて" }));
+  await userEvent.click(tab("すべて"));
   expect(await screen.findByRole("link", { name: "イベントの写真" })).toBeTruthy();
   expect(screen.getByRole("heading", { level: 2, name: "成長タスク" })).toBeTruthy();
-  expect(within(filter).getByRole("link", { name: "すべて" }).getAttribute("aria-current")).toBe(
-    "page",
-  );
+  expect(tab("すべて").getAttribute("aria-current")).toBe("page");
+
+  // 種類のタブを押すと、その種類だけになる
+  await userEvent.click(tab("貢献タスク"));
+  expect(await screen.findByRole("heading", { level: 2, name: "貢献タスク" })).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "GitHub に草を生やす" })).toBeNull();
+  expect(tab("貢献タスク").getAttribute("aria-current")).toBe("page");
 });
 
 test("知らない種類が URL に入っていたら、すべてを出す", async () => {
   mockApi({
+    "GET /api/ranking": emptyRanking,
     "GET /api/tasks": () => Response.json([memberTask({ id: "c1", title: "イベントの写真" })]),
-    "GET /api/ranking": () => Response.json({ ok: false, error: "x" }, { status: 500 }),
   });
   vi.spyOn(console, "error").mockImplementation(() => {});
   renderApp("/tasks?type=unknown");

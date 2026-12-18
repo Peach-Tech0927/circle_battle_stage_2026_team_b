@@ -1,11 +1,11 @@
 import { type MySummaryResponse, mySummaryResponseSchema } from "@app/shared";
 import { client, responseError } from "../api";
-import { useMe } from "../auth";
+import { useAuth, useMe } from "../auth";
 import { Button, ButtonLink } from "../components/Button";
 import { Loading } from "../components/LoadState";
 import { PageTitle } from "../components/PageTitle";
 import { WeekRankingPanel } from "../components/WeekRankingPanel";
-import { displayName } from "../format";
+import { displayName, formatRank } from "../format";
 import { useLoad } from "../useLoad";
 import { TimelineSection } from "./TimelineSection";
 
@@ -23,7 +23,8 @@ function Stat({ label, value, unit }: { label: string; value: number; unit: stri
   return (
     <div className="rounded-2xl bg-white px-4 py-3">
       <dt className="text-xs font-bold text-ink-muted">{label}</dt>
-      <dd className="font-num text-2xl font-semibold">
+      {/* 単位の「件」は Zen Maru Gothic で出るので、読み込んでいる太さ（700）にそろえる。5 桁以上は枠に収まるよう小さくする */}
+      <dd className={`font-num font-bold ${value >= 10000 ? "text-xl" : "text-2xl"}`}>
         {value}
         <span className="ml-0.5 text-sm">{unit}</span>
       </dd>
@@ -34,6 +35,7 @@ function Stat({ label, value, unit }: { label: string; value: number; unit: stri
 /** あいさつと自分の数字。数字を読み込めなくても、あいさつとタスクへの入口は出す */
 function Greeting() {
   const me = useMe();
+  const { reload } = useAuth();
   const summary = useLoad(fetchSummary);
   const data = summary.state.status === "ok" ? summary.state.data : null;
   const name = displayName(me);
@@ -48,7 +50,7 @@ function Greeting() {
           <p className="text-sm font-bold text-pink-800">おかえりなさい</p>
           <p className="mt-1 text-xl font-black break-all sm:text-2xl">
             {name} さん
-            {data && data.weekRank !== null && `、今週は ${data.weekRank}位 です`}
+            {data && data.weekRank !== null && `、今週は ${formatRank(data.weekRank)} です`}
           </p>
           <p className="mt-1 text-sm break-all text-ink-muted">
             <span className="sr-only">GitHub のユーザー名 </span>@{me.githubUsername}
@@ -71,14 +73,24 @@ function Greeting() {
       </div>
 
       {summary.state.status === "loading" && <Loading />}
-      {summary.state.status === "error" && (
-        <div className="flex flex-wrap items-center gap-2 text-sm text-ink-muted">
-          <p>あなたのポイントを読み込めませんでした。</p>
-          <Button variant="text" size="sm" onClick={summary.retry}>
-            もう一度読み込む
-          </Button>
-        </div>
-      )}
+      {/* 数字はおまけの情報なので、失敗しても大きなエラーにはせず、短い文とボタンだけを出す */}
+      {summary.state.status === "error" &&
+        (summary.state.reason === "unauthorized" ? (
+          // やり直しても 401 が続くだけなので、LoadError と同じく、ログイン状態を確かめ直してログインページへ移す
+          <div className="flex flex-wrap items-center gap-2 text-sm text-ink-muted">
+            <p>ログインの期限が切れました。</p>
+            <Button variant="text" size="sm" onClick={reload}>
+              ログインし直す
+            </Button>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2 text-sm text-ink-muted">
+            <p>あなたのポイントを読み込めませんでした。</p>
+            <Button variant="text" size="sm" onClick={summary.retry}>
+              もう一度読み込む
+            </Button>
+          </div>
+        ))}
       {data && (
         <dl
           aria-label="あなたの数字"

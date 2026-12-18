@@ -87,7 +87,10 @@ function TaskRow({ task }: { task: MemberTask }) {
         </Link>
         <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-muted">
           <Badge tone={recruitmentTone(task)}>{recruitmentLabel(task)}</Badge>
-          <span>{participantLabel(task)}</span>
+          <span>
+            <span className="sr-only">参加人数: </span>
+            {participantLabel(task)}
+          </span>
           {/* 成長タスクは締め切りを持たないので出さない */}
           {task.type !== "growth" && <span>締め切り {closesAtLabel(task)}</span>}
         </p>
@@ -118,7 +121,7 @@ function TypeSection({ type, tasks }: { type: TaskType; tasks: MemberTask[] }) {
           {type === "real" ? "準備中です。" : `いまは${label}がありません。`}
         </p>
       ) : (
-        <ul aria-label={label} className="flex flex-col gap-3">
+        <ul className="flex flex-col gap-3">
           {tasks.map((task) => (
             <TaskRow key={task.id} task={task} />
           ))}

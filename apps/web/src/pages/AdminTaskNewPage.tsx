@@ -150,7 +150,7 @@ const FAILED_MESSAGE = "処理に失敗しました。もう一度お試しく�
 const inputClass = `w-full rounded-2xl border bg-white px-4 py-3 text-ink ${focusRing}`;
 
 function borderFor(error: string | undefined) {
-  return error ? "border-2 border-red-700" : "border-sand-300 hover:border-sand-500";
+  return error ? "border-2 border-red-700" : "border-sand-600 hover:border-ink";
 }
 
 /** 項目名の横に付ける「※必須 / 任意」の印 */

@@ -16,14 +16,14 @@ async function fetchWeekRanking(): Promise<RankingResponse> {
   return rankingResponseSchema.parse(await res.json());
 }
 
-/** 小窓に出す人数 */
+/** 小窓に出す人数。同じ順位の人が多くても、ここで切る（全員はランキングのページで見られる） */
 const TOP = 3;
 
 /** 順位の丸。1 位はロゴの黄色で塗る */
 function RankMark({ rank }: { rank: number }) {
   return (
     <span
-      className={`flex size-8 shrink-0 items-center justify-center rounded-full font-num text-base font-semibold ${
+      className={`flex size-8 shrink-0 items-center justify-center rounded-full font-num text-base font-bold ${
         rank === 1 ? "bg-butter-300 text-butter-800" : "bg-sand-200 text-ink"
       }`}
     >
@@ -54,6 +54,8 @@ export function WeekRankingPanel() {
       </div>
 
       {state.status === "loading" && <Loading />}
+      {/* 横に添える小窓なので、失敗しても短い文だけにする。ログインの期限切れ（401）のときは、
+          同じ画面の本体（みんなの獲得・タスクの一覧）の LoadError が、ログインし直す案内を出す */}
       {state.status === "error" && (
         <p className="text-sm text-ink-muted">ランキングを読み込めませんでした。</p>
       )}

@@ -16,6 +16,7 @@ import { PageTitle } from "../components/PageTitle";
 import { PointStanding } from "../components/PointStanding";
 import { TextLink } from "../components/TextLink";
 import { displayName, formatDateTime, formatPoints, formatSignedPoints } from "../format";
+import { myStatusTone } from "../taskDisplay";
 import { type Page, usePagedList } from "../usePagedList";
 import { useLoad } from "../useLoad";
 
@@ -90,9 +91,7 @@ function MeContent({ data }: { data: MySummaryResponse }) {
                   >
                     {active.task.title}
                   </TextLink>
-                  <Badge tone={active.status === "submitted" ? "waiting" : "outline"}>
-                    {ACTIVE_STATUS_LABELS[active.status]}
-                  </Badge>
+                  <Badge tone={myStatusTone(active)}>{ACTIVE_STATUS_LABELS[active.status]}</Badge>
                 </div>
                 <p className="text-sm text-ink-muted">
                   {TASK_TYPE_LABELS[active.task.type]}・{formatPoints(active.task.rewardPoints)}

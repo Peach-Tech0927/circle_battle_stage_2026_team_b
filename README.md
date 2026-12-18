@@ -165,9 +165,9 @@ URL は `https://discord.com/api/webhooks/（ID）/（トークン）` の形で
 見た目は、団体のロゴ（ピンクの桃・緑の葉・黄色のきらめき）の色をもとにした、やわらかい雰囲気にしています。Tailwind CSS を使い、色・書体・影は `apps/web/src/index.css` の `@theme` で自分たちで決めています。
 
 - **色は `index.css` で決めたものだけを使う**: Tailwind もとの色（`blue-500` など）は消してあり、使えるのは次の色だけです。自分で色コードを書かないでください。
-  - `ink`（本文の文字）・`ink-muted`（補足の文字）・`cream`（ページの背景）・`sand-50〜500`（区切りや、白の上の薄い面）
+  - `ink`（本文の文字）・`ink-muted`（補足の文字）・`cream`（ページの背景）・`sand-50〜600`（区切りや、白の上の薄い面。`sand-600` は入力欄の枠）
   - `pink-50〜900`（主な色。ロゴのピンク `#F09DC1` が `pink-300`。ピンクの上の文字は `pink-900`、白の上のリンクは `pink-700`）
-  - `mint`（成長タスク・募集中・完了）・`butter`（1 位）・`amber`（満員・承認待ち）・`red`（エラー）
+  - `mint`（成長タスク・募集中・完了）・`butter`（承認待ち・1 位）・`amber`（満員）・`red`（エラー）
 - **書体**: 日本語は Zen Maru Gothic（`font-sans`。何も書かなければこれ）、ポイントや順位の数字は Fredoka（`font-num`）。どちらも `apps/web/index.html` で Google Fonts から読み込んでいます。
 - **形と影**: 白い面は `rounded-3xl bg-white shadow-soft`、ボタンや小さなラベルは `rounded-full` を基本にしています。
 - **部品は `apps/web/src/components/` のものを使う**: `Button`（ボタン）、`Card`（枠）、`Notice`（結果や注意の表示）、`PageTitle`（ページの見出し）、`Badge`（状態や種類の小さなラベル）、`Avatar`（ユーザーのアイコン。画像がない人は名前の 1 文字目）、`UserLink`（アイコンと、ユーザーのページへの名前のリンク）、`TextLink`（文中のリンク）、`PointStanding`（累計・今週のポイントと順位）、`PillNav`（丸いタブで表示を切り替えるリンクの並び）、`WeekRankingPanel`（今週のランキングの上位 3 人の小窓）、`Loading`・`LoadError`・`LoadMore`（読み込み中・読み込みの失敗・「もっと見る」。`LoadState.tsx`）。

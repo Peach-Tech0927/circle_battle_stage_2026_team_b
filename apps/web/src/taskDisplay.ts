@@ -44,8 +44,13 @@ export function myStatusLabel(myProgress: MemberTask["myProgress"]): string {
   return myProgress === null ? "未参加" : progressStatusLabels[myProgress.status];
 }
 
-/** 自分の状態のラベルの色。承認待ちは黄、参加中は線、完了は緑、未参加は灰色 */
-export function myStatusTone(myProgress: MemberTask["myProgress"]): BadgeTone {
+/**
+ * 自分の状態のラベルの色。承認待ちは黄、参加中は線、完了は緑、未参加は灰色。
+ * 状態だけを見るので、マイページの取り組み中のタスク（ActiveTask）にも使える
+ */
+export function myStatusTone(
+  myProgress: Pick<NonNullable<MemberTask["myProgress"]>, "status"> | null,
+): BadgeTone {
   switch (myProgress?.status) {
     case "submitted":
       return "waiting";

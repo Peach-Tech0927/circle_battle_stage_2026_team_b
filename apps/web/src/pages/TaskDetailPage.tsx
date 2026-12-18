@@ -81,9 +81,22 @@ function callAction(action: Action, taskId: string) {
 }
 
 /** 詳細の項目 1 つ。小さな札の中に、項目名と値を縦に置く */
-function Fact({ label, children }: { label: string; children: ReactNode }) {
+function Fact({
+  label,
+  wide = false,
+  children,
+}: {
+  label: string;
+  /** 狭い画面で 2 列ぶんの幅を使う（日時や名前のように長くなるもの） */
+  wide?: boolean;
+  children: ReactNode;
+}) {
   return (
-    <div className="flex min-w-0 flex-col gap-1 rounded-2xl bg-sand-50 px-4 py-3">
+    <div
+      className={`flex min-w-0 flex-col gap-1 rounded-2xl bg-sand-50 px-4 py-3 ${
+        wide ? "col-span-2 sm:col-span-1" : ""
+      }`}
+    >
       <dt className="text-xs font-bold text-ink-muted">{label}</dt>
       <dd className="min-w-0 break-all">{children}</dd>
     </div>
@@ -103,8 +116,14 @@ function TaskFacts({ task }: { task: MemberTask }) {
       </Fact>
       <Fact label="参加人数">{participantLabel(task)}</Fact>
       {/* 成長タスクは締め切りを持たないので出さない */}
-      {task.type !== "growth" && <Fact label="締め切り">{closesAtLabel(task)}</Fact>}
-      <Fact label="作成者">{task.creator === null ? "—" : <UserLink user={task.creator} />}</Fact>
+      {task.type !== "growth" && (
+        <Fact label="締め切り" wide>
+          {closesAtLabel(task)}
+        </Fact>
+      )}
+      <Fact label="作成者" wide>
+        {task.creator === null ? "—" : <UserLink user={task.creator} />}
+      </Fact>
     </dl>
   );
 }

@@ -13,11 +13,11 @@ import { Notice } from "./Notice";
 /** メンバー画面の主なページへのリンク 1 つ。いまのページはピンクで塗り、aria-current でも伝える */
 function NavLink({ to, current, children }: { to: string; current: boolean; children: string }) {
   return (
-    <li className="flex-1 sm:flex-none">
+    <li className="flex-1 lg:flex-none">
       <Link
         to={to}
         aria-current={current ? "page" : undefined}
-        className={`flex min-h-11 items-center justify-center rounded-full px-5 text-sm whitespace-nowrap ${focusRing} ${
+        className={`flex min-h-11 items-center justify-center rounded-full px-3 text-sm whitespace-nowrap min-[400px]:px-5 ${focusRing} ${
           current
             ? "bg-pink-300 font-bold text-pink-900"
             : "font-medium text-ink-muted hover:bg-sand-50 hover:text-ink"
@@ -38,7 +38,7 @@ export function Layout() {
   const onTasks = useMatch("/tasks/*") !== null;
   const onRanking = useMatch("/ranking") !== null;
   const onMe = useMatch("/me") !== null;
-  // 横にランキングなどを並べるページは広く、それ以外は読みやすい幅に絞る
+  // 横にランキングの小窓を並べるホーム・タスク一覧と、急上昇を 3 列に並べるランキングは広く、それ以外は読みやすい幅に絞る
   // （フックは毎回同じ順に呼ぶ必要があるので、|| でつながず先に呼んでおく）
   const onHome = useMatch("/") !== null;
   const onTaskList = useMatch("/tasks") !== null;
@@ -73,11 +73,12 @@ export function Layout() {
           </div>
 
           {/* メンバー画面の主なページへのリンク。運営画面では、運営用の操作の邪魔をしないよう出さない。
-              狭い画面ではヘッダーの 2 段目に横いっぱいで並べる */}
+              lg より狭い画面ではヘッダーの 2 段目に横いっぱいで並べる。そのとき見た目はアカウントの操作が先になるが、
+              キーボードで使う人の多い広い画面の並び（ロゴ → ナビ → アカウント）に、HTML の順を合わせている */}
           {me && !inAdmin && (
             <nav
               aria-label="メイン"
-              className="order-last w-full sm:order-none sm:mx-auto sm:w-auto"
+              className="order-last w-full lg:order-none lg:mx-auto lg:w-auto"
             >
               <ul className="flex gap-1 rounded-full bg-white p-1 shadow-soft">
                 <NavLink to="/tasks" current={onTasks}>
@@ -107,8 +108,11 @@ export function Layout() {
               <span className="flex min-w-0 items-center gap-2 pl-1">
                 <Avatar url={me.avatarUrl} name={displayName(me)} />
                 {/* 狭い画面ではアイコンだけを見せ、名前は読み上げにだけ使う */}
-                <span className="sr-only max-w-40 truncate text-sm font-bold md:not-sr-only">
-                  {displayName(me)}
+                {/* lg:not-sr-only は overflow を戻すので、省略（truncate）は内側の要素に付ける */}
+                <span className="sr-only lg:not-sr-only">
+                  <span className="block max-w-40 truncate text-sm font-bold">
+                    {displayName(me)}
+                  </span>
                 </span>
                 <span className="sr-only">としてログイン中</span>
               </span>
