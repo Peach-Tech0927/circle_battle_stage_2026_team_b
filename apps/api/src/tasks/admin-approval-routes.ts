@@ -359,10 +359,16 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
     ]);
     const [task] = taskRows;
     if (!task) return c.json({ ok: false, error: "not_found" }, 404);
-    const { capacity, closesAt, ...summary } = task;
     const response = adminParticipantsResponseSchema.parse({
-      // rows は外れた人（released）を除いた参加者なので、その数が定員の数え方と同じになる
-      task: { ...summary, closedReasons: closedReasonsOf(task, rows.length, now) },
+      task: {
+        id: task.id,
+        title: task.title,
+        type: task.type,
+        rewardPoints: task.rewardPoints,
+        status: task.status,
+        // rows は外れた人（released）を除いた参加者なので、その数が定員の数え方と同じになる
+        closedReasons: closedReasonsOf(task, rows.length, now),
+      },
       participants: rows.map(({ grantId, grantPoints, grantCreatedAt, ...row }) => ({
         ...row,
         grant:
