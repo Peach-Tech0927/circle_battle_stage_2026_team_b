@@ -184,6 +184,7 @@ URL は `https://discord.com/api/webhooks/（ID）/（トークン）` の形で
 - ログインが必要な API には `requireUser` を付けます（`apps/api/src/auth/session.ts`）。
 - ログイン中のユーザーは、API の中で `c.var.user` から取れます。未ログインなら `null` です。
 - 画面のリンクを隠すだけでは守れません。権限の判定は必ず API 側で行います。
+- 本文（JSON）を受け取る API には、`validator("json")` より前に `jsonBodyLimit`（`apps/api/src/body-limit.ts`）を付けます。64KB を超える本文は読まずに 413（`{ ok: false, error: "payload_too_large" }`）で断ります。
 
 ## ポイントを読む API
 

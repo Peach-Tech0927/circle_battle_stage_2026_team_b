@@ -13,6 +13,7 @@ import {
   send,
   sendJson,
 } from "./helpers";
+import { MAX_BODY_BYTES } from "../src/body-limit";
 import { progress } from "../src/db/schema";
 import { isForeignKeyError } from "../src/tasks/admin-routes";
 
@@ -129,6 +130,87 @@ describe("POST /api/admin/tasks（作成）", () => {
     });
     expect(res.status).toBe(403);
     expect(await res.json()).toMatchObject({ error: "bad_origin" });
+  });
+});
+
+describe("本文の大きさの上限", () => {
+  /** 指定のバイト数まで空白で埋めた、正しい作成の入力。JSON の空白は無視されるので、中身は validInput と同じ */
+  const padded = (bytes: number) => {
+    const json = JSON.stringify(validInput);
+    const jsonBytes = new TextEncoder().encode(json).length;
+    return json.slice(0, -1) + " ".repeat(bytes - jsonBytes) + "}";
+  };
+
+  /** 本文を読みながら少しずつ渡す。Content-Length を付けないので、上限は読んだ量で確かめる経路になる */
+  const streamOf = (text: string) => {
+    const bytes = new TextEncoder().encode(text);
+    return new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (let i = 0; i < bytes.length; i += 16 * 1024) {
+          controller.enqueue(bytes.subarray(i, i + 16 * 1024));
+        }
+        controller.close();
+      },
+    });
+  };
+
+  const expectTooLarge = async (res: Response) => {
+    expect(res.status).toBe(413);
+    expect(await res.json()).toEqual({ ok: false, error: "payload_too_large" });
+  };
+
+  test("上限ちょうどの正しい入力は作成できる", async () => {
+    const { cookie } = await loginAsAdmin();
+    const body = padded(MAX_BODY_BYTES);
+    expect(new TextEncoder().encode(body).length).toBe(MAX_BODY_BYTES);
+    const res = await request("/api/admin/tasks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: streamOf(body),
+    });
+    expect(res.status).toBe(201);
+    expect(await res.json()).toMatchObject(validInput);
+  });
+
+  test("Content-Length が上限を超えていたら、本文を読まずに 413", async () => {
+    const { cookie } = await loginAsAdmin();
+    const body = padded(MAX_BODY_BYTES + 1);
+    const res = await request("/api/admin/tasks", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Content-Length": String(MAX_BODY_BYTES + 1),
+        Cookie: cookie,
+      },
+      body,
+    });
+    await expectTooLarge(res);
+  });
+
+  test("Content-Length がなくても、読んだ本文が上限を超えたら 413", async () => {
+    const { cookie } = await loginAsAdmin();
+    const res = await request("/api/admin/tasks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: streamOf(padded(MAX_BODY_BYTES + 1)),
+    });
+    await expectTooLarge(res);
+  });
+
+  test("編集も、上限を超えたら 413 で、タスクは変わらない", async () => {
+    const { cookie } = await loginAsAdmin();
+    const task = await createTask(cookie);
+    const { type: _type, ...editable } = validInput;
+    const res = await request(`/api/admin/tasks/${task.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: streamOf(
+        JSON.stringify({ ...editable, description: "あ".repeat(MAX_BODY_BYTES / 3 + 1) }),
+      ),
+    });
+    await expectTooLarge(res);
+    const detail = await send("GET", `/api/tasks/${task.id}`, cookie);
+    expect(await detail.json()).toMatchObject({ description: validInput.description });
   });
 });
 

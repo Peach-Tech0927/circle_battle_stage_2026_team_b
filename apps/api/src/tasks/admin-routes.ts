@@ -4,6 +4,7 @@ import { drizzle } from "drizzle-orm/d1";
 import { Hono } from "hono";
 import { validator } from "hono/validator";
 import { pointEntries, progress, tasks } from "../db/schema";
+import { jsonBodyLimit } from "../body-limit";
 import type { AppEnv } from "../env";
 
 /** 400 で返すエラー 1 件。zod の issue のうち、画面が項目ごとのエラーを出すのに使う部分 */
@@ -50,7 +51,7 @@ export function isForeignKeyError(error: unknown): boolean {
 export const adminTaskRoutes = new Hono<AppEnv>()
 
   // タスクの作成
-  .post("/", taskJson(createTaskSchema), async (c) => {
+  .post("/", jsonBodyLimit, taskJson(createTaskSchema), async (c) => {
     const user = c.var.user;
     // requireAdmin を通っているので、ここに来る時点で必ずログイン済み。
     // 型の上では null がありうるので、下で user.id を使うために確かめている。
@@ -85,7 +86,7 @@ export const adminTaskRoutes = new Hono<AppEnv>()
   })
 
   // タスクの編集
-  .patch("/:taskId", taskJson(updateTaskSchema), async (c) => {
+  .patch("/:taskId", jsonBodyLimit, taskJson(updateTaskSchema), async (c) => {
     const input = c.req.valid("json");
     const taskId = c.req.param("taskId");
     const db = drizzle(c.env.DB);
