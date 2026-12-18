@@ -3,7 +3,7 @@ import { type Handler, mockApi } from "./fake-api";
 
 // タスクの画面のテストで使う、API の応答の見本と、応答を順に返す道具
 
-/** テストで使うタスクの ID。画面は URL の ID が UUID の形でなければ API を呼ばないので、UUID の形にする */
+/** テストで使うタスクの ID。本番と同じく UUID の形にする */
 export const T1 = "00000000-0000-4000-8000-0000000000a1";
 export const T2 = "00000000-0000-4000-8000-0000000000a2";
 

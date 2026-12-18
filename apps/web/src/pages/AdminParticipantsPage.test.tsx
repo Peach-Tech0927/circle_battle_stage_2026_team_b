@@ -9,7 +9,7 @@ import { AdminParticipantsPage } from "./AdminParticipantsPage";
 
 // タスクごとの参加者の画面。fetch を差し替え、URL とメソッドで応答を決める
 
-/** 画面は URL の ID が UUID の形でなければ API を呼ばないので、UUID の形にする */
+/** テストで使うタスクの ID。本番と同じく UUID の形にする */
 const TASK_ID = "00000000-0000-4000-8000-0000000000c1";
 
 const me = {

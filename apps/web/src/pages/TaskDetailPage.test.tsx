@@ -73,7 +73,7 @@ describe("表示", () => {
 
   test.each([
     ["パスを差し替える値", "..%2F..%2Fadmin%2Fsubmissions"],
-    ["ID の形でない値", "t1"],
+    ["使えない文字（.）を含む値", "t1.json"],
   ])("URL の ID が %s なら、API を呼ばずに「見つかりません」を出す", async (_, taskId) => {
     const fetchMock = mockApiInOrder({});
     renderApp(`/tasks/${taskId}`);

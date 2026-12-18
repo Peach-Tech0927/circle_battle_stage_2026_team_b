@@ -5,7 +5,7 @@ import { expect, test, vi } from "vitest";
 import { callsTo, deferred, me, mockApi, publicUser, renderApp } from "../../test/fake-api";
 import { callsOf } from "../../test/tasks";
 
-/** テストで使うユーザーの ID。画面は URL の ID が UUID の形でなければ API を呼ばないので、UUID の形にする */
+/** テストで使うユーザーの ID。本番と同じく UUID の形にする */
 const U1 = "00000000-0000-4000-8000-0000000000b1";
 const U2 = "00000000-0000-4000-8000-0000000000b2";
 const NOBODY = "00000000-0000-4000-8000-0000000000b9";
@@ -66,7 +66,7 @@ test("いないユーザーなら「見つかりません」を出す", async ()
 test.each([
   ["パスを差し替える値", "..%2F..%2Fadmin%2Fsubmissions"],
   ["「..」", ".."],
-  ["ID の形でない値", "nobody"],
+  ["使えない文字（空白）を含む値", "a%20b"],
 ])("URL の ID が %s なら、API を呼ばずに「見つかりません」を出す", async (_, userId) => {
   const fetchMock = mockApi({});
   renderApp(`/users/${userId}`);
