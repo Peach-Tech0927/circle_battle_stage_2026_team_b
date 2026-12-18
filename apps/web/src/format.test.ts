@@ -44,6 +44,23 @@ test("表示名が空・空白だけなら、GitHub のユーザー名を出す�
   expect(displayName({ name: "  桃 太郎  ", githubUsername: "momo" })).toBe("桃 太郎");
 });
 
+test("表示名がゼロ幅スペースなど見えない文字だけなら、GitHub のユーザー名を出す", () => {
+  // ゼロ幅スペース・ZWJ・BOM・U+034F・ハングルの空白・点字の空白
+  for (const name of [
+    "\u200b",
+    "\u200b \u200d",
+    "\ufeff",
+    "\u034f",
+    "\u3164",
+    "\u2800",
+    " \u200b\u2800 ",
+  ]) {
+    expect(displayName({ name, githubUsername: "momo" }), JSON.stringify(name)).toBe("momo");
+  }
+  // 見える文字が混ざっていれば、そのまま出す
+  expect(displayName({ name: "\u200b桃", githubUsername: "momo" })).toBe("\u200b桃");
+});
+
 test("文字の向きを変える制御文字は取り除き、それしかなければ GitHub のユーザー名を出す", () => {
   // RLO（U+202E）で後ろの文字を右から左に見せる名前
   expect(displayName({ name: "\u202Eevil\u202C", githubUsername: "momo" })).toBe("evil");

@@ -1,3 +1,5 @@
+import { isInvisibleOnly } from "@app/shared";
+
 // 画面に出す日時・ポイント・順位・名前の書き方。どの画面も同じ表記になるよう、ここにまとめる。
 // 日時は、見ている人の端末のタイムゾーンに関係なく、日本時間で出す（週の区切りも日本時間のため）。
 
@@ -71,9 +73,10 @@ const BIDI_CONTROLS = /[\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C]/g;
 
 /**
  * 画面に出す名前。どの画面もこの関数を通す。
- * GitHub の表示名がない人と、表示名が空・空白だけ（向きの制御文字を除いたあと）の人は、GitHub のユーザー名を出す
+ * GitHub の表示名がない人と、表示名が見えない文字だけ（空・空白・ゼロ幅スペースなど。向きの制御文字を除いたあと）の人は、
+ * GitHub のユーザー名を出す。見えない文字だけかは、タスクのタイトル・説明の検証と同じ isInvisibleOnly で決める
  */
 export function displayName(user: { name: string | null; githubUsername: string }): string {
   const name = user.name?.replace(BIDI_CONTROLS, "").trim();
-  return name ? name : user.githubUsername;
+  return name && !isInvisibleOnly(name) ? name : user.githubUsername;
 }
