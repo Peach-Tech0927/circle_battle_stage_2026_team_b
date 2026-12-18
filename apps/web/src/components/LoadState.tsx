@@ -1,3 +1,5 @@
+import type { LoadFailure } from "../api";
+import { useAuth } from "../auth";
 import { Button } from "./Button";
 import { Notice } from "./Notice";
 
@@ -11,8 +13,37 @@ export function Loading({ label = "読み込み中…" }: { label?: string }) {
   );
 }
 
-/** 読み込みに失敗したことと、やり直しのボタンを出す */
-export function LoadError({ title, onRetry }: { title: string; onRetry: () => void }) {
+/**
+ * ログインの期限が切れた（API が 401 を返した）ときの表示。
+ * 待ってやり直しても 401 が続くだけなので、ログインし直してもらう。
+ * /login へ直接移ると、画面はまだログイン中のつもりなのでホームへ戻されてしまう。
+ * そこでログイン状態を確かめ直し、未ログインと分かったら、いつもの仕組み（RequireUser）でログインページへ移す
+ */
+function SessionExpired() {
+  const { reload } = useAuth();
+  return (
+    <div className="flex w-full flex-col items-start gap-3">
+      <Notice kind="error" title="ログインの期限が切れました">
+        ログインし直してください。
+      </Notice>
+      <Button variant="outline" size="sm" onClick={reload}>
+        ログインし直す
+      </Button>
+    </div>
+  );
+}
+
+/** 読み込みに失敗したことと、やり直しのボタンを出す。401 のときは、ログインし直す案内にする */
+export function LoadError({
+  title,
+  reason,
+  onRetry,
+}: {
+  title: string;
+  reason: LoadFailure;
+  onRetry: () => void;
+}) {
+  if (reason === "unauthorized") return <SessionExpired />;
   return (
     <div className="flex w-full flex-col items-start gap-3">
       <Notice kind="error" title={title}>
@@ -34,13 +65,15 @@ export function LoadMore({
 }: {
   hasMore: boolean;
   loading: boolean;
-  error: boolean;
+  error: LoadFailure | null;
   onLoadMore: () => void;
 }) {
   if (!hasMore) return null;
+  // ログインし直すまで続きは読めないので、「もっと見る」の代わりに案内を出す
+  if (error === "unauthorized") return <SessionExpired />;
   return (
     <div className="flex w-full flex-col items-start gap-3">
-      {error && (
+      {error === "failed" && (
         <Notice kind="error" title="続きを読み込めませんでした">
           もう一度「もっと見る」を押してください。
         </Notice>

@@ -7,7 +7,7 @@ import {
 } from "@app/shared";
 import { useCallback } from "react";
 import { useParams } from "react-router";
-import { client } from "../api";
+import { client, responseError } from "../api";
 import { useMe } from "../auth";
 import { Avatar } from "../components/Avatar";
 import { ButtonLink } from "../components/Button";
@@ -39,7 +39,7 @@ function UserPageContent({ userId }: { userId: string }) {
     // 型の上の失敗は 404 だけだが、ほかの失敗（500 など）も起こりうるので number として比べる
     const status: number = res.status;
     if (status === 404) return { found: false };
-    throw new Error(`API が ${status} を返しました`);
+    throw responseError(status);
   }, [userId]);
   const profile = useLoad(loadProfile);
 
@@ -55,7 +55,11 @@ function UserPageContent({ userId }: { userId: string }) {
     return (
       <>
         <PageTitle title="ユーザーのページ" />
-        <LoadError title="ユーザーの情報を読み込めませんでした" onRetry={profile.retry} />
+        <LoadError
+          title="ユーザーの情報を読み込めませんでした"
+          reason={profile.state.reason}
+          onRetry={profile.retry}
+        />
       </>
     );
   }
@@ -114,7 +118,7 @@ function UserHistoryList({ userId, first }: { userId: string; first: Page<Public
         param: { userId },
         query: { cursor },
       });
-      if (!res.ok) throw new Error(`API が ${res.status} を返しました`);
+      if (!res.ok) throw responseError(res.status);
       return userHistoryResponseSchema.parse(await res.json());
     },
     [userId],

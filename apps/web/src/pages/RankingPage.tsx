@@ -7,7 +7,7 @@ import {
 } from "@app/shared";
 import { useCallback } from "react";
 import { useSearchParams } from "react-router";
-import { client } from "../api";
+import { client, responseError } from "../api";
 import { useMe } from "../auth";
 import { Badge } from "../components/Badge";
 import { ButtonLink } from "../components/Button";
@@ -29,7 +29,7 @@ function periodFrom(value: string | null): RankingPeriod {
 
 async function fetchRising(): Promise<RisingResponse> {
   const res = await client.api.ranking.rising.$get();
-  if (!res.ok) throw new Error(`API が ${res.status} を返しました`);
+  if (!res.ok) throw responseError(res.status);
   return risingResponseSchema.parse(await res.json());
 }
 
@@ -39,7 +39,7 @@ export function RankingPage() {
 
   const loadRanking = useCallback(async (): Promise<RankingResponse> => {
     const res = await client.api.ranking.$get({ query: { period } });
-    if (!res.ok) throw new Error(`API が ${res.status} を返しました`);
+    if (!res.ok) throw responseError(res.status);
     return rankingResponseSchema.parse(await res.json());
   }, [period]);
   const ranking = useLoad(loadRanking);
@@ -72,7 +72,11 @@ export function RankingPage() {
 
         {ranking.state.status === "loading" && <Loading />}
         {ranking.state.status === "error" && (
-          <LoadError title="ランキングを読み込めませんでした" onRetry={ranking.retry} />
+          <LoadError
+            title="ランキングを読み込めませんでした"
+            reason={ranking.state.reason}
+            onRetry={ranking.retry}
+          />
         )}
         {ranking.state.status === "ok" && <RankingList data={ranking.state.data} />}
       </section>
@@ -154,7 +158,11 @@ function RisingSection() {
       </div>
       {rising.state.status === "loading" && <Loading />}
       {rising.state.status === "error" && (
-        <LoadError title="急上昇を読み込めませんでした" onRetry={rising.retry} />
+        <LoadError
+          title="急上昇を読み込めませんでした"
+          reason={rising.state.reason}
+          onRetry={rising.retry}
+        />
       )}
       {/* 累計のタブを開いていても急上昇は今週の基準なので、ここにも今週の期間を出す */}
       {rising.state.status === "ok" && (

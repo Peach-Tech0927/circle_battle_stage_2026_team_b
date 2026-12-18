@@ -1,0 +1,71 @@
+import { screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { expect, test, vi } from "vitest";
+import { callsTo, me, mockApi, publicUser, renderApp } from "../../test/fake-api";
+
+// ログインのあとにセッションが切れ、API が 401 を返したときの扱い。
+// 「少し待ってやり直す」では直らないので、ログインし直す案内を出し、押すとログインページへ移る。
+
+const unauthorized = () => Response.json({ ok: false, error: "unauthorized" }, { status: 401 });
+
+/** 最初はログイン中、ログイン状態を確かめ直すと未ログイン、と答える /api/auth/me */
+function authMe() {
+  let loggedIn = true;
+  return {
+    handler: () => Response.json({ user: loggedIn ? me : null }),
+    expire: () => (loggedIn = false),
+  };
+}
+
+test("最初の読み込みで 401 なら、ログインし直す案内を出し、押すとログインページへ移る", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const auth = authMe();
+  const fetchMock = mockApi({
+    "GET /api/auth/me": auth.handler,
+    "GET /api/me/summary": unauthorized,
+  });
+  renderApp("/me");
+
+  expect(await screen.findByText("ログインの期限が切れました")).toBeTruthy();
+  // 通信エラーのときの「もう一度読み込む」は出さない
+  expect(screen.queryByRole("button", { name: "もう一度読み込む" })).toBeNull();
+
+  auth.expire();
+  await userEvent.click(screen.getByRole("button", { name: "ログインし直す" }));
+  expect(await screen.findByRole("heading", { name: "ログイン", level: 1 })).toBeTruthy();
+  // ログイン状態を確かめ直している（最初の確認と、押したあとの確認の 2 回）
+  expect(callsTo(fetchMock, "/api/auth/me")).toHaveLength(2);
+});
+
+test("「もっと見る」で 401 なら、ボタンの代わりにログインし直す案内を出す", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const auth = authMe();
+  mockApi({
+    "GET /api/auth/me": auth.handler,
+    "GET /api/timeline": (url) =>
+      url.searchParams.has("cursor")
+        ? unauthorized()
+        : Response.json({
+            items: [
+              {
+                id: "1",
+                user: publicUser("a", "あおい"),
+                taskTitle: "README を書く",
+                points: 10,
+                createdAt: "2026-12-19T09:30:00.000Z",
+              },
+            ],
+            nextCursor: "cursor-1",
+          }),
+  });
+  renderApp("/");
+
+  await userEvent.click(await screen.findByRole("button", { name: "もっと見る" }));
+  expect(await screen.findByText("ログインの期限が切れました")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "もっと見る" })).toBeNull();
+  expect(screen.queryByText("続きを読み込めませんでした")).toBeNull();
+
+  auth.expire();
+  await userEvent.click(screen.getByRole("button", { name: "ログインし直す" }));
+  expect(await screen.findByRole("heading", { name: "ログイン", level: 1 })).toBeTruthy();
+});

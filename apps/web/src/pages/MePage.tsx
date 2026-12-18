@@ -7,14 +7,13 @@ import {
   myHistoryResponseSchema,
   mySummaryResponseSchema,
 } from "@app/shared";
-import { client } from "../api";
+import { client, responseError } from "../api";
 import { Avatar } from "../components/Avatar";
 import { Badge } from "../components/Badge";
 import { Card } from "../components/Card";
 import { LoadError, LoadMore, Loading } from "../components/LoadState";
 import { PageTitle } from "../components/PageTitle";
 import { PointStanding } from "../components/PointStanding";
-import { TextLink } from "../components/TextLink";
 import { displayName, formatDateTime, formatPoints, formatSignedPoints } from "../format";
 import { type Page, usePagedList } from "../usePagedList";
 import { useLoad } from "../useLoad";
@@ -23,13 +22,13 @@ import { useLoad } from "../useLoad";
 
 async function fetchSummary(): Promise<MySummaryResponse> {
   const res = await client.api.me.summary.$get();
-  if (!res.ok) throw new Error(`API が ${res.status} を返しました`);
+  if (!res.ok) throw responseError(res.status);
   return mySummaryResponseSchema.parse(await res.json());
 }
 
 async function fetchHistory(cursor: string): Promise<MyHistoryResponse> {
   const res = await client.api.me.history.$get({ query: { cursor } });
-  if (!res.ok) throw new Error(`API が ${res.status} を返しました`);
+  if (!res.ok) throw responseError(res.status);
   return myHistoryResponseSchema.parse(await res.json());
 }
 
@@ -47,7 +46,11 @@ export function MePage() {
       </PageTitle>
       {summary.state.status === "loading" && <Loading />}
       {summary.state.status === "error" && (
-        <LoadError title="マイページを読み込めませんでした" onRetry={summary.retry} />
+        <LoadError
+          title="マイページを読み込めませんでした"
+          reason={summary.state.reason}
+          onRetry={summary.retry}
+        />
       )}
       {summary.state.status === "ok" && <MeContent data={summary.state.data} />}
     </>
@@ -80,12 +83,10 @@ function MeContent({ data }: { data: MySummaryResponse }) {
                 className="flex flex-col gap-1 rounded-8 border border-solid-gray-420 px-4 py-3"
               >
                 <div className="flex flex-wrap items-center gap-2">
-                  <TextLink
-                    to={`/tasks/${encodeURIComponent(active.task.id)}`}
-                    className="text-std-17B-170 break-all"
-                  >
+                  {/* タスク詳細（/tasks/:taskId）の画面はまだないので、いまは文字だけ。画面ができる PR でリンクにする */}
+                  <span className="text-std-17B-170 break-all text-solid-gray-900">
                     {active.task.title}
-                  </TextLink>
+                  </span>
                   <Badge tone={active.status === "submitted" ? "key" : "neutral"}>
                     {ACTIVE_STATUS_LABELS[active.status]}
                   </Badge>

@@ -1,5 +1,5 @@
 import { type TimelineItem, type TimelineResponse, timelineResponseSchema } from "@app/shared";
-import { client } from "../api";
+import { client, responseError } from "../api";
 import { Card } from "../components/Card";
 import { LoadError, LoadMore, Loading } from "../components/LoadState";
 import { UserLink } from "../components/UserLink";
@@ -12,7 +12,7 @@ import { useLoad } from "../useLoad";
 /** cursor を省くと最初のページ。続きは、前の応答の nextCursor をそのまま渡す */
 async function fetchTimeline(cursor?: string): Promise<TimelineResponse> {
   const res = await client.api.timeline.$get({ query: cursor === undefined ? {} : { cursor } });
-  if (!res.ok) throw new Error(`API が ${res.status} を返しました`);
+  if (!res.ok) throw responseError(res.status);
   return timelineResponseSchema.parse(await res.json());
 }
 
@@ -24,7 +24,11 @@ export function TimelineSection() {
     <Card title="みんなの獲得">
       {first.state.status === "loading" && <Loading />}
       {first.state.status === "error" && (
-        <LoadError title="みんなの獲得を読み込めませんでした" onRetry={first.retry} />
+        <LoadError
+          title="みんなの獲得を読み込めませんでした"
+          reason={first.state.reason}
+          onRetry={first.retry}
+        />
       )}
       {first.state.status === "ok" && <TimelineList first={first.state.data} />}
     </Card>

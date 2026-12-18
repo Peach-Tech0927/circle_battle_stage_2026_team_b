@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { failureOf, type LoadFailure } from "./api";
 
 /** 続きを取る API の応答の形（タイムラインと獲得履歴で共通） */
 export type Page<T> = { items: T[]; nextCursor: string | null };
@@ -16,7 +17,7 @@ export function usePagedList<T extends { id: string }>(
 ) {
   const [page, setPage] = useState<Page<T>>(first);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<LoadFailure | null>(null);
   const inFlight = useRef(false);
   const mounted = useRef(true);
 
@@ -33,7 +34,7 @@ export function usePagedList<T extends { id: string }>(
     if (inFlight.current || cursor === null) return;
     inFlight.current = true;
     setLoadingMore(true);
-    setError(false);
+    setError(null);
     try {
       const next = await fetchPage(cursor);
       if (!mounted.current) return;
@@ -47,7 +48,7 @@ export function usePagedList<T extends { id: string }>(
       });
     } catch (e) {
       console.error("続きを読み込めませんでした", e);
-      if (mounted.current) setError(true);
+      if (mounted.current) setError(failureOf(e));
     } finally {
       inFlight.current = false;
       if (mounted.current) setLoadingMore(false);

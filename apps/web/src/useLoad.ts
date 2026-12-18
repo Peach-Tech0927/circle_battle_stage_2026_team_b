@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
+import { failureOf, type LoadFailure } from "./api";
 
-export type LoadState<T> = { status: "loading" } | { status: "error" } | { status: "ok"; data: T };
+export type LoadState<T> =
+  | { status: "loading" }
+  | { status: "error"; reason: LoadFailure }
+  | { status: "ok"; data: T };
 
 /**
  * 画面を開いたときに API から読み込む。load が変わったら（ランキングの期間を切り替えたなど）読み込み直す。
@@ -24,7 +28,7 @@ export function useLoad<T>(load: () => Promise<T>): { state: LoadState<T>; retry
       },
       (e: unknown) => {
         console.error("読み込みに失敗しました", e);
-        if (!ignore) setResult({ load, attempt, state: { status: "error" } });
+        if (!ignore) setResult({ load, attempt, state: { status: "error", reason: failureOf(e) } });
       },
     );
     return () => {

@@ -1,6 +1,6 @@
 import type { PublicUser, User } from "@app/shared";
 import { render } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, type NavigateFunction, useNavigate } from "react-router";
 import { vi } from "vitest";
 import { App } from "../src/App";
 import { AuthProvider } from "../src/auth";
@@ -33,9 +33,9 @@ export function mockApi(routes: Record<string, Handler>) {
       init?.method ?? (input instanceof Request ? input.method : "GET")
     ).toUpperCase();
     const key = `${method} ${url.pathname}`;
-    // ログイン状態の確認は、どのページでも呼ばれるので決まった応答を返す
-    if (key === "GET /api/auth/me") return Response.json({ user: me });
     const handler = routes[key];
+    // ログイン状態の確認は、どのページでも呼ばれるので、用意がなければログイン中として答える
+    if (!handler && key === "GET /api/auth/me") return Response.json({ user: me });
     if (!handler) throw new Error(`テストで用意していない API が呼ばれました: ${key}`);
     return handler(url);
   });
@@ -53,15 +53,27 @@ export function callsTo(fetchMock: ReturnType<typeof mockApi>, pathname: string)
     .filter((url) => url.pathname === pathname);
 }
 
-/** ログイン済みの状態で、アプリ全体を指定した URL から表示する（ルートの登録も一緒に確かめる） */
+/** ルーターの移動の関数を、テストから使えるよう外へ渡す */
+function CaptureNavigate({ onReady }: { onReady: (navigate: NavigateFunction) => void }) {
+  onReady(useNavigate());
+  return null;
+}
+
+/**
+ * ログイン済みの状態で、アプリ全体を指定した URL から表示する（ルートの登録も一緒に確かめる）。
+ * 返す navigate で、表示したまま別の URL へ移れる（移ったあとの表示は findBy で待つ）
+ */
 export function renderApp(path: string) {
-  return render(
+  let navigate: NavigateFunction = () => {};
+  const result = render(
     <MemoryRouter initialEntries={[path]}>
+      <CaptureNavigate onReady={(n) => (navigate = n)} />
       <AuthProvider>
         <App />
       </AuthProvider>
     </MemoryRouter>,
   );
+  return { ...result, navigate: (to: string) => navigate(to) };
 }
 
 /** 応答を止めておき、あとで返せる Promise を作る（応答待ちのあいだの操作を試すため） */
