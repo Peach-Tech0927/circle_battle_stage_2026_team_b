@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { client } from "../api";
 import { Button, focusRing } from "../components/Button";
 import { Notice } from "../components/Notice";
+import { displayName } from "../format";
 
 // 承認画面（AdminSubmissionsPage）と参加者の画面（AdminParticipantsPage）で共通の道具。
 // 承認・非承認・取り消しの呼び出しと結果の文、読み直しの世代管理、日時とメンバーの表示をまとめる。
@@ -20,9 +21,6 @@ const jstFormat = new Intl.DateTimeFormat("ja-JP", {
 export function formatJst(iso: string): string {
   return jstFormat.format(new Date(iso));
 }
-
-/** 画面に出す名前。GitHub の表示名がなければユーザー名 */
-export const displayName = (user: PublicUser) => user.name ?? user.githubUsername;
 
 /** メンバーのアイコンと名前 */
 export function UserBadge({ user }: { user: PublicUser }) {

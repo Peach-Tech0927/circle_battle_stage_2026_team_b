@@ -12,13 +12,13 @@ import { Button, focusRing } from "../components/Button";
 import { Card } from "../components/Card";
 import { Notice } from "../components/Notice";
 import { PageTitle } from "../components/PageTitle";
+import { displayName } from "../format";
 import {
   ActionButton,
   ActionResult,
   RowConfirm,
   type RowActions,
   UserBadge,
-  displayName,
   formatJst,
   useAdminAction,
   useLatestLoad,

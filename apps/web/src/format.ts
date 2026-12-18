@@ -63,7 +63,17 @@ export function formatRank(rank: number | null): string {
   return rank === null ? "—" : `${rank}位`;
 }
 
-/** 画面に出す名前。GitHub の表示名がない人は、GitHub のユーザー名を出す */
+/**
+ * 文字の並ぶ向きを変える制御文字（U+202A〜202E、U+2066〜2069、U+200E、U+200F、U+061C）。
+ * 名前に混ざっていると、隣に並ぶ文（「◯◯ さんの『タスク名』」など）の見え方まで入れ替わるので、表示の前に取り除く
+ */
+const BIDI_CONTROLS = /[\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C]/g;
+
+/**
+ * 画面に出す名前。どの画面もこの関数を通す。
+ * GitHub の表示名がない人と、表示名が空・空白だけ（向きの制御文字を除いたあと）の人は、GitHub のユーザー名を出す
+ */
 export function displayName(user: { name: string | null; githubUsername: string }): string {
-  return user.name ?? user.githubUsername;
+  const name = user.name?.replace(BIDI_CONTROLS, "").trim();
+  return name ? name : user.githubUsername;
 }

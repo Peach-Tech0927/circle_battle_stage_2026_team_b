@@ -2,6 +2,7 @@ import { useMe } from "../auth";
 import { ButtonLink } from "../components/Button";
 import { Card } from "../components/Card";
 import { PageTitle } from "../components/PageTitle";
+import { displayName } from "../format";
 import { TimelineSection } from "./TimelineSection";
 
 // メンバー画面のホーム。ログインした全員（運営も含む）が使う。みんなの獲得（タイムライン）を出す。
@@ -10,7 +11,7 @@ export function MemberHomePage() {
 
   return (
     <>
-      <PageTitle title="ホーム">ようこそ、{me.name ?? me.githubUsername} さん。</PageTitle>
+      <PageTitle title="ホーム">ようこそ、{displayName(me)} さん。</PageTitle>
 
       {/* 運営の人にだけ出す。本当の権限チェックは API 側で行っている */}
       {me.isAdmin && (

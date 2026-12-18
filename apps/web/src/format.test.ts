@@ -37,3 +37,21 @@ test("表示名がない人は、GitHub のユーザー名を出す", () => {
   expect(displayName({ name: "桃 太郎", githubUsername: "momo" })).toBe("桃 太郎");
   expect(displayName({ name: null, githubUsername: "momo" })).toBe("momo");
 });
+
+test("表示名が空・空白だけなら、GitHub のユーザー名を出す。前後の空白は落とす", () => {
+  expect(displayName({ name: "", githubUsername: "momo" })).toBe("momo");
+  expect(displayName({ name: " \t\u3000 ", githubUsername: "momo" })).toBe("momo");
+  expect(displayName({ name: "  桃 太郎  ", githubUsername: "momo" })).toBe("桃 太郎");
+});
+
+test("文字の向きを変える制御文字は取り除き、それしかなければ GitHub のユーザー名を出す", () => {
+  // RLO（U+202E）で後ろの文字を右から左に見せる名前
+  expect(displayName({ name: "\u202Eevil\u202C", githubUsername: "momo" })).toBe("evil");
+  expect(
+    displayName({
+      name: "\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069\u200E\u200F\u061C",
+      githubUsername: "momo",
+    }),
+  ).toBe("momo");
+  expect(displayName({ name: "桃\u2067太\u2069郎", githubUsername: "momo" })).toBe("桃太郎");
+});
