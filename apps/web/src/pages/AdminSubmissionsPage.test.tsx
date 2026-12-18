@@ -201,11 +201,15 @@ test("非承認は行の中に確認を出し、やめると API を呼ばず、
 
   const rejectButton = within(rowOf("桃 花子")).getByRole("button", { name: "非承認にする" });
   await userEvent.click(rejectButton);
-  // 確認は押した行の中に出て、確定のボタンにフォーカスが移る
+  // 確認は押した行の中に、問いかけを名前にしたまとまりとして出る。
+  // フォーカスは問いかけの文に移す（確定のボタンに移すと、Enter を続けて押しただけで確定してしまう）
   const row = rowOf("桃 花子");
-  expect(row.textContent).toContain("桃 花子 さんの「写真を撮る」を非承認にしますか？");
-  const confirmButton = within(row).getByRole("button", { name: "非承認を確定する" });
-  expect(document.activeElement).toBe(confirmButton);
+  const question = "桃 花子 さんの「写真を撮る」を非承認にしますか？";
+  const group = within(row).getByRole("group", { name: question });
+  expect(document.activeElement).toBe(within(group).getByText(question));
+  expect(within(group).getByRole("button", { name: "非承認を確定する" })).toBeTruthy();
+  // 確認は結果を知らせる status の中には置かない
+  expect(group.closest("[role=status]")).toBeNull();
   // 確認を開いているあいだは、ほかの行の操作を受け付けない
   const otherApprove = within(rowOf("梅 次郎")).getByRole("button", { name: "承認する" });
   expect(otherApprove.getAttribute("aria-disabled")).toBe("true");
@@ -384,4 +388,42 @@ test("一覧を読めなければ、やり直しのボタンを出す", async ()
   fail = false;
   await userEvent.click(screen.getByRole("button", { name: "もう一度読み込む" }));
   expect(await screen.findByText("承認待ちの参加はありません。")).toBeTruthy();
+});
+
+test("一覧の読み込みで 401 なら、通信の問題ではなくログインし直す案内を出す", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  // 片方だけが 401 でも、ログインし直す案内にする
+  handler = (path, method) =>
+    path === "/api/admin/recent-grants"
+      ? Response.json({ ok: false, error: "unauthorized" }, { status: 401 })
+      : defaultHandler(path, method);
+  render(
+    <MemoryRouter>
+      <AuthProvider>
+        <WhenLoggedIn>
+          <AdminSubmissionsPage />
+        </WhenLoggedIn>
+      </AuthProvider>
+    </MemoryRouter>,
+  );
+  expect((await screen.findByRole("alert")).textContent).toContain("ログインの期限が切れました");
+  expect(screen.getByRole("button", { name: "ログインし直す" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "もう一度読み込む" })).toBeNull();
+});
+
+test("操作で 401 が返ったら、ログインし直す案内を出してそこへフォーカスを移し、一覧は読み直さない", async () => {
+  server.submissions = [submission("p1", "桃 花子", "写真を撮る")];
+  handler = (path, method) =>
+    method === "POST"
+      ? Response.json({ ok: false, error: "unauthorized" }, { status: 401 })
+      : defaultHandler(path, method);
+  await renderPage();
+
+  await userEvent.click(within(rowOf("桃 花子")).getByRole("button", { name: "承認する" }));
+
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("ログインの期限が切れました");
+  const relogin = screen.getByRole("button", { name: "ログインし直す" });
+  expect(document.activeElement?.contains(relogin)).toBe(true);
+  expect(countOf("GET /api/admin/submissions")).toBe(1);
 });

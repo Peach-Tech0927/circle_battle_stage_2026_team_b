@@ -3,11 +3,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router";
 import { client, failureOf, type LoadFailure, responseError } from "../api";
 import { useMe } from "../auth";
+import { ActionResult, type ActionResultValue } from "../components/ActionResult";
 import { Badge } from "../components/Badge";
 import { Button, ButtonLink } from "../components/Button";
 import { Card } from "../components/Card";
+import { ConfirmAction } from "../components/ConfirmAction";
 import { LoadError, Loading } from "../components/LoadState";
-import { Notice } from "../components/Notice";
 import { PageTitle } from "../components/PageTitle";
 import { TextLink } from "../components/TextLink";
 import { formatPoints } from "../format";
@@ -58,12 +59,6 @@ const actionTexts: Record<Action, { name: string; done: string; failed: string; 
     },
     leave: { name: "辞退", done: "辞退しました", failed: "辞退できませんでした" },
   };
-
-type Result =
-  | { kind: "success"; title: string; detail?: string }
-  | { kind: "error"; title: string; detail: string }
-  /** ログインの期限が切れていた。ほかの画面と同じく、ログインし直す案内を出す */
-  | { kind: "unauthorized" };
 
 /** 操作の API を呼ぶ。参加・辞退は /participation、判定依頼・取り下げは /participation/submission */
 function callAction(action: Action, taskId: string) {
@@ -163,9 +158,10 @@ function TaskDetail({ taskId }: { taskId: string }) {
   const [load, setLoad] = useState<Load>({ state: "loading" });
   /** 実行中の操作。押せないようにし、二重に送らない */
   const [running, setRunning] = useState<Action | null>(null);
-  const [result, setResult] = useState<Result | null>(null);
-  /** 辞退の確認を出しているか */
-  const [confirmingLeave, setConfirmingLeave] = useState(false);
+  /** 操作の結果。unauthorized なら、ほかの画面と同じくログインし直す案内を出す */
+  const [result, setResult] = useState<ActionResultValue | null>(null);
+  /** 辞退の確認を出しているか。出しているときは、開いたボタン（やめたらフォーカスを戻す先）を持つ */
+  const [confirmingLeave, setConfirmingLeave] = useState<{ opener: HTMLElement } | null>(null);
   /**
    * 詳細の読み込みの世代番号。読み込みを始めるたびに増やし、最後に始めた読み込みの結果だけを表示に使う。
    * 遅れて届いた古い応答で、新しい状態を上書きしないため
@@ -217,7 +213,7 @@ function TaskDetail({ taskId }: { taskId: string }) {
     runningRef.current = true;
     setRunning(action);
     setResult(null);
-    setConfirmingLeave(false);
+    setConfirmingLeave(null);
     const texts = actionTexts[action];
     const failed = texts.failed;
     try {
@@ -231,7 +227,7 @@ function TaskDetail({ taskId }: { taskId: string }) {
         setResult({
           kind: "success",
           title: growthJoin ? "挑戦を始めました" : texts.done,
-          detail: texts.detail,
+          message: texts.detail,
         });
         // 応答は自分の進捗だけなので、参加人数や募集の状態も含めて詳細を読み直す。
         // 読み直しが終わるまでは操作を受け付けない（古い表示のまま、もう一度押されないように）
@@ -245,7 +241,7 @@ function TaskDetail({ taskId }: { taskId: string }) {
         setResult({
           kind: "error",
           title: failed,
-          detail: `${conflictMessage(body)}最新の状態を表示しています。`,
+          message: `${conflictMessage(body)}最新の状態を表示しています。`,
         });
         // 状態が画面の表示と食い違っているので、最新の状態を読み直す
         await reload();
@@ -267,7 +263,7 @@ function TaskDetail({ taskId }: { taskId: string }) {
       setResult({
         kind: "error",
         title: failed,
-        detail: "処理に失敗しました。もう一度お試しください。",
+        message: "処理に失敗しました。もう一度お試しください。",
       });
     } finally {
       runningRef.current = false;
@@ -308,14 +304,8 @@ function TaskDetail({ taskId }: { taskId: string }) {
       {back}
       <PageTitle title={task.title} />
 
-      {result?.kind === "unauthorized" && (
-        <LoadError title="ログインの期限が切れました" reason="unauthorized" onRetry={retry} />
-      )}
-      {(result?.kind === "success" || result?.kind === "error") && (
-        <Notice kind={result.kind} title={result.title}>
-          {result.detail}
-        </Notice>
-      )}
+      {/* 操作すると押したボタンが消えるので、結果が出たらここへフォーカスを移す */}
+      <ActionResult result={result} />
 
       <Card title="タスクの情報">
         <TaskFacts task={task} />
@@ -366,29 +356,33 @@ function TaskDetail({ taskId }: { taskId: string }) {
                 {running === "withdraw" ? "送信中…" : "判定の依頼を取り下げる"}
               </Button>
             )}
-            {!confirmingLeave && (
-              <Button variant="text" onClick={() => setConfirmingLeave(true)} aria-disabled={busy}>
-                辞退する
-              </Button>
-            )}
+            {/* 確認のあいだも残し（押せない状態にする）、やめたらここへフォーカスを戻す */}
+            <Button
+              variant="text"
+              onClick={(e) => {
+                if (runningRef.current || confirmingLeave) return;
+                setResult(null);
+                setConfirmingLeave({ opener: e.currentTarget });
+              }}
+              aria-disabled={busy || confirmingLeave !== null}
+            >
+              辞退する
+            </Button>
           </div>
         )}
 
         {/* 辞退は戻せないので、もう一度確かめてから送る */}
         {confirmingLeave && (my?.status === "in_progress" || my?.status === "submitted") && (
-          <div className="w-full">
-            <Notice kind="info" title="このタスクを辞退しますか？">
-              <p>辞退すると参加から外れます。募集中であれば、あとから参加し直せます。</p>
-              <div className="mt-3 flex flex-wrap items-center gap-4">
-                <Button variant="outline" onClick={() => run("leave")} aria-disabled={busy}>
-                  {running === "leave" ? "送信中…" : "辞退を確定する"}
-                </Button>
-                <Button variant="text" onClick={() => setConfirmingLeave(false)}>
-                  やめる
-                </Button>
-              </div>
-            </Notice>
-          </div>
+          <ConfirmAction
+            question="このタスクを辞退しますか？"
+            detail={<p>辞退すると参加から外れます。募集中であれば、あとから参加し直せます。</p>}
+            confirmLabel="辞退を確定する"
+            size="md"
+            opener={confirmingLeave.opener}
+            busy={busy}
+            onConfirm={() => void run("leave")}
+            onCancel={() => setConfirmingLeave(null)}
+          />
         )}
       </Card>
     </>

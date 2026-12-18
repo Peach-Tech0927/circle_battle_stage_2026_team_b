@@ -201,3 +201,12 @@ test("URL の ID が ID の形でなければ、API を呼ばずに「見つか�
   expect(await screen.findByRole("heading", { level: 1, name: /見つかりません/ })).toBeTruthy();
   expect(calls).toEqual([]);
 });
+
+test("一覧の読み込みで 401 なら、ログインし直す案内を出す", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  handler = () => Response.json({ ok: false, error: "unauthorized" }, { status: 401 });
+  renderPage();
+  expect((await screen.findByRole("alert")).textContent).toContain("ログインの期限が切れました");
+  expect(screen.getByRole("button", { name: "ログインし直す" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "もう一度読み込む" })).toBeNull();
+});

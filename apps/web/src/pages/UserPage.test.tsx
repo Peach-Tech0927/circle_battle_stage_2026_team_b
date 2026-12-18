@@ -111,6 +111,36 @@ test("履歴の「もっと見る」は、そのユーザーの history に next
   expect(
     callsTo(fetchMock, `/api/users/${U1}/history`).map((url) => url.searchParams.get("cursor")),
   ).toEqual(["cursor-1"]);
+  // 最後のページを読んでボタンが消えたら、読み切ったことを出し、フォーカスを body に落とさずそこへ移す
+  expect(screen.queryByRole("button", { name: "もっと見る" })).toBeNull();
+  expect(document.activeElement).toBe(screen.getByText("すべて表示しました。"));
+});
+
+test("最初から続きがない履歴では、「すべて表示しました。」は出さない", async () => {
+  mockApi({ [`GET /api/users/${U1}`]: () => Response.json(profile()) });
+  renderApp(`/users/${U1}`);
+  expect(await screen.findByText("『README を書く』をクリア")).toBeTruthy();
+  expect(screen.queryByText("すべて表示しました。")).toBeNull();
+});
+
+test("続きがまだあるときは、「もっと見る」が残り、フォーカスもそこに残る", async () => {
+  mockApi({
+    [`GET /api/users/${U1}`]: () =>
+      Response.json(profile({ history: { ...profile().history, nextCursor: "cursor-1" } })),
+    [`GET /api/users/${U1}/history`]: () =>
+      Response.json({
+        items: [
+          { id: "e0", taskTitle: "写真を撮る", points: 5, createdAt: "2026-12-18T09:30:00.000Z" },
+        ],
+        nextCursor: "cursor-2",
+      }),
+  });
+  renderApp(`/users/${U1}`);
+  const more = await screen.findByRole("button", { name: "もっと見る" });
+  await userEvent.click(more);
+  expect(await screen.findByText("『写真を撮る』をクリア")).toBeTruthy();
+  expect(document.activeElement).toBe(more);
+  expect(screen.queryByText("すべて表示しました。")).toBeNull();
 });
 
 test("別のユーザーへ移ったあとに、前のユーザーの応答が遅れて届いても混ざらない", async () => {

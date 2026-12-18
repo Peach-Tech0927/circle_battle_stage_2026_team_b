@@ -1,6 +1,7 @@
+import { useEffect, useRef, useState } from "react";
 import type { LoadFailure } from "../api";
 import { useAuth } from "../auth";
-import { Button } from "./Button";
+import { Button, focusRing } from "./Button";
 import { Notice } from "./Notice";
 
 // 読み込み中と、読み込みに失敗したときの表示。どの画面も同じ言い方にする。
@@ -19,7 +20,7 @@ export function Loading({ label = "読み込み中…" }: { label?: string }) {
  * /login へ直接移ると、画面はまだログイン中のつもりなのでホームへ戻されてしまう。
  * そこでログイン状態を確かめ直し、未ログインと分かったら、いつもの仕組み（RequireUser）でログインページへ移す
  */
-function SessionExpired() {
+export function SessionExpired() {
   const { reload } = useAuth();
   return (
     <div className="flex w-full flex-col items-start gap-3">
@@ -56,7 +57,12 @@ export function LoadError({
   );
 }
 
-/** 一覧の下に置く「もっと見る」。続きがなければ何も出さない */
+/**
+ * 一覧の下に置く「もっと見る」。最初から続きがなければ何も出さない。
+ * 続きを読み切ってボタンが消えたら「すべて表示しました。」を出し、フォーカスが body に落ちていればそこへ移す
+ * （押したボタンが消えると、キーボードや読み上げソフトの利用者がページの先頭からやり直しになるため）。
+ * まだ続きがあるときは、ボタンが残るのでフォーカスもボタンに残る
+ */
 export function LoadMore({
   hasMore,
   loading,
@@ -68,6 +74,22 @@ export function LoadMore({
   error: LoadFailure | null;
   onLoadMore: () => void;
 }) {
+  // 続きがある状態で始まり、このあいだに読み切ったか。続きは増えないので、hasMore が true に戻ることはない
+  const [startedWithMore] = useState(hasMore);
+  const finished = startedWithMore && !hasMore;
+  const done = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    const active = document.activeElement;
+    if (finished && (active === null || active === document.body)) done.current?.focus();
+  }, [finished]);
+
+  if (finished) {
+    return (
+      <p ref={done} tabIndex={-1} className={`rounded-4 ${focusRing}`}>
+        すべて表示しました。
+      </p>
+    );
+  }
   if (!hasMore) return null;
   // ログインし直すまで続きは読めないので、「もっと見る」の代わりに案内を出す
   if (error === "unauthorized") return <SessionExpired />;

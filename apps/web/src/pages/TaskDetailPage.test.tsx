@@ -182,6 +182,8 @@ describe("操作", () => {
 
     expect(await screen.findByText("参加しました")).toBeTruthy();
     expect(await screen.findByRole("button", { name: "判定をお願いする" })).toBeTruthy();
+    // 押した「やります」は消えるので、フォーカスは body に落とさず結果の表示へ移す
+    expect(document.activeElement?.textContent).toContain("参加しました");
     expect(callsOf(fetchMock)).toEqual([
       `GET /api/tasks/${T1}`,
       `POST /api/tasks/${T1}/participation`,
@@ -237,14 +239,29 @@ describe("操作", () => {
     expect(callsOf(fetchMock)).toContain(`DELETE /api/tasks/${T1}/participation/submission`);
   });
 
-  test("辞退は確認を挟み、「やめる」なら送らない", async () => {
+  test("辞退は確認を挟み、「やめる」なら送らない。開いたら問いかけに、やめたら「辞退する」にフォーカスを移す", async () => {
     const fetchMock = await openWith(joined);
+    const question = "このタスクを辞退しますか？";
 
-    await userEvent.click(screen.getByRole("button", { name: "辞退する" }));
-    expect(screen.getByText("このタスクを辞退しますか？")).toBeTruthy();
+    const leave = screen.getByRole("button", { name: "辞退する" });
+    await userEvent.click(leave);
+    // 問いかけを名前にしたまとまり。フォーカスは確定のボタンではなく問いかけの文へ
+    const group = screen.getByRole("group", { name: question });
+    expect(document.activeElement).toBe(within(group).getByText(question));
+    expect(group.closest("[role=status]")).toBeNull();
+    // 確認のあいだも「辞退する」は残し、押せない状態にする
+    expect(leave.getAttribute("aria-disabled")).toBe("true");
+
     await userEvent.click(screen.getByRole("button", { name: "やめる" }));
+    expect(screen.queryByText(question)).toBeNull();
+    expect(document.activeElement).toBe(leave);
+    expect(leave.getAttribute("aria-disabled")).toBe("false");
 
-    expect(screen.queryByText("このタスクを辞退しますか？")).toBeNull();
+    // Esc でもやめられ、「辞退する」へフォーカスが戻る
+    await userEvent.click(leave);
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByText(question)).toBeNull();
+    expect(document.activeElement).toBe(leave);
     expect(callsOf(fetchMock)).toEqual([`GET /api/tasks/${T1}`]);
   });
 
@@ -261,6 +278,8 @@ describe("操作", () => {
 
     expect(await screen.findByText("辞退しました")).toBeTruthy();
     expect(await screen.findByRole("button", { name: "やります" })).toBeTruthy();
+    // 確認も「辞退する」も消えるので、フォーカスは結果の表示へ移す
+    expect(document.activeElement?.textContent).toContain("辞退しました");
     expect(callsOf(fetchMock)).toEqual([
       `GET /api/tasks/${T1}`,
       `DELETE /api/tasks/${T1}/participation`,

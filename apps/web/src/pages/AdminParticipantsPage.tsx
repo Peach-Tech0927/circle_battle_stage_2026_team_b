@@ -6,18 +6,18 @@ import {
 } from "@app/shared";
 import { useCallback } from "react";
 import { useParams } from "react-router";
-import { client } from "../api";
+import { client, responseError } from "../api";
 import { useMe } from "../auth";
+import { ActionResult } from "../components/ActionResult";
 import { Badge } from "../components/Badge";
-import { Button, ButtonLink } from "../components/Button";
+import { ButtonLink } from "../components/Button";
 import { Card } from "../components/Card";
-import { Notice } from "../components/Notice";
+import { LoadError, Loading } from "../components/LoadState";
 import { PageTitle } from "../components/PageTitle";
 import { displayName } from "../format";
 import { isId } from "../ids";
 import {
   ActionButton,
-  ActionResult,
   RowConfirm,
   type RowActions,
   UserBadge,
@@ -43,7 +43,7 @@ async function fetchParticipants(taskId: string): Promise<AdminParticipantsRespo
   // 404 で null に絞ったあとは型の上で失敗の状態が残らないので、number に広げて見る
   const status: number = res.status;
   if (status === 404) return null;
-  if (!res.ok) throw new Error(`API が ${status} を返しました`);
+  if (!res.ok) throw responseError(status);
   return adminParticipantsResponseSchema.parse(await res.json());
 }
 
@@ -79,18 +79,10 @@ function Participants({ taskId }: { taskId: string }) {
 
       <ActionResult result={result} />
 
-      {state.status === "loading" && <p className="text-std-16N-170">読み込み中…</p>}
+      {state.status === "loading" && <Loading />}
+      {/* 401 なら、メンバーの画面と同じくログインし直す案内になる */}
       {state.status === "error" && (
-        <>
-          <Notice kind="error" title="一覧を読み込めませんでした">
-            通信の状態か、サーバーに問題がある可能性があります。少し待ってから、もう一度お試しください。
-          </Notice>
-          <div>
-            <Button variant="outline" onClick={() => reload()}>
-              もう一度読み込む
-            </Button>
-          </div>
-        </>
+        <LoadError title="一覧を読み込めませんでした" reason={state.reason} onRetry={reload} />
       )}
 
       {data && (
