@@ -21,8 +21,14 @@ const contributionInput = {
   type: "contribution",
 };
 
-/** 運営としてタスクを 1 件作る。上書きしたい項目だけ渡す */
-async function createTask(overrides: Record<string, unknown> = {}) {
+/**
+ * 運営としてタスクを 1 件作る。上書きしたい項目だけ渡す。
+ * 作成 API は過去の締め切りを断るので、締め切りを過ぎたタスクは作ったあとに DB で締め切りを書き換える
+ */
+async function createTask(
+  overrides: Record<string, unknown> = {},
+  { pastClosesAt = false }: { pastClosesAt?: boolean } = {},
+) {
   const { cookie } = await loginAsAdmin();
   const res = await sendJson(
     "POST",
@@ -31,7 +37,11 @@ async function createTask(overrides: Record<string, unknown> = {}) {
     cookie,
   );
   expect(res.status).toBe(201);
-  return (await res.json()) as Task;
+  const task = (await res.json()) as Task;
+  if (!pastClosesAt) return task;
+  const closesAt = "2000-01-01T00:00:00.000Z";
+  await drizzle(env.DB).update(tasks).set({ closesAt }).where(eq(tasks.id, task.id));
+  return { ...task, closesAt };
 }
 
 const join = (taskId: string, cookie?: string) =>
@@ -158,7 +168,7 @@ describe("POST /api/tasks/:taskId/participation（参加する）", () => {
   });
 
   test("締め切りを過ぎたタスクは 409 not_recruiting（deadline_passed）", async () => {
-    const task = await createTask({ closesAt: "2000-01-01T00:00:00.000Z" });
+    const task = await createTask({}, { pastClosesAt: true });
     const { cookie } = await loginAsMember();
     const res = await join(task.id, cookie);
     expect(res.status).toBe(409);
@@ -186,11 +196,7 @@ describe("POST /api/tasks/:taskId/participation（参加する）", () => {
   });
 
   test("当てはまる理由はすべて返す", async () => {
-    const task = await createTask({
-      status: "closed",
-      capacity: 1,
-      closesAt: "2000-01-01T00:00:00.000Z",
-    });
+    const task = await createTask({ status: "closed", capacity: 1 }, { pastClosesAt: true });
     const other = await loginAsMember();
     await insertProgress(task.id, other.user.id, "completed");
     const { cookie } = await loginAsMember();

@@ -317,7 +317,8 @@ const list = await send("GET", "/api/tasks", member.cookie);
 ```
 
 - `loginAsMember()` と `loginAsAdmin()` は、呼ぶたびにユーザーを 1 人作ってログインした状態にし、`cookie`（そのまま Cookie ヘッダーに入れる値）と `user`（作ったユーザーの行）を返します。
-- `sendJson` は `Content-Type: application/json` を自動で付けます。自分で `request` を使って JSON を送るときは、これを忘れると 400 になります。
+- `sendJson` は `Content-Type: application/json` を自動で付けます。自分で `request` を使って JSON を送るときは、これを忘れると、タスクの作成・編集の API は 415（`unsupported_media_type`）を返します。
+- タスクの作成 API は、いまより前の締め切りを断ります。テストで使う締め切りは `Date.now()` からの相対で作ります（決まった日付はいずれ過去になります）。締め切りを過ぎたタスクが要るときは、作ったあとに DB で `closes_at` を書き換えます（`apps/api/test/participation.test.ts` の `createTask`）。
 - DB を直接見たいときは、`import { env } from "cloudflare:workers"` の `env.DB` を Drizzle に渡します。
 - 進捗の行は、メンバーの API（`/api/tasks/:taskId/participation` など）で作るほか、`helpers.ts` の `insertProgress` で DB に直接入れることもできます（完了など、メンバーの API だけでは作れない状態から始めるとき）。台帳の行は、承認・取り消しの API で作るほか、`insertGrant`（付与）、`insertReversal`（取り消し）で直接入れることもできます。`insertGrant` と `insertReversal` は、最後の引数で `createdAt`（日時）を指定できます。
 - 日時で結果が変わる API（ランキングなど）は、`points-helpers.ts` の `freezeTime` で「いま」を固定して試します。`login()` より先に呼びます（セッションの期限が「いま」から決まるため）。

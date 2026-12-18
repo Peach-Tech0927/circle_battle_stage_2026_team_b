@@ -1,4 +1,9 @@
-import { createTaskSchema, growthLimitIssues, updateTaskSchema } from "@app/shared";
+import {
+  closesAtPastIssues,
+  createTaskSchema,
+  growthLimitIssues,
+  updateTaskSchema,
+} from "@app/shared";
 import { and, eq, notExists } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { Hono } from "hono";
@@ -17,9 +22,25 @@ type Parser<T> = {
   ): { success: true; data: T } | { success: false; error: { issues: InputIssue[] } };
 };
 
-/** 本文を検証し、RPC クライアントにも入力の型を伝える */
+/**
+ * JSON として読む Content-Type か。hono の validator と同じ判定（application/json と application/◯◯+json。charset などの付加は無視）。
+ * これに当たらない本文を、validator は読まずに {} として渡してくる
+ */
+function isJsonContentType(contentType: string | undefined): boolean {
+  const mediaType = (contentType ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  return /^application\/([\w.-]+\+)?json$/.test(mediaType);
+}
+
+/**
+ * 本文を検証し、RPC クライアントにも入力の型を伝える。
+ * Content-Type が JSON でなければ 415 で断る（{} として検証すると、全項目が未入力のエラーになって原因が分かりにくいため）。
+ * 本文のない POST・DELETE を落とさないよう、アプリ全体ではなく本文を受けるルートにだけ掛ける
+ */
 const taskJson = <T>(schema: Parser<T>) =>
   validator("json", (value, c) => {
+    if (!isJsonContentType(c.req.header("Content-Type"))) {
+      return c.json({ ok: false, error: "unsupported_media_type" }, 415);
+    }
     const result = schema.safeParse(value);
 
     if (!result.success) {
@@ -60,7 +81,14 @@ export const adminTaskRoutes = new Hono<AppEnv>()
     }
     const input = c.req.valid("json");
     const db = drizzle(c.env.DB);
-    const now = new Date().toISOString();
+    const nowDate = new Date();
+    // 作るタスクの締め切りは、いまより後だけ。いまの時刻で決まるのでスキーマではなくここで確かめる
+    // （編集では、過去にして「その場で締め切る」ことを許す）
+    const pastIssues = closesAtPastIssues(input, nowDate);
+    if (pastIssues.length > 0) {
+      return c.json({ ok: false, error: "invalid_input", issues: pastIssues }, 400);
+    }
+    const now = nowDate.toISOString();
     const task = {
       ...input,
       id: crypto.randomUUID(),

@@ -1,5 +1,11 @@
 import { describe, expect, test } from "vitest";
-import { createTaskSchema, updateTaskSchema, memberTaskSchema } from "./index";
+import {
+  closesAtPastIssues,
+  createTaskSchema,
+  memberTaskSchema,
+  taskTextLength,
+  updateTaskSchema,
+} from "./index";
 
 // 正しい入力。各テストでは 1 項目だけを変えて、その項目の決まりだけを確かめる
 const valid = {
@@ -15,6 +21,20 @@ const valid = {
 function parse(override: Record<string, unknown>) {
   return createTaskSchema.safeParse({ ...valid, ...override });
 }
+
+/** 成功したときの値（整えたあとの値）。失敗したら undefined */
+function parsedData(override: Record<string, unknown>) {
+  return parse(override).data;
+}
+
+/** 失敗したときに、エラーの文の一覧を返す（成功したら undefined） */
+function errorMessages(override: Record<string, unknown>) {
+  const result = parse(override);
+  return result.success ? undefined : result.error.issues.map((issue) => issue.message);
+}
+
+/** 家族の絵文字（男性 ZWJ 女性 ZWJ 女の子）。5 コードポイントで、見た目は 1 文字 */
+const FAMILY = "\u{1f468}\u200d\u{1f469}\u200d\u{1f467}";
 
 /** 失敗したときに、どの項目のエラーかを返す（成功したら undefined） */
 function errorPaths(override: Record<string, unknown>) {
@@ -37,6 +57,61 @@ describe("createTaskSchema", () => {
     test("空白だけは断る（前後の空白を取ってから数える）", () => {
       expect(errorPaths({ title: "   " })).toEqual(["title"]);
     });
+
+    test.each([
+      ["日本語と英数字", "部室の掃除 2026"],
+      ["ZWJ の家族の絵文字", `家族${FAMILY}`],
+      ["異体字セレクタ U+FE0F 付きの絵文字", "\u2764\ufe0f"],
+      ["漢字の異体字（葛 + U+E0100）", "\u845b\u{e0100}城市"],
+    ])("%s は通る", (_, title) => {
+      expect(parsedData({ title })?.title).toBe(title);
+    });
+
+    test.each([
+      ["単独サロゲート", "a\ud800b"],
+      ["RLO（U+202E）", "abc\u202edef"],
+      ["LRI（U+2066）", "abc\u2066def"],
+      ["ALM（U+061C）", "abc\u061cdef"],
+      ["NUL", "abc\u0000"],
+      ["C1 制御文字（U+0085）", "abc\u0085def"],
+      ["タブ", "abc\tdef"],
+      ["段落区切り（U+2029）", "abc\u2029def"],
+    ])("%s は断る", (_, title) => {
+      expect(errorMessages({ title })).toEqual(["タイトルに使えない文字が含まれています"]);
+    });
+
+    test.each([
+      ["\\n", "上\n下"],
+      ["\\r", "上\r下"],
+    ])("改行（%s）は断る（1 行）", (_, title) => {
+      expect(errorMessages({ title })).toEqual(["タイトルに改行は使えません"]);
+    });
+
+    test.each([
+      ["ゼロ幅スペースだけ", "\u200b\u200b"],
+      ["全角空白だけ", "\u3000\u3000"],
+      ["ZWJ と U+FE0F だけ", "\u200d\ufe0f"],
+      ["U+034F（結合書記素接合子）だけ", "\u034f"],
+      ["点字の空白（U+2800）だけ", "\u2800\u2800"],
+      ["ハングルの空白文字だけ", "\u3164"],
+      ["空", ""],
+    ])("%s は「入力してください」で断る", (_, title) => {
+      expect(errorMessages({ title })).toEqual(["タイトルを入力してください"]);
+    });
+
+    test("NFC に正規化して保存する（e + 結合アクセント → é）", () => {
+      expect(parsedData({ title: "Cafe\u0301" })?.title).toBe("Caf\u00e9");
+    });
+
+    test("NFC に正規化してから数える（結合文字 50 組は 50 文字として通る）", () => {
+      expect(parse({ title: "e\u0301".repeat(50) }).success).toBe(true);
+      expect(errorPaths({ title: "e\u0301".repeat(51) })).toEqual(["title"]);
+    });
+
+    test("コードポイントで数える（サロゲートペアの 𠮷 は 1 文字）", () => {
+      expect(parse({ title: "\u{20bb7}".repeat(50) }).success).toBe(true);
+      expect(errorPaths({ title: "\u{20bb7}".repeat(51) })).toEqual(["title"]);
+    });
   });
 
   describe("説明", () => {
@@ -46,6 +121,46 @@ describe("createTaskSchema", () => {
     test("3,001 文字は断る", () => {
       expect(errorPaths({ description: "あ".repeat(3001) })).toEqual(["description"]);
     });
+
+    test("改行とタブは通る", () => {
+      const description = "1. 机を拭く\n2. 床を掃く\n\tゴミは持ち帰る";
+      expect(parsedData({ description })?.description).toBe(description);
+    });
+
+    test("\\r\\n と \\r は \\n にそろえる", () => {
+      expect(parsedData({ description: "上\r\n中\r下" })?.description).toBe("上\n中\n下");
+    });
+
+    test("\\r\\n は 1 文字として数える（3,000 文字ちょうどで通る）", () => {
+      const description = `${"あ".repeat(2998)}\r\nい`;
+      expect(parse({ description }).success).toBe(true);
+    });
+
+    test("NFC に正規化してから数える（結合文字 3,000 組は通り、3,001 組は断る）", () => {
+      expect(parse({ description: "e\u0301".repeat(3000) }).success).toBe(true);
+      expect(errorPaths({ description: "e\u0301".repeat(3001) })).toEqual(["description"]);
+    });
+
+    test.each([
+      ["単独サロゲート", "a\udfffb"],
+      ["RLO（U+202E）", "abc\u202edef"],
+      ["NUL", "abc\u0000"],
+      ["垂直タブ", "abc\u000bdef"],
+      ["行区切り（U+2028）", "abc\u2028def"],
+    ])("%s は断る", (_, description) => {
+      expect(errorMessages({ description })).toEqual(["説明に使えない文字が含まれています"]);
+    });
+
+    test.each([
+      ["ゼロ幅スペースと改行だけ", "\u200b\n\u200b"],
+      ["全角空白とタブだけ", "\u3000\t\u3000"],
+    ])("%s は「入力してください」で断る", (_, description) => {
+      expect(errorMessages({ description })).toEqual(["説明を入力してください"]);
+    });
+
+    test("ZWJ の家族の絵文字は通る", () => {
+      expect(parse({ description: `みんなで${FAMILY}` }).success).toBe(true);
+    });
   });
 
   describe("ポイント", () => {
@@ -54,6 +169,9 @@ describe("createTaskSchema", () => {
     });
     test.each([0, 10001, 1.5])("%d は断る", (rewardPoints) => {
       expect(errorPaths({ rewardPoints })).toEqual(["rewardPoints"]);
+    });
+    test("未入力は「ポイントを入力してください」", () => {
+      expect(errorMessages({ rewardPoints: undefined })).toEqual(["ポイントを入力してください"]);
     });
   });
 
@@ -79,6 +197,23 @@ describe("createTaskSchema", () => {
       ["実在しない日付", "2026-02-30T09:00:00.000Z"],
     ])("%s は断る", (_, closesAt) => {
       expect(errorPaths({ closesAt })).toEqual(["closesAt"]);
+    });
+    test.each(["2000-01-01T00:00:00.000Z", "9999-12-31T23:59:59.999Z"])(
+      "年が 2000〜9999 の %s は通る（いまより前かは API と画面で確かめる）",
+      (closesAt) => {
+        expect(parse({ closesAt }).success).toBe(true);
+      },
+    );
+    test.each(["0000-01-01T00:00:00.000Z", "1999-12-31T23:59:59.999Z"])(
+      "2000 年より前の %s は断る",
+      (closesAt) => {
+        expect(errorMessages({ closesAt })).toEqual(["締め切り日時は2000年以降にしてください"]);
+      },
+    );
+    test("形式が違うときは、年のエラーを重ねて出さない", () => {
+      expect(errorMessages({ closesAt: "1999-13-01T00:00:00.000Z" })).toEqual([
+        "締め切り日時の形式が正しくありません",
+      ]);
     });
   });
 
@@ -191,5 +326,40 @@ describe("memberTaskSchema", () => {
     });
     expect(parsed).not.toHaveProperty("createdBy");
     expect(parsed).not.toHaveProperty("creator");
+  });
+});
+
+describe("closesAtPastIssues", () => {
+  const now = new Date("2026-12-19T03:00:00.000Z");
+
+  test("いまより後なら空", () => {
+    expect(closesAtPastIssues({ closesAt: "2026-12-19T03:00:00.001Z" }, now)).toEqual([]);
+  });
+  test("null（無期限）なら空", () => {
+    expect(closesAtPastIssues({ closesAt: null }, now)).toEqual([]);
+  });
+  test.each(["2026-12-19T03:00:00.000Z", "2026-12-18T03:00:00.000Z"])(
+    "いまちょうど・いまより前（%s）は締め切りのエラー",
+    (closesAt) => {
+      expect(closesAtPastIssues({ closesAt }, now)).toEqual([
+        {
+          code: "custom",
+          path: ["closesAt"],
+          message: "締め切りは現在より後の日時にしてください",
+        },
+      ]);
+    },
+  );
+});
+
+describe("taskTextLength", () => {
+  test.each([
+    ["前後の空白は数えない", "  あい\u3000", 2],
+    ["NFC にしてから数える", "e\u0301", 1],
+    ["サロゲートペアは 1 文字", "\u{20bb7}", 1],
+    ["ZWJ の家族の絵文字は 5 文字（コードポイント）", FAMILY, 5],
+    ["\\r\\n は 1 文字", "あ\r\nい", 3],
+  ])("%s", (_, value, expected) => {
+    expect(taskTextLength(value)).toBe(expected);
   });
 });
