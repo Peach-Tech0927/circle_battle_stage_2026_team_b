@@ -571,7 +571,11 @@ export const adminParticipantSchema = z.object({
 
 /** GET /api/admin/tasks/:taskId/participants の応答。参加した順 */
 export const adminParticipantsResponseSchema = z.object({
-  task: adminTaskSummarySchema.extend({ status: taskStatusSchema }),
+  task: adminTaskSummarySchema.extend({
+    status: taskStatusSchema,
+    /** 新しく参加できない理由。空なら募集中。メンバー向けの memberTaskSchema の closedReasons と同じ決め方 */
+    closedReasons: z.array(closedReasonSchema),
+  }),
   participants: z.array(adminParticipantSchema),
 });
 

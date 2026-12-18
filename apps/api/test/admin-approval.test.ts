@@ -547,6 +547,7 @@ describe("GET /api/admin/tasks/:taskId/participants（タスクの参加者）",
       type: "growth",
       rewardPoints: 40,
       status: "open",
+      closedReasons: [],
     });
     expect(body.participants.map((p) => [p.progressId, p.status])).toEqual([
       [doing.id, "in_progress"],
@@ -564,6 +565,47 @@ describe("GET /api/admin/tasks/:taskId/participants（タスクの参加者）",
       points: 40,
       createdAt: second.entry.createdAt,
     });
+  });
+
+  test("募集の状態の理由を返す。定員は外れた人を除いて数え、締め切りはいまの時刻と比べる", async () => {
+    const admin = await loginAsAdmin();
+    const [a, b] = await Promise.all([1, 2].map(() => loginAsMember()));
+    /** 種類を貢献にして、定員・締め切り・状態を決めたタスク */
+    const taskOf = async (values: Partial<typeof tasks.$inferInsert>) => {
+      const task = await taskWith(10);
+      await db
+        .update(tasks)
+        .set({ type: "contribution", ...values })
+        .where(eq(tasks.id, task.id));
+      return task;
+    };
+    const reasonsOf = async (taskId: string) => {
+      const res = await send("GET", `/api/admin/tasks/${taskId}/participants`, admin.cookie);
+      expect(res.status).toBe(200);
+      return ((await res.json()) as AdminParticipantsResponse).task.closedReasons;
+    };
+    const hour = 60 * 60 * 1000;
+    const future = new Date(Date.now() + hour).toISOString();
+    const past = new Date(Date.now() - hour).toISOString();
+
+    // 定員 1 人に 1 人が参加中なら満員。外れた人は数えない
+    const full = await taskOf({ capacity: 1, closesAt: future });
+    await insertProgress(full.id, a!.user.id, "in_progress");
+    await insertProgress(full.id, b!.user.id, "released");
+    expect(await reasonsOf(full.id)).toEqual(["capacity_reached"]);
+
+    // 定員 2 人に 1 人なら、まだ募集中
+    const room = await taskOf({ capacity: 2, closesAt: future });
+    await insertProgress(room.id, a!.user.id, "submitted");
+    await insertProgress(room.id, b!.user.id, "released");
+    expect(await reasonsOf(room.id)).toEqual([]);
+
+    // 締め切りを過ぎたもの、手動で終了したもの。当てはまる理由はすべて返す
+    expect(await reasonsOf((await taskOf({ closesAt: past })).id)).toEqual(["deadline_passed"]);
+    expect(await reasonsOf((await taskOf({ status: "closed", closesAt: past })).id)).toEqual([
+      "manual",
+      "deadline_passed",
+    ]);
   });
 
   test("存在しないタスクは 404", async () => {

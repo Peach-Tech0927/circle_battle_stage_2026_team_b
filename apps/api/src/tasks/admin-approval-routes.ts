@@ -15,6 +15,7 @@ import { Hono } from "hono";
 import { pointEntries, progress, tasks, users } from "../db/schema";
 import { displayName, notifyMemberApproved, runAfterResponse } from "../discord/notify";
 import type { AppEnv } from "../env";
+import { closedReasonsOf } from "./recruitment";
 
 // 運営の承認・非承認・承認の取り消しと、運営が見る一覧（#11、#28 の 3・4 節）。
 // どの書き込みも「いまの状態がこれなら変える」という条件付きにし、1 件も変わらなかったら成功にしない。
@@ -296,9 +297,11 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
     return c.json(adminRecentGrantsResponseSchema.parse({ items: rows }), 200);
   })
 
-  // タスクごとの参加者（参加中・承認待ち・完了）。完了には有効な付与の行を付ける
+  // タスクごとの参加者（参加中・承認待ち・完了）。完了には有効な付与の行を付ける。
+  // 募集の状態は、メンバー向けの一覧・詳細と同じ closedReasonsOf で決める（満員・締め切りも反映する）
   .get("/tasks/:taskId/participants", async (c) => {
     const taskId = c.req.param("taskId");
+    const now = new Date().toISOString();
     const db = drizzle(c.env.DB);
     const [taskRows, rows] = await db.batch([
       db
@@ -308,6 +311,8 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
           type: tasks.type,
           rewardPoints: tasks.rewardPoints,
           status: tasks.status,
+          capacity: tasks.capacity,
+          closesAt: tasks.closesAt,
         })
         .from(tasks)
         .where(eq(tasks.id, taskId))
@@ -354,8 +359,10 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
     ]);
     const [task] = taskRows;
     if (!task) return c.json({ ok: false, error: "not_found" }, 404);
+    const { capacity, closesAt, ...summary } = task;
     const response = adminParticipantsResponseSchema.parse({
-      task,
+      // rows は外れた人（released）を除いた参加者なので、その数が定員の数え方と同じになる
+      task: { ...summary, closedReasons: closedReasonsOf(task, rows.length, now) },
       participants: rows.map(({ grantId, grantPoints, grantCreatedAt, ...row }) => ({
         ...row,
         grant:

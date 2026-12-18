@@ -8,6 +8,7 @@ import { useCallback } from "react";
 import { useParams } from "react-router";
 import { client } from "../api";
 import { useMe } from "../auth";
+import { Badge } from "../components/Badge";
 import { Button, ButtonLink } from "../components/Button";
 import { Card } from "../components/Card";
 import { Notice } from "../components/Notice";
@@ -23,6 +24,7 @@ import {
   useAdminAction,
   useLatestLoad,
 } from "./adminApproval";
+import { recruitmentLabel, recruitmentTone } from "../taskDisplay";
 import { NotFoundPage } from "./NotFoundPage";
 
 // タスクごとの参加者の画面（/admin/tasks/:taskId/participants）。
@@ -97,7 +99,10 @@ function Participants({ taskId }: { taskId: string }) {
               <dt className="text-std-16B-170">いまの配点</dt>
               <dd>{data.task.rewardPoints} ポイント</dd>
               <dt className="text-std-16B-170">募集</dt>
-              <dd>{data.task.status === "open" ? "募集中" : "募集終了"}</dd>
+              {/* メンバーのタスク詳細と同じく、満員・締め切りも反映した状態を出す */}
+              <dd>
+                <Badge tone={recruitmentTone(data.task)}>{recruitmentLabel(data.task)}</Badge>
+              </dd>
             </dl>
           </Card>
 

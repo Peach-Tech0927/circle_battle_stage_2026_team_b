@@ -1,5 +1,5 @@
 import type { AdminParticipant, AdminParticipantsResponse } from "@app/shared";
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
@@ -57,6 +57,7 @@ beforeEach(() => {
       type: "contribution",
       rewardPoints: 25,
       status: "open",
+      closedReasons: [],
     },
     participants: [
       participant("p1", "桃 花子", "in_progress"),
@@ -172,4 +173,22 @@ test("タスクがなければ、ページが見つからないと出す", async
   server = null;
   renderPage();
   expect(await screen.findByRole("heading", { name: "ページが見つかりません" })).toBeTruthy();
+});
+
+test("募集の状態は、満員・締め切りも反映してメンバーの画面と同じ言葉で出す", async () => {
+  const recruitmentOf = async (
+    closedReasons: AdminParticipantsResponse["task"]["closedReasons"],
+  ) => {
+    server!.task = { ...server!.task, closedReasons };
+    renderPage();
+    await screen.findByRole("heading", { name: "参加者: 紹介文を書く" });
+    const text = screen.getByText("募集", { selector: "dt" }).nextElementSibling?.textContent;
+    cleanup();
+    return text;
+  };
+  expect(await recruitmentOf([])).toBe("募集中");
+  // 手動では終了していない（status は open）が、定員に達している
+  expect(await recruitmentOf(["capacity_reached"])).toBe("満員");
+  expect(await recruitmentOf(["deadline_passed"])).toBe("募集終了");
+  expect(await recruitmentOf(["deadline_passed", "capacity_reached"])).toBe("募集終了");
 });
