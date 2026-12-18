@@ -5,10 +5,13 @@ import { focusRing } from "./Button";
 
 /** 直前に見出しを出したときの URL のパス。アプリを開いた直後は null */
 let lastPathname: string | null = null;
+/** 移動してきて見出しにフォーカスを移したページのパス */
+let focusedPathname: string | null = null;
 
 /** テスト用。アプリを開き直した状態（直前のページがない状態）に戻す */
 export function resetPageTitleForTest() {
   lastPathname = null;
+  focusedPathname = null;
 }
 
 /**
@@ -31,7 +34,17 @@ export function PageTitle({ title, children }: { title: string; children?: React
     // アプリを開いた直後と、同じページのままのときは、フォーカスを動かさない
     const moved = lastPathname !== null && lastPathname !== pathname;
     lastPathname = pathname;
-    if (moved) heading.current?.focus();
+    if (moved) {
+      focusedPathname = pathname;
+      heading.current?.focus();
+      return;
+    }
+    // 移動してきたページで、見出しが作り直された（読み込み中の見出しから「見つかりません」の見出しに替わった）とき。
+    // フォーカスしていた前の見出しが消えて body に落ちているので、新しい見出しへ移す
+    const active = document.activeElement;
+    if (focusedPathname === pathname && (active === null || active === document.body)) {
+      heading.current?.focus();
+    }
   }, [pathname]);
 
   return (

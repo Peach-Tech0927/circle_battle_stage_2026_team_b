@@ -76,6 +76,20 @@ test.each([
   expect(callsOf(fetchMock)).toEqual([]);
 });
 
+test("アプリの中で、いないユーザーのページへ移ったら、「見つかりません」の見出しへフォーカスを移す", async () => {
+  mockApi({
+    [`GET /api/users/${U1}`]: () => Response.json(profile()),
+    [`GET /api/users/${NOBODY}`]: () =>
+      Response.json({ ok: false, error: "not_found" }, { status: 404 }),
+  });
+  const { navigate } = renderApp(`/users/${U1}`);
+  await screen.findByRole("heading", { name: "あおい さんのページ", level: 1 });
+
+  navigate(`/users/${NOBODY}`);
+  const heading = await screen.findByRole("heading", { name: "ユーザーが見つかりません" });
+  expect(document.activeElement).toBe(heading);
+});
+
 test("自分の ID のときは、マイページへの案内を出す", async () => {
   mockApi({
     [`GET /api/users/${me.id}`]: () =>

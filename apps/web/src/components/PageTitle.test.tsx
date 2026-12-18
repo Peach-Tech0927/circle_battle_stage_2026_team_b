@@ -17,6 +17,17 @@ function LoadingPage({ onReady }: { onReady: (set: (loaded: boolean) => void) =>
 }
 
 /** ルーターの移動の関数を、テストから使えるよう外へ渡す */
+/** 読み込みが終わると「見つかりません」に替わるページ。見出しの部品ごと作り直される */
+function MissingPage({ onReady }: { onReady: (set: (loaded: boolean) => void) => void }) {
+  const [loaded, set] = useState(false);
+  onReady(set);
+  return loaded ? (
+    <PageTitle key="missing" title="見つかりません" />
+  ) : (
+    <PageTitle key="loading" title="読み込み中" />
+  );
+}
+
 function Capture({ onReady }: { onReady: (navigate: NavigateFunction) => void }) {
   onReady(useNavigate());
   return null;
@@ -32,6 +43,7 @@ function renderAt(path: string) {
           element={<LoadingPage onReady={(set) => (setLoaded = set)} />}
         />
         <Route path="/ranking" element={<PageTitle title="ランキング" />} />
+        <Route path="/missing" element={<MissingPage onReady={(set) => (setLoaded = set)} />} />
       </Routes>
     </MemoryRouter>,
   );
@@ -74,4 +86,19 @@ test("クエリだけが変わったとき（ランキングの期間のタブ�
   await act(() => navigate("/ranking?period=total"));
   expect(document.activeElement).toBe(tab);
   tab.remove();
+});
+
+test("移ってきたページで見出しが作り直されたら（「見つかりません」に替わったなど）、新しい見出しへフォーカスを移す", async () => {
+  renderAt("/ranking");
+  await act(() => navigate("/missing"));
+  expect(document.activeElement).toBe(heading("読み込み中"));
+  act(() => setLoaded(true));
+  expect(document.activeElement).toBe(heading("見つかりません"));
+});
+
+test("アプリを開いた直後のページでは、見出しが作り直されてもフォーカスを動かさない", () => {
+  renderAt("/missing");
+  act(() => setLoaded(true));
+  expect(heading("見つかりません")).toBeTruthy();
+  expect(document.activeElement).toBe(document.body);
 });
