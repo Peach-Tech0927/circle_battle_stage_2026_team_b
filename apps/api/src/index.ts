@@ -1,12 +1,7 @@
-import type { HealthResponse } from "@app/shared";
-import type { D1Database } from "@cloudflare/workers-types";
-import { count } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/d1";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { authRoutes } from "./auth/routes";
 import { loadUser, requireAdmin, sameOriginOnly } from "./auth/session";
-import { healthChecks } from "./db/schema";
 import type { AppEnv } from "./env";
 import { taskRoutes } from "./tasks/routes";
 import { adminTaskRoutes } from "./tasks/admin-routes";
@@ -15,11 +10,6 @@ import { rankingRoutes, timelineRoutes } from "./points/routes";
 import { meRoutes, userRoutes } from "./users/routes";
 
 export type { Bindings } from "./env";
-
-async function readHealth(d1: D1Database): Promise<HealthResponse> {
-  const [row] = await drizzle(d1).select({ value: count() }).from(healthChecks);
-  return { ok: true, count: row?.value ?? 0, checkedAt: new Date().toISOString() };
-}
 
 /** 運営だけが使える API。運営用の API はここに足す */
 const adminRoutes = new Hono<AppEnv>()
@@ -38,16 +28,8 @@ const api = new Hono<AppEnv>()
   .use(sameOriginOnly)
   .use(loadUser)
   // /api/admin/ 以下は、どこに書いたルートでも必ず運営チェックを通す。
-  // ルートより先に登録する必要があるので、この行は下の .get や .route より上に置くこと
+  // ルートより先に登録する必要があるので、この行は下の .route より上に置くこと
   .use("/admin/*", requireAdmin)
-  // API → D1 の読み取りの確認。書き込まない
-  .get("/health", async (c) => c.json(await readHealth(c.env.DB)))
-  // 画面 → API → D1 の書き込みの確認。1 行書いて件数を読む。
-  // TODO: 雛形の確認用。誰でも DB に書き込めるので、インターネットに公開する前に消すこと
-  .post("/health", async (c) => {
-    await drizzle(c.env.DB).insert(healthChecks).values({ checkedAt: new Date().toISOString() });
-    return c.json(await readHealth(c.env.DB));
-  })
   .route("/auth", authRoutes)
   .route("/admin", adminRoutes)
   .route("/tasks", taskRoutes)

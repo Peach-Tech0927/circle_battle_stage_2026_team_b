@@ -368,7 +368,7 @@ SELECT * FROM users;
 | `tasks`         | 作成されたタスクとその詳細。`type` は種類（`growth` 成長 / `contribution` 貢献 / `real` リアル） |
 | `progress`      | タスクへの参加の記録。参加で 1 行増え、辞退・非承認のあとも残る                                  |
 | `point_entries` | ポイントの台帳。承認で 1 行増え、承認を取り消すとマイナスの行が 1 行増える。行は消さない         |
-| `health_checks` | 「接続を確認する」を押した記録。確認用                                                           |
+| `health_checks` | 雛形の確認用に使っていたテーブル。いまはどこからも使っていない（別の変更で消す）                 |
 | `d1_migrations` | 適用済みのマイグレーションの記録。自動で作られるので触らない                                     |
 
 `users` の主な列:
@@ -416,7 +416,7 @@ SELECT * FROM users;
 
 - Cloudflare に本番用の D1 を作り、`apps/web/wrangler.jsonc` の `database_id` をその ID に置き換える
 - 本番の D1 にマイグレーションを適用する（ローカル用の `pnpm db:migrate:local` では本番には反映されない）
-- 確認用の `POST /api/health` と `health_checks` テーブルを消す（誰でも DB に書き込めるため）
+- 使っていない `health_checks` テーブルを消す（誰でも DB に書き込めた確認用の `/api/health` は消してある）
 - 本番用の OAuth App を作り、`GITHUB_CLIENT_ID`・`GITHUB_CLIENT_SECRET`・`ADMIN_GITHUB_IDS` を Cloudflare に登録する
 - Discord 通知を使うなら、`DISCORD_MEMBER_WEBHOOK_URL`・`DISCORD_ADMIN_WEBHOOK_URL` を `wrangler secret put` で登録する（「Discord 通知の設定」）
 

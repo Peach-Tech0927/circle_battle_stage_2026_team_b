@@ -131,7 +131,8 @@ test("ホームには、これまでのアカウントの枠と一緒にみん�
 
   expect(await screen.findByRole("list", { name: "みんなの獲得" })).toBeTruthy();
   expect(screen.getByRole("heading", { name: "アカウント" })).toBeTruthy();
-  expect(screen.getByRole("heading", { name: "DB との接続（確認用）" })).toBeTruthy();
+  // 雛形の確認用のカード（DB に 1 行書き込むボタン）は出さない
+  expect(screen.queryByRole("heading", { name: "DB との接続（確認用）" })).toBeNull();
   // ヘッダーに、ランキングとマイページへのリンクがある
   const nav = screen.getByRole("navigation", { name: "メイン" });
   expect(within(nav).getByRole("link", { name: "ランキング" }).getAttribute("href")).toBe(

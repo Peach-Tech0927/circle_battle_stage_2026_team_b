@@ -21,8 +21,8 @@ const sqlStringList = (values: readonly string[]) =>
   sql.raw(values.map((v) => `'${v}'`).join(", "));
 
 /**
- * 画面・API・DB がつながっているかを確かめるためだけのテーブル。
- * アプリの機能には使わない。本物のテーブルができたら消してよい。
+ * 雛形で画面・API・DB のつながりを確かめるのに使っていたテーブル。
+ * 確認用の API（/api/health）は消したので、いまはどこからも使っていない。テーブルは別の変更で消す。
  */
 export const healthChecks = sqliteTable("health_checks", {
   id: integer("id").primaryKey({ autoIncrement: true }),
