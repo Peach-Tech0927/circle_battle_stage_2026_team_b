@@ -600,6 +600,18 @@ describe("GET /api/admin/tasks/:taskId/participants（タスクの参加者）",
     await insertProgress(room.id, b!.user.id, "released");
     expect(await reasonsOf(room.id)).toEqual([]);
 
+    // 完了した人（承認して付与の行がある）も、定員の数に入る。承認待ち 1 人 + 完了 1 人で定員 2 人は満員
+    const withDone = await taskOf({ capacity: 2, closesAt: future });
+    await insertProgress(withDone.id, a!.user.id, "submitted");
+    const done = await insertProgress(withDone.id, b!.user.id, "submitted");
+    expect((await approve(done.id, admin.cookie)).status).toBe(200);
+    const res = await send("GET", `/api/admin/tasks/${withDone.id}/participants`, admin.cookie);
+    const body = (await res.json()) as AdminParticipantsResponse;
+    // 参加した日時が同じミリ秒になりうるので、並び順には頼らない
+    expect(body.participants.map((p) => p.status).sort()).toEqual(["completed", "submitted"]);
+    expect(body.participants.find((p) => p.status === "completed")?.grant).not.toBeNull();
+    expect(body.task.closedReasons).toEqual(["capacity_reached"]);
+
     // 締め切りを過ぎたもの、手動で終了したもの。当てはまる理由はすべて返す
     expect(await reasonsOf((await taskOf({ closesAt: past })).id)).toEqual(["deadline_passed"]);
     expect(await reasonsOf((await taskOf({ status: "closed", closesAt: past })).id)).toEqual([
