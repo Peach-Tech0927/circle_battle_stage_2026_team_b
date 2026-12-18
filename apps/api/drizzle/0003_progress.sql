@@ -7,6 +7,7 @@ CREATE TABLE `progress` (
 	`awarded_points` integer,
 	`completed_at` text,
 	`approved_by` text,
+	`created_at` text NOT NULL,
 	`updated_at` text NOT NULL,
 	FOREIGN KEY (`task_id`) REFERENCES `tasks`(`id`) ON UPDATE no action ON DELETE restrict,
 	FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE restrict,
