@@ -121,3 +121,31 @@ test("作成に成功すると、種類も未選択に戻る", async () => {
   // 未選択に戻ったので、定員・締め切りの欄がまた出る
   expect(group(/定員/)).not.toBeNull();
 });
+
+test("成長タスクとして送り、応答を待つあいだに貢献へ戻すと、送っていない定員・締め切りの入力は残る", async () => {
+  // 応答を止めておき、待っているあいだに操作する
+  let respond: (res: Response) => void = () => {};
+  fetchMock.mockImplementation(() => new Promise<Response>((resolve) => (respond = resolve)));
+  renderPage();
+  await userEvent.click(screen.getByRole("radio", { name: "貢献タスク" }));
+  await userEvent.click(within(group(/定員/)!).getByRole("radio", { name: "あり" }));
+  await userEvent.type(screen.getByLabelText("定員"), "5");
+  await userEvent.click(within(group(/締め切り日時/)!).getByRole("radio", { name: "あり" }));
+  await userEvent.type(screen.getByLabelText("締め切り日時"), "2026-12-31T18:00");
+  await userEvent.click(screen.getByRole("radio", { name: "成長タスク" }));
+  await userEvent.type(screen.getByLabelText(/タイトル/), "GitHub に README を書く");
+  await userEvent.type(screen.getByLabelText(/ポイント/), "10");
+  await userEvent.type(screen.getByLabelText(/説明/), "自分のリポジトリに README を足す");
+  await userEvent.click(screen.getByRole("button", { name: "投稿" }));
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+
+  await userEvent.click(screen.getByRole("radio", { name: "貢献タスク" }));
+  respond(Response.json({ title: "GitHub に README を書く" }, { status: 201 }));
+
+  expect(await screen.findByText("タスクを作成しました")).toBeTruthy();
+  // 送った項目は空に戻り、書き換えた種類と、送っていない定員・締め切りは残る
+  expect(screen.getByLabelText(/タイトル/)).toHaveProperty("value", "");
+  expect(screen.getByRole("radio", { name: "貢献タスク" })).toHaveProperty("checked", true);
+  expect(screen.getByLabelText("定員")).toHaveProperty("value", "5");
+  expect(screen.getByLabelText("締め切り日時")).toHaveProperty("value", "2026-12-31T18:00");
+});

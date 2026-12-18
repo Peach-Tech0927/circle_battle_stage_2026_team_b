@@ -76,7 +76,11 @@ const fieldGroups: (keyof FormValues)[][] = [
  */
 function clearSent(current: FormValues, sent: FormValues): FormValues {
   const next = { ...current };
+  // 成長タスクとして送ったときは定員・締め切りを null で送っており、入力欄の値は送っていないので残す
+  const unsent: (keyof FormValues)[] =
+    sent.type === "growth" ? ["hasCapacity", "capacity", "hasClosesAt", "closesAt"] : [];
   for (const group of fieldGroups) {
+    if (group.some((key) => unsent.includes(key))) continue;
     if (group.every((key) => current[key] === sent[key])) {
       for (const key of group) Object.assign(next, { [key]: emptyValues[key] });
     }
