@@ -10,23 +10,27 @@ let navigate: NavigateFunction = () => {};
 let setLoaded: (loaded: boolean) => void = () => {};
 
 /** 読み込みが終わると見出しが変わるページ（ユーザーのページと同じ形） */
-function LoadingPage() {
+function LoadingPage({ onReady }: { onReady: (set: (loaded: boolean) => void) => void }) {
   const [loaded, set] = useState(false);
-  setLoaded = set;
+  onReady(set);
   return <PageTitle title={loaded ? "桃 太郎 さんのページ" : "ユーザーのページ"} />;
 }
 
-function Capture() {
-  navigate = useNavigate();
+/** ルーターの移動の関数を、テストから使えるよう外へ渡す */
+function Capture({ onReady }: { onReady: (navigate: NavigateFunction) => void }) {
+  onReady(useNavigate());
   return null;
 }
 
 function renderAt(path: string) {
   render(
     <MemoryRouter initialEntries={[path]}>
-      <Capture />
+      <Capture onReady={(n) => (navigate = n)} />
       <Routes>
-        <Route path="/users/:userId" element={<LoadingPage />} />
+        <Route
+          path="/users/:userId"
+          element={<LoadingPage onReady={(set) => (setLoaded = set)} />}
+        />
         <Route path="/ranking" element={<PageTitle title="ランキング" />} />
       </Routes>
     </MemoryRouter>,
