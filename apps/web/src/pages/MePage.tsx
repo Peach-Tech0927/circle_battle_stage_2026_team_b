@@ -14,6 +14,7 @@ import { Card } from "../components/Card";
 import { LoadError, LoadMore, Loading } from "../components/LoadState";
 import { PageTitle } from "../components/PageTitle";
 import { PointStanding } from "../components/PointStanding";
+import { TextLink } from "../components/TextLink";
 import { displayName, formatDateTime, formatPoints, formatSignedPoints } from "../format";
 import { type Page, usePagedList } from "../usePagedList";
 import { useLoad } from "../useLoad";
@@ -83,10 +84,12 @@ function MeContent({ data }: { data: MySummaryResponse }) {
                 className="flex flex-col gap-1 rounded-8 border border-solid-gray-420 px-4 py-3"
               >
                 <div className="flex flex-wrap items-center gap-2">
-                  {/* タスク詳細（/tasks/:taskId）の画面はまだないので、いまは文字だけ。画面ができる PR でリンクにする */}
-                  <span className="text-std-17B-170 break-all text-solid-gray-900">
+                  <TextLink
+                    to={`/tasks/${encodeURIComponent(active.task.id)}`}
+                    className="text-std-17B-170 break-all"
+                  >
                     {active.task.title}
-                  </span>
+                  </TextLink>
                   <Badge tone={active.status === "submitted" ? "key" : "neutral"}>
                     {ACTIVE_STATUS_LABELS[active.status]}
                   </Badge>

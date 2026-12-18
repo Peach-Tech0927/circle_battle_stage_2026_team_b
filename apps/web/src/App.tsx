@@ -13,10 +13,13 @@ import { MemberHomePage } from "./pages/MemberHomePage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { RankingPage } from "./pages/RankingPage";
 import { UserPage } from "./pages/UserPage";
+import { TaskDetailPage } from "./pages/TaskDetailPage";
+import { TasksPage } from "./pages/TasksPage";
 
 // ページの一覧と、誰が開けるかの決まり。
 //   /login    … 誰でも
 //   /         … ログインした人（メンバー画面）
+//   /tasks/*  … ログインした人（タスクの一覧・詳細。運営も参加できる）
 //   /admin/*  … 運営の人（運営画面）
 // ここでの出し分けは見た目の整理で、本当の権限チェックは API 側（/api/admin/*）で行っている。
 
@@ -66,6 +69,8 @@ export function App() {
             <Route path="/ranking" element={<RankingPage />} />
             <Route path="/me" element={<MePage />} />
             <Route path="/users/:userId" element={<UserPage />} />
+            <Route path="/tasks" element={<TasksPage />} />
+            <Route path="/tasks/:taskId" element={<TaskDetailPage />} />
             {/* 運営用のページは、必ずこの中に足す（中に入れたものは、すべて運営チェックを通る） */}
             <Route path="/admin" element={<RequireAdmin />}>
               <Route index element={<AdminHomePage />} />

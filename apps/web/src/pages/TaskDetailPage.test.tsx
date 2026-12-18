@@ -1,0 +1,367 @@
+import type { MemberTask } from "@app/shared";
+import { screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, test, vi } from "vitest";
+import { type Handler, deferred, me, renderApp } from "../../test/fake-api";
+import { callsOf, memberTask, mockApiInOrder, myProgress } from "../../test/tasks";
+
+// タスク詳細（/tasks/:taskId）。状態ごとのボタンの出し分けと、操作の結果の表示を確かめる。
+// fetch を差し替えて、本物の API には送らない。
+
+const ok =
+  (task: MemberTask, status = 200) =>
+  () =>
+    Response.json(task, { status });
+const fail = (error: string, status: number) => () =>
+  Response.json({ ok: false, error }, { status });
+
+/** 詳細の GET の応答と、そのあとの API の応答を順に用意して開き、読み込みが終わるまで待つ */
+async function openWith(task: MemberTask, more: Record<string, Handler[]> = {}) {
+  const { "GET /api/tasks/t1": gets = [], ...rest } = more;
+  const fetchMock = mockApiInOrder({ "GET /api/tasks/t1": [ok(task), ...gets], ...rest });
+  renderApp("/tasks/t1");
+  await screen.findByRole("heading", { level: 1, name: task.title });
+  return fetchMock;
+}
+
+const button = (name: string) => screen.queryByRole("button", { name });
+
+/** 「あなたの状態」の枠 */
+const myCard = () =>
+  screen.getByRole("heading", { level: 2, name: "あなたの状態" }).closest("section") as HTMLElement;
+
+const inProgress = myProgress("in_progress");
+
+describe("表示", () => {
+  test("説明・作成者・募集の情報を出す", async () => {
+    await openWith(
+      memberTask({
+        description: "1 行目\n2 行目",
+        capacity: 5,
+        participantCount: 3,
+        closesAt: "2026-12-31T09:00:00.000Z",
+      }),
+    );
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("貢献タスク");
+    expect(text).toContain("10pt");
+    expect(text).toContain("募集中");
+    expect(text).toContain("3 / 5 人");
+    expect(text).toContain("2026年12月31日 18:00");
+    // 作成者は、そのユーザーのページへのリンクにする
+    expect(screen.getByRole("link", { name: "運営 太郎" }).getAttribute("href")).toBe("/users/u1");
+    expect(screen.getByText(/1 行目/).textContent).toBe("1 行目\n2 行目");
+    // メンバーには運営の参加者の画面へのリンクを出さない
+    expect(screen.queryByRole("link", { name: /参加者の画面/ })).toBeNull();
+  });
+
+  test("運営には、参加者の画面へのリンクを出す", async () => {
+    mockApiInOrder({
+      "GET /api/auth/me": [() => Response.json({ user: { ...me, isAdmin: true } })],
+      "GET /api/tasks/t1": [ok(memberTask())],
+    });
+    renderApp("/tasks/t1");
+    const link = await screen.findByRole("link", { name: "参加者の画面を開く（運営）" });
+    expect(link.getAttribute("href")).toBe("/admin/tasks/t1/participants");
+  });
+
+  test("見つからなければ、そのことを出す", async () => {
+    mockApiInOrder({ "GET /api/tasks/t1": [fail("not_found", 404)] });
+    renderApp("/tasks/t1");
+    expect(await screen.findByRole("heading", { name: "タスクが見つかりません" })).toBeTruthy();
+  });
+
+  test("読み込みに失敗したら、エラーを出す", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mockApiInOrder({ "GET /api/tasks/t1": [fail("internal_server_error", 500)] });
+    renderApp("/tasks/t1");
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "タスクを読み込めませんでした",
+    );
+  });
+
+  test("ログインの期限が切れていたら（401）、ログインし直す案内を出す", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mockApiInOrder({ "GET /api/tasks/t1": [fail("unauthorized", 401)] });
+    renderApp("/tasks/t1");
+    expect((await screen.findByRole("alert")).textContent).toContain("ログインの期限が切れました");
+  });
+});
+
+describe("状態ごとのボタン", () => {
+  test("未参加で募集中なら「やります」だけ", async () => {
+    await openWith(memberTask());
+    expect(button("やります")).not.toBeNull();
+    expect(button("判定をお願いする")).toBeNull();
+    expect(button("辞退する")).toBeNull();
+  });
+
+  test("成長タスクは「挑戦する」", async () => {
+    await openWith(memberTask({ type: "growth" }));
+    expect(button("挑戦する")).not.toBeNull();
+    expect(button("やります")).toBeNull();
+  });
+
+  test("満員なら参加のボタンは出さず、理由を言葉で出す", async () => {
+    await openWith(
+      memberTask({
+        capacity: 1,
+        participantCount: 1,
+        recruitmentStatus: "closed",
+        closedReasons: ["capacity_reached"],
+      }),
+    );
+    expect(button("やります")).toBeNull();
+    expect(screen.getByText(/満員のため、いまは参加できません/)).toBeTruthy();
+  });
+
+  test("募集終了なら参加のボタンは出さない", async () => {
+    await openWith(memberTask({ recruitmentStatus: "closed", closedReasons: ["deadline_passed"] }));
+    expect(button("やります")).toBeNull();
+    expect(screen.getByText("募集が終了したため、参加できません。")).toBeTruthy();
+  });
+
+  test("参加中なら「判定をお願いする」と「辞退する」", async () => {
+    await openWith(memberTask({ myProgress: inProgress }));
+    expect(button("判定をお願いする")).not.toBeNull();
+    expect(button("辞退する")).not.toBeNull();
+    expect(button("やります")).toBeNull();
+    expect(button("判定の依頼を取り下げる")).toBeNull();
+  });
+
+  test("募集が終わっていても、参加中なら判定依頼・辞退のボタンを出す", async () => {
+    await openWith(
+      memberTask({
+        recruitmentStatus: "closed",
+        closedReasons: ["manual"],
+        myProgress: inProgress,
+      }),
+    );
+    expect(button("判定をお願いする")).not.toBeNull();
+    expect(button("辞退する")).not.toBeNull();
+  });
+
+  test("承認待ちなら「判定の依頼を取り下げる」と「辞退する」", async () => {
+    await openWith(memberTask({ myProgress: myProgress("submitted") }));
+    expect(button("判定の依頼を取り下げる")).not.toBeNull();
+    expect(button("辞退する")).not.toBeNull();
+    expect(button("判定をお願いする")).toBeNull();
+  });
+
+  test("完了なら操作のボタンは出さない", async () => {
+    await openWith(memberTask({ myProgress: myProgress("completed") }));
+    expect(within(myCard()).queryAllByRole("button")).toHaveLength(0);
+    expect(screen.getByText("運営に承認されました。お疲れさまでした。")).toBeTruthy();
+  });
+});
+
+describe("操作", () => {
+  const joined = memberTask({ participantCount: 1, myProgress: inProgress });
+  const progressOk =
+    (status: "in_progress" | "submitted", code = 200) =>
+    () =>
+      Response.json(myProgress(status), { status: code });
+
+  test("「やります」を押すと参加し、詳細を読み直して表示を変える", async () => {
+    const fetchMock = await openWith(memberTask({ capacity: 5 }), {
+      "POST /api/tasks/t1/participation": [progressOk("in_progress", 201)],
+      "GET /api/tasks/t1": [ok({ ...joined, capacity: 5 })],
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "やります" }));
+
+    expect(await screen.findByText("参加しました")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "判定をお願いする" })).toBeTruthy();
+    expect(callsOf(fetchMock)).toEqual([
+      "GET /api/tasks/t1",
+      "POST /api/tasks/t1/participation",
+      "GET /api/tasks/t1",
+    ]);
+    // 参加人数も読み直した値になる
+    expect(document.body.textContent).toContain("1 / 5 人");
+    expect(myCard().textContent).toContain("参加中");
+  });
+
+  test("成長タスクは「挑戦する」で参加し、「挑戦を始めました」と出す", async () => {
+    const growth = memberTask({ type: "growth" });
+    await openWith(growth, {
+      "POST /api/tasks/t1/participation": [progressOk("in_progress", 201)],
+      "GET /api/tasks/t1": [ok({ ...growth, participantCount: 1, myProgress: inProgress })],
+    });
+    await userEvent.click(screen.getByRole("button", { name: "挑戦する" }));
+    expect(await screen.findByText("挑戦を始めました")).toBeTruthy();
+  });
+
+  test("「判定をお願いする」は判定依頼の API に送る", async () => {
+    const fetchMock = await openWith(joined, {
+      "POST /api/tasks/t1/participation/submission": [progressOk("submitted")],
+      "GET /api/tasks/t1": [ok({ ...joined, myProgress: myProgress("submitted") })],
+    });
+    await userEvent.click(screen.getByRole("button", { name: "判定をお願いする" }));
+    expect(await screen.findByRole("button", { name: "判定の依頼を取り下げる" })).toBeTruthy();
+    expect(callsOf(fetchMock)).toContain("POST /api/tasks/t1/participation/submission");
+  });
+
+  test("「判定の依頼を取り下げる」は判定依頼の API に DELETE で送る", async () => {
+    const submitted = memberTask({ participantCount: 1, myProgress: myProgress("submitted") });
+    const fetchMock = await openWith(submitted, {
+      "DELETE /api/tasks/t1/participation/submission": [progressOk("in_progress")],
+      "GET /api/tasks/t1": [ok(joined)],
+    });
+    await userEvent.click(screen.getByRole("button", { name: "判定の依頼を取り下げる" }));
+    expect(await screen.findByText("判定の依頼を取り下げました")).toBeTruthy();
+    expect(callsOf(fetchMock)).toContain("DELETE /api/tasks/t1/participation/submission");
+  });
+
+  test("辞退は確認を挟み、「やめる」なら送らない", async () => {
+    const fetchMock = await openWith(joined);
+
+    await userEvent.click(screen.getByRole("button", { name: "辞退する" }));
+    expect(screen.getByText("このタスクを辞退しますか？")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "やめる" }));
+
+    expect(screen.queryByText("このタスクを辞退しますか？")).toBeNull();
+    expect(callsOf(fetchMock)).toEqual(["GET /api/tasks/t1"]);
+  });
+
+  test("辞退を確定すると参加の API に DELETE で送り、未参加の表示に戻る", async () => {
+    const fetchMock = await openWith(joined, {
+      "DELETE /api/tasks/t1/participation": [
+        () => Response.json({ ...myProgress(), status: "released", releasedReason: "member" }),
+      ],
+      "GET /api/tasks/t1": [ok(memberTask())],
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "辞退する" }));
+    await userEvent.click(screen.getByRole("button", { name: "辞退を確定する" }));
+
+    expect(await screen.findByText("辞退しました")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "やります" })).toBeTruthy();
+    expect(callsOf(fetchMock)).toEqual([
+      "GET /api/tasks/t1",
+      "DELETE /api/tasks/t1/participation",
+      "GET /api/tasks/t1",
+    ]);
+  });
+
+  test("409 not_recruiting なら理由を出し、最新の状態を読み直す", async () => {
+    const full = memberTask({
+      capacity: 1,
+      participantCount: 1,
+      recruitmentStatus: "closed",
+      closedReasons: ["capacity_reached"],
+    });
+    const fetchMock = await openWith(memberTask(), {
+      "POST /api/tasks/t1/participation": [
+        () =>
+          Response.json(
+            { ok: false, error: "not_recruiting", closedReasons: ["capacity_reached"] },
+            { status: 409 },
+          ),
+      ],
+      "GET /api/tasks/t1": [ok(full)],
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "やります" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("参加できませんでした");
+    expect(alert.textContent).toContain("定員に達しました。");
+    // 読み直した結果、参加のボタンが消える
+    expect(await screen.findByText(/満員のため、いまは参加できません/)).toBeTruthy();
+    expect(callsOf(fetchMock)).toEqual([
+      "GET /api/tasks/t1",
+      "POST /api/tasks/t1/participation",
+      "GET /api/tasks/t1",
+    ]);
+  });
+
+  test("409 invalid_transition なら、いまの状態を添えて出す", async () => {
+    await openWith(joined, {
+      "POST /api/tasks/t1/participation/submission": [
+        () =>
+          Response.json(
+            { ok: false, error: "invalid_transition", status: "completed" },
+            { status: 409 },
+          ),
+      ],
+      "GET /api/tasks/t1": [ok({ ...joined, myProgress: myProgress("completed") })],
+    });
+    await userEvent.click(screen.getByRole("button", { name: "判定をお願いする" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "いまの状態（完了）では、この操作はできません。",
+    );
+    expect(await screen.findByText("運営に承認されました。お疲れさまでした。")).toBeTruthy();
+  });
+
+  test("操作が 404 なら読み直し、タスクが見つからないと出す", async () => {
+    await openWith(joined, {
+      "POST /api/tasks/t1/participation/submission": [fail("not_found", 404)],
+      "GET /api/tasks/t1": [fail("not_found", 404)],
+    });
+    await userEvent.click(screen.getByRole("button", { name: "判定をお願いする" }));
+    expect(await screen.findByRole("heading", { name: "タスクが見つかりません" })).toBeTruthy();
+  });
+
+  test("操作が 401 なら、ログインし直す案内を出す", async () => {
+    await openWith(joined, {
+      "POST /api/tasks/t1/participation/submission": [fail("unauthorized", 401)],
+    });
+    await userEvent.click(screen.getByRole("button", { name: "判定をお願いする" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("ログインの期限が切れました");
+  });
+
+  test("通信に失敗したら、決まった文でエラーを出す", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await openWith(joined, {
+      "POST /api/tasks/t1/participation/submission": [
+        () => Promise.reject(new TypeError("Failed to fetch")),
+      ],
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "判定をお願いする" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("判定をお願いできませんでした");
+    expect(alert.textContent).toContain("処理に失敗しました");
+  });
+
+  test("操作のあとの読み直しが終わるまでは、次の操作を送らない", async () => {
+    // 読み直しの GET は、テストが返すまで止めておく
+    const pendingGet = deferred<Response>();
+    const fetchMock = await openWith(memberTask(), {
+      "POST /api/tasks/t1/participation": [progressOk("in_progress", 201)],
+      "GET /api/tasks/t1": [() => pendingGet.promise],
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "やります" }));
+    expect(await screen.findByText("参加しました")).toBeTruthy();
+    // 表示はまだ古い（未参加）が、押しても送らない
+    await userEvent.click(screen.getByRole("button", { name: "送信中…" }));
+    expect(callsOf(fetchMock)).toEqual([
+      "GET /api/tasks/t1",
+      "POST /api/tasks/t1/participation",
+      "GET /api/tasks/t1",
+    ]);
+
+    pendingGet.resolve(Response.json(joined));
+    expect(await screen.findByRole("button", { name: "判定をお願いする" })).toBeTruthy();
+  });
+
+  test("応答を待つあいだにボタンを 2 回押しても、送るのは 1 回だけ", async () => {
+    const pendingPost = deferred<Response>();
+    const fetchMock = await openWith(memberTask(), {
+      "POST /api/tasks/t1/participation": [() => pendingPost.promise],
+      "GET /api/tasks/t1": [ok(joined)],
+    });
+
+    await userEvent.dblClick(screen.getByRole("button", { name: "やります" }));
+    await userEvent.click(screen.getByRole("button", { name: "送信中…" }));
+    pendingPost.resolve(Response.json(myProgress(), { status: 201 }));
+
+    expect(await screen.findByText("参加しました")).toBeTruthy();
+    expect(callsOf(fetchMock).filter((call) => call.startsWith("POST"))).toEqual([
+      "POST /api/tasks/t1/participation",
+    ]);
+  });
+});

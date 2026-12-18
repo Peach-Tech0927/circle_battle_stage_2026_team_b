@@ -43,6 +43,13 @@ export function MemberHomePage() {
         </div>
       )}
 
+      <Card title="タスク">
+        <p>タスクに取り組んで、ポイントを貯めましょう。</p>
+        <ButtonLink to="/tasks" variant="outline">
+          タスクを見る
+        </ButtonLink>
+      </Card>
+
       <Card title="アカウント">
         {/* 狭い画面では縦に並べる。長い名前は枠の中で折り返す */}
         <dl className="grid w-full grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-[auto_minmax(0,1fr)]">
