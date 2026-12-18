@@ -2,15 +2,20 @@ import {
   CREATABLE_TASK_TYPES,
   type CreatableTaskType,
   type CreateTaskInput,
+  TASK_DESCRIPTION_MAX,
+  TASK_TITLE_MAX,
   TASK_TYPE_LABELS,
+  closesAtPastIssues,
   createTaskSchema,
+  taskTextLength,
 } from "@app/shared";
-import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { client } from "../api";
 import { Button, focusRing } from "../components/Button";
 import { Notice } from "../components/Notice";
 import { PageTitle } from "../components/PageTitle";
+import { TextLink } from "../components/TextLink";
 
 // 運営がタスクを新しく作るページ（/admin/tasks/new）。
 // 入力の決まりは API と同じ createTaskSchema で先に確かめ、API が返したエラーも同じ形で項目の下に出す。
@@ -88,22 +93,66 @@ function clearSent(current: FormValues, sent: FormValues): FormValues {
   return next;
 }
 
+/** エラーの要約に並べる 1 件。押すとその項目の入力欄へ移る */
+type SummaryItem = { name: FieldName; message: string };
+
 type Submit =
   | { status: "idle" }
   | { status: "loading" }
-  | { status: "ok"; title: string }
-  | { status: "error"; message: string };
+  | { status: "ok"; title: string; taskId: string }
+  // items は項目ごとのエラー（要約に出す）。項目に結び付かない失敗（通信の失敗など）では省く
+  | { status: "error"; message: string; items?: SummaryItem[] };
 
-/** 空欄は undefined、それ以外は数値にする。どちらもおかしな値ならスキーマのエラーになる */
-function toNumber(value: string): number | undefined {
-  const trimmed = value.trim();
-  return trimmed === "" ? undefined : Number(trimmed);
+/** 画面での項目の並び順。エラーの要約もこの順に並べる */
+const fieldOrder: FieldName[] = [
+  "type",
+  "title",
+  "rewardPoints",
+  "closesAt",
+  "capacity",
+  "description",
+];
+
+/** 全角数字を半角にする（type="text" の欄なので、全角のまま入ることがある） */
+function toHalfWidthDigits(value: string): string {
+  return value.replace(/[０-９]/g, (digit) => String.fromCharCode(digit.charCodeAt(0) - 0xfee0));
 }
+
+/** 整数の文字列（数字だけ）か。1e3・小数・符号付きは Number() では数値になるが、ここでは断る */
+function isIntegerText(value: string): boolean {
+  return /^\d+$/.test(toHalfWidthDigits(value.trim()));
+}
+
+/** 空欄は undefined、整数の文字列は数値、それ以外は NaN にする（undefined と NaN はスキーマのエラーになる） */
+function toInteger(value: string): number | undefined {
+  if (value.trim() === "") return undefined;
+  return isIntegerText(value) ? Number(toHalfWidthDigits(value.trim())) : Number.NaN;
+}
+
+const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
 
 /** 日本時間の入力値を、UTC のミリ秒付き ISO 8601 にする。端末のタイムゾーンには左右されない */
 function jstToUtcIso(value: string): string | undefined {
   const date = new Date(`${value}+09:00`);
   return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+}
+
+/**
+ * 締め切り日時の欄の min（日本時間の「次の 1 分」。例: 2026-12-19T12:31）。
+ * 締め切りはいまより後だけなので、いまの分ちょうどは選べない。
+ * toISOString().slice(0, 16) は UTC になって 9 時間ずれるので、9 時間足してから切り出す
+ */
+function minClosesAtValue(now: number): string {
+  const nextMinute = Math.floor(now / 60_000) * 60_000 + 60_000;
+  return new Date(nextMinute + JST_OFFSET_MS).toISOString().slice(0, 16);
+}
+
+/** 動きを減らす設定（prefers-reduced-motion）なら、スクロールを一瞬で済ませる */
+function scrollBehavior(): ScrollBehavior {
+  const reduce =
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  return reduce ? "auto" : "smooth";
 }
 
 /** 入力欄の値を、API に送る形に直す */
@@ -115,10 +164,10 @@ function toInput(values: FormValues): Record<keyof CreateTaskInput, unknown> {
     type: values.type === "" ? undefined : values.type,
     title: values.title,
     description: values.description,
-    rewardPoints: toNumber(values.rewardPoints),
+    rewardPoints: toInteger(values.rewardPoints),
     // 予約して公開する機能はないので、作った時点で募集中にする
     status: "open",
-    capacity: limited && values.hasCapacity ? toNumber(values.capacity) : null,
+    capacity: limited && values.hasCapacity ? toInteger(values.capacity) : null,
     closesAt: limited && values.hasClosesAt ? jstToUtcIso(values.closesAt) : null,
   };
 }
@@ -169,6 +218,7 @@ function Field({
   required,
   hint,
   error,
+  count,
   children,
 }: {
   id: string;
@@ -176,6 +226,8 @@ function Field({
   required?: boolean;
   hint?: string;
   error?: string;
+  /** 入力欄の下に出す「残り◯文字」（RemainingCount） */
+  count?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -190,6 +242,7 @@ function Field({
         </p>
       )}
       {children}
+      {count}
       {error && (
         <p id={`${id}-error`} className="text-std-16N-170 text-error-1">
           ＊{error}
@@ -202,12 +255,15 @@ function Field({
 /** 横に並べるラジオボタン。「なし / あり」と種類の選択で同じ見た目にする */
 function RadioOptions<T>({
   name,
+  firstId,
   options,
   selected,
   onSelect,
   invalid,
 }: {
   name: string;
+  /** 最初の選択肢に付ける id。エラーの要約のリンクから、ここへフォーカスを移す */
+  firstId?: string;
   options: readonly { value: T; label: string }[];
   /** 選ばれている値。まだ何も選んでいなければ undefined */
   selected: T | undefined;
@@ -216,9 +272,10 @@ function RadioOptions<T>({
 }) {
   return (
     <div className="flex flex-wrap gap-x-6 gap-y-2">
-      {options.map((option) => (
+      {options.map((option, index) => (
         <label key={option.label} className="flex items-center gap-2 text-std-16N-170">
           <input
+            id={index === 0 ? firstId : undefined}
             type="radio"
             name={name}
             checked={selected === option.value}
@@ -268,6 +325,7 @@ function TypeField({
       </legend>
       <RadioOptions
         name={`${id}-type`}
+        firstId={id}
         options={typeOptions}
         selected={value === "" ? undefined : value}
         onSelect={onSelect}
@@ -334,10 +392,137 @@ function OptionalField({
   );
 }
 
-/** 入力欄に付ける aria 属性。補足とエラーを読み上げソフトにも伝える */
-function describedBy(id: string, hint: boolean, error: string | undefined) {
-  const ids = [hint && `${id}-hint`, error && `${id}-error`].filter(Boolean).join(" ");
+/** 入力欄に付ける aria 属性。補足・残りの文字数・エラーを読み上げソフトにも伝える */
+function describedBy(id: string, hint: boolean, error: string | undefined, count = false) {
+  const ids = [hint && `${id}-hint`, count && `${id}-count`, error && `${id}-error`]
+    .filter(Boolean)
+    .join(" ");
   return { "aria-describedby": ids || undefined, "aria-invalid": error ? true : undefined };
+}
+
+/**
+ * 「残り◯文字」の表示。保存するときと同じく、前後の空白を取って NFC にしてからコードポイントで数える（taskTextLength）。
+ * 打つたびに読み上げるとうるさいので live region にはせず、aria-describedby で入力欄に結び付ける
+ */
+function RemainingCount({ id, value, max }: { id: string; value: string; max: number }) {
+  const left = max - taskTextLength(value);
+  return (
+    <p
+      id={`${id}-count`}
+      className={`text-std-16N-170 ${left < 0 ? "text-error-1" : "text-solid-gray-600"}`}
+    >
+      {left >= 0 ? `残り${left}文字` : `${-left}文字多すぎます`}
+    </p>
+  );
+}
+
+/**
+ * 送信の結果（成功・失敗）。結果が出るたびにここへフォーカスを移し、読み上げソフトにも伝える。
+ * 失敗が 2 回続いて中身が同じでも、送信ボタンなどからフォーカスが移るので読み上げられる。
+ * 失敗の中身は、項目ごとのエラーへのリンクの一覧（エラーの要約）
+ */
+function SubmitResult({
+  submit,
+  onJump,
+}: {
+  submit: Submit;
+  /** 要約のリンクを押したとき。その項目の入力欄へフォーカスを移す */
+  onJump: (name: FieldName) => void;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (submit.status !== "ok" && submit.status !== "error") return;
+    // 結果の表示はフォームより上にあるので、ページの先頭まで戻す。focus でのスクロールとぶつからないよう、focus では動かさない
+    box.current?.focus({ preventScroll: true });
+    window.scrollTo({ top: 0, behavior: scrollBehavior() });
+  }, [submit]);
+
+  if (submit.status === "ok") {
+    return (
+      <div ref={box} tabIndex={-1} className={`rounded-12 ${focusRing}`}>
+        <Notice kind="success" title="タスクを作成しました">
+          <p>
+            「{submit.title}」を作成しました。
+            <TextLink to={`/tasks/${encodeURIComponent(submit.taskId)}`}>
+              作成したタスクを見る
+            </TextLink>
+          </p>
+          <p>続けて別のタスクを作ることもできます。</p>
+        </Notice>
+      </div>
+    );
+  }
+  if (submit.status === "error") {
+    return (
+      <div ref={box} tabIndex={-1} className={`rounded-12 ${focusRing}`}>
+        <Notice kind="error" title="タスクを作成できませんでした">
+          <p>{submit.message}</p>
+          {submit.items && submit.items.length > 0 && (
+            <ul className="mt-2 list-disc pl-6">
+              {submit.items.map((item) => (
+                <li key={item.name}>
+                  {/* 押したらページ内の入力欄へ移るだけなので、URL と履歴は変えない */}
+                  <TextLink
+                    to={{ hash: item.name }}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      onJump(item.name);
+                    }}
+                  >
+                    {item.message}
+                  </TextLink>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Notice>
+      </div>
+    );
+  }
+  return null;
+}
+
+/**
+ * 入力の途中で「戻る」を押したときの確認。alert / confirm は使わず、ページの中に出す。
+ * 消してしまわない側の「入力を続ける」に初期フォーカスを置き、Esc でも閉じる
+ */
+function BackConfirm({ onLeave, onStay }: { onLeave: () => void; onStay: () => void }) {
+  const titleId = useId();
+  const stayButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    stayButton.current?.focus();
+  }, []);
+  return (
+    <div
+      role="group"
+      aria-labelledby={titleId}
+      className="rounded-12 border-[3px] border-key-900 bg-white p-4"
+      // Esc はボタンにフォーカスがあるときに押されるので、囲みで受け取る
+      onKeyDown={(e) => {
+        if (e.key === "Escape") onStay();
+      }}
+    >
+      <p id={titleId} className="text-std-17B-170 text-solid-gray-900">
+        入力した内容は保存されていません。戻ると消えますが、よろしいですか？
+      </p>
+      <div className="mt-3 flex flex-wrap gap-4">
+        <Button ref={stayButton} variant="outline" size="sm" onClick={onStay}>
+          入力を続ける
+        </Button>
+        <Button variant="text" size="sm" onClick={onLeave}>
+          内容を消して戻る
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** 入力欄に何か入っているか。「戻る」で消える前に確かめるかどうかに使う */
+function isDirty(values: FormValues): boolean {
+  return (Object.keys(emptyValues) as (keyof FormValues)[]).some(
+    (key) => values[key] !== emptyValues[key],
+  );
 }
 
 export function AdminTaskNewPage() {
@@ -347,12 +532,17 @@ export function AdminTaskNewPage() {
   const [values, setValues] = useState<FormValues>(emptyValues);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [submit, setSubmit] = useState<Submit>({ status: "idle" });
+  /** 入力の途中で「戻る」を押し、確認を出しているところ */
+  const [confirmingBack, setConfirmingBack] = useState(false);
+  const backButton = useRef<HTMLButtonElement>(null);
+  /**
+   * 締め切り日時の欄の min。いまの時刻で決まり、描画中には時刻を読めないので、
+   * 「あり」を選んだときと欄にフォーカスしたときに決め直す
+   */
+  const [closesAtMin, setClosesAtMin] = useState<string>();
+  const refreshClosesAtMin = () => setClosesAtMin(minClosesAtValue(Date.now()));
 
-  // 結果の表示はフォームより上にあるので、出たら見える位置まで戻す
-  useEffect(() => {
-    if (submit.status === "ok" || submit.status === "error")
-      window.scrollTo({ top: 0, behavior: "smooth" });
-  }, [submit]);
+  const f = (name: FieldName) => `${id}-${name}`;
 
   function update<K extends keyof FormValues>(name: K, value: FormValues[K]) {
     setValues((prev) => ({ ...prev, [name]: value }));
@@ -366,10 +556,39 @@ export function AdminTaskNewPage() {
     setErrors((prev) => ({ ...prev, capacity: undefined, closesAt: undefined }));
   }
 
-  function goBack() {
+  function leave() {
     // URL を直接開いたときは戻る先がないので、ホームへ移る
     if (location.key === "default") navigate("/");
     else navigate(-1);
+  }
+
+  function goBack() {
+    // 入力の途中なら、消えてしまう前に確かめる
+    if (isDirty(values)) setConfirmingBack(true);
+    else leave();
+  }
+
+  function stayHere() {
+    setConfirmingBack(false);
+    // 確認が消えるとフォーカスの行き場がなくなるので、押した「戻る」へ戻す
+    backButton.current?.focus();
+  }
+
+  /** エラーの要約のリンクから、その項目の入力欄（種類は最初の選択肢）へフォーカスを移す */
+  function jumpTo(name: FieldName) {
+    const target = document.getElementById(f(name));
+    target?.focus();
+    target?.scrollIntoView?.({ block: "center", behavior: scrollBehavior() });
+  }
+
+  /** 失敗の表示を出す。項目ごとのエラーは、画面の並び順で要約にも並べる */
+  function showErrors(fieldErrors: FieldErrors, message: string) {
+    setErrors(fieldErrors);
+    const items = fieldOrder.flatMap((name) => {
+      const error = fieldErrors[name];
+      return error ? [{ name, message: error }] : [];
+    });
+    setSubmit({ status: "error", message, items });
   }
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
@@ -377,20 +596,31 @@ export function AdminTaskNewPage() {
     // 送信中にもう一度押されても、重ねて作らない
     if (submit.status === "loading") return;
 
-    const parsed = createTaskSchema.safeParse(toInput(values));
-    if (!parsed.success) {
-      const { errors: fieldErrors, hasOther } = toFieldErrors(parsed.error.issues);
+    const input = toInput(values);
+    const parsed = createTaskSchema.safeParse(input);
+    // 締め切りがいまより後かは、いまの時刻で決まるのでスキーマとは別に確かめる（API も同じ関数で確かめる）
+    const pastIssues = closesAtPastIssues(input, new Date());
+    if (!parsed.success || pastIssues.length > 0) {
+      const { errors: fieldErrors, hasOther } = toFieldErrors([
+        ...(parsed.success ? [] : parsed.error.issues),
+        ...pastIssues,
+      ]);
+      // 数字以外（1e3・小数・符号付きなど）は、整数で入れてほしいことが伝わる文にする
+      if (values.rewardPoints.trim() !== "" && !isIntegerText(values.rewardPoints)) {
+        fieldErrors.rewardPoints = "ポイントは整数で入力してください";
+      }
       // 「あり」なのに空欄（または入力の途中）のときは、何をすればよいかが伝わる文にする
       // 成長タスクでは欄を隠しているので、隠れた欄にエラーを残さない
       const limited = values.type !== "growth";
-      if (limited && values.hasCapacity && values.capacity === "") {
+      if (limited && values.hasCapacity && values.capacity.trim() === "") {
         fieldErrors.capacity = "定員を整数で入力してください";
+      } else if (limited && values.hasCapacity && !isIntegerText(values.capacity)) {
+        fieldErrors.capacity = "定員は整数で入力してください";
       }
       if (limited && values.hasClosesAt && values.closesAt === "") {
         fieldErrors.closesAt = "締め切りの日付と時刻を入力してください";
       }
-      setErrors(fieldErrors);
-      setSubmit({ status: "error", message: hasOther ? FAILED_MESSAGE : INVALID_INPUT_MESSAGE });
+      showErrors(fieldErrors, hasOther ? FAILED_MESSAGE : INVALID_INPUT_MESSAGE);
       return;
     }
 
@@ -403,7 +633,7 @@ export function AdminTaskNewPage() {
       if (res.status === 201) {
         const task = await res.json();
         setValues((current) => clearSent(current, sent));
-        setSubmit({ status: "ok", title: task.title });
+        setSubmit({ status: "ok", title: task.title, taskId: task.id });
         return;
       }
       if (res.status === 400) {
@@ -411,8 +641,7 @@ export function AdminTaskNewPage() {
         if (!("issues" in body)) throw new Error("API が 400 を返しました（issues なし）");
         const { errors: fieldErrors, hasOther } = toFieldErrors(body.issues);
         if (hasOther) console.error("入力欄に結び付かないエラーが返りました", body.issues);
-        setErrors(fieldErrors);
-        setSubmit({ status: "error", message: hasOther ? FAILED_MESSAGE : INVALID_INPUT_MESSAGE });
+        showErrors(fieldErrors, hasOther ? FAILED_MESSAGE : INVALID_INPUT_MESSAGE);
         return;
       }
       // 権限チェック（requireAdmin）が返す 403 は、ルートの型に出てこないので、number に広げて見る
@@ -433,41 +662,38 @@ export function AdminTaskNewPage() {
     }
   }
 
-  const f = (name: FieldName) => `${id}-${name}`;
-
   return (
     <>
       <div>
-        <Button variant="outline" size="sm" onClick={goBack}>
+        <Button ref={backButton} variant="outline" size="sm" onClick={goBack}>
           戻る
         </Button>
       </div>
+      {confirmingBack && <BackConfirm onLeave={leave} onStay={stayHere} />}
 
       <PageTitle title="タスクを作成">メンバーが取り組むタスクを新しく作ります。</PageTitle>
 
-      {submit.status === "ok" && (
-        <Notice kind="success" title="タスクを作成しました">
-          「{submit.title}」を作成しました。続けて別のタスクを作ることもできます。
-        </Notice>
-      )}
-      {submit.status === "error" && (
-        <Notice kind="error" title="タスクを作成できませんでした">
-          {submit.message}
-        </Notice>
-      )}
+      <SubmitResult submit={submit} onJump={jumpTo} />
 
       <form noValidate onSubmit={onSubmit} className="flex w-full flex-col gap-6">
         {/* 種類によって出す欄が変わるので、いちばん上に置く */}
         <TypeField id={f("type")} value={values.type} error={errors.type} onSelect={selectType} />
 
-        <Field id={f("title")} label="タイトル" required hint="50文字以内" error={errors.title}>
+        <Field
+          id={f("title")}
+          label="タイトル"
+          required
+          hint={`${TASK_TITLE_MAX}文字以内`}
+          error={errors.title}
+          count={<RemainingCount id={f("title")} value={values.title} max={TASK_TITLE_MAX} />}
+        >
           <input
             id={f("title")}
             type="text"
             value={values.title}
             onChange={(e) => update("title", e.target.value)}
             className={`${inputClass} ${borderFor(errors.title)}`}
-            {...describedBy(f("title"), true, errors.title)}
+            {...describedBy(f("title"), true, errors.title, true)}
           />
         </Field>
 
@@ -478,13 +704,12 @@ export function AdminTaskNewPage() {
           hint="1〜10000 の整数"
           error={errors.rewardPoints}
         >
+          {/* type="number" はホイールで値が変わり、1e3 なども入るので、文字の欄にして数字のキーボードを出す */}
           <input
             id={f("rewardPoints")}
-            type="number"
+            type="text"
             inputMode="numeric"
-            min={1}
-            max={10000}
-            step={1}
+            autoComplete="off"
             value={values.rewardPoints}
             onChange={(e) => update("rewardPoints", e.target.value)}
             className={`${inputClass} max-w-48 ${borderFor(errors.rewardPoints)}`}
@@ -500,12 +725,18 @@ export function AdminTaskNewPage() {
               hint="日本時間で入力してください"
               error={errors.closesAt}
               enabled={values.hasClosesAt}
-              onToggle={(enabled) => update("hasClosesAt", enabled)}
+              onToggle={(enabled) => {
+                update("hasClosesAt", enabled);
+                if (enabled) refreshClosesAtMin();
+              }}
             >
               <input
                 id={f("closesAt")}
                 aria-label="締め切り日時"
                 type="datetime-local"
+                // フォームは noValidate なので、min は選べる日時を狭める補助。いまより後かは投稿時に確かめる
+                min={closesAtMin}
+                onFocus={refreshClosesAtMin}
                 max="9999-12-31T23:59"
                 value={values.closesAt}
                 onChange={(e) => update("closesAt", e.target.value)}
@@ -525,11 +756,9 @@ export function AdminTaskNewPage() {
               <input
                 id={f("capacity")}
                 aria-label="定員"
-                type="number"
+                type="text"
                 inputMode="numeric"
-                min={1}
-                max={500}
-                step={1}
+                autoComplete="off"
                 value={values.capacity}
                 onChange={(e) => update("capacity", e.target.value)}
                 className={`${inputClass} max-w-48 ${borderFor(errors.capacity)}`}
@@ -543,8 +772,15 @@ export function AdminTaskNewPage() {
           id={f("description")}
           label="説明"
           required
-          hint="3000文字以内"
+          hint={`${TASK_DESCRIPTION_MAX}文字以内`}
           error={errors.description}
+          count={
+            <RemainingCount
+              id={f("description")}
+              value={values.description}
+              max={TASK_DESCRIPTION_MAX}
+            />
+          }
         >
           <textarea
             id={f("description")}
@@ -552,7 +788,7 @@ export function AdminTaskNewPage() {
             value={values.description}
             onChange={(e) => update("description", e.target.value)}
             className={`${inputClass} ${borderFor(errors.description)}`}
-            {...describedBy(f("description"), true, errors.description)}
+            {...describedBy(f("description"), true, errors.description, true)}
           />
         </Field>
 

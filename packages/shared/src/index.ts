@@ -207,13 +207,13 @@ const LONE_SURROGATE = /[\uD800-\uDFFF]/u;
  * 双方向制御文字（表示の向きを変えて、ほかの部分を偽って見せられる）、行区切り・段落区切り。
  * \p{Cf} を丸ごと断らないのは、絵文字に使う ZWJ（U+200D）が Cf だから
  */
-// oxlint-disable-next-line no-control-regex -- 制御文字を断るのが目的
 const FORBIDDEN_SINGLE_LINE =
+  // oxlint-disable-next-line no-control-regex -- 制御文字を断るのが目的
   /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029]/u;
 
 /** 複数行の項目（説明）に使えない文字。FORBIDDEN_SINGLE_LINE から改行（\n）とタブ（\t）を除いたもの */
-// oxlint-disable-next-line no-control-regex -- 制御文字を断るのが目的
 const FORBIDDEN_MULTI_LINE =
+  // oxlint-disable-next-line no-control-regex -- 制御文字を断るのが目的
   /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029]/u;
 
 /**

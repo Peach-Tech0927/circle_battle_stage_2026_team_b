@@ -1,7 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { MemoryRouter, Route, Routes } from "react-router";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { AdminTaskNewPage } from "./AdminTaskNewPage";
 
 // 入力チェックと、API に送る本文・成功後のフォームを確かめる。fetch を差し替えて、本物の API には送らない。
@@ -19,12 +19,38 @@ afterEach(() => {
 });
 
 function renderPage() {
-  // useNavigate などを使うので、ルーターの中に置く
+  // useNavigate などを使うので、ルーターの中に置く。「戻る」の行き先を確かめるため、ホームも置く
   render(
-    <MemoryRouter>
-      <AdminTaskNewPage />
+    <MemoryRouter initialEntries={["/admin/tasks/new"]}>
+      <Routes>
+        <Route path="/admin/tasks/new" element={<AdminTaskNewPage />} />
+        <Route path="/" element={<p>ホームの画面</p>} />
+      </Routes>
     </MemoryRouter>,
   );
+}
+
+/**
+ * いまから days 日後の、datetime-local に入れる日本時間の値（例: 2026-12-31T18:00）。
+ * 締め切りはいまより後でないと断られるので、決まった日付ではなく、いまからの相対で作る
+ */
+function jstInputDaysLater(days: number) {
+  const time = Date.now() + days * 24 * 60 * 60 * 1000 + 9 * 60 * 60 * 1000;
+  return new Date(time).toISOString().slice(0, 16);
+}
+
+/** 貢献タスクとして、締め切り以外の必須の項目を埋める */
+async function fillContribution() {
+  await userEvent.click(screen.getByRole("radio", { name: "貢献タスク" }));
+  await userEvent.type(screen.getByLabelText(/タイトル/), "部室の掃除");
+  await userEvent.type(screen.getByLabelText(/ポイント/), "100");
+  await userEvent.type(screen.getByLabelText(/説明/), "机と床をきれいにする");
+}
+
+/** 送った本文（1 回目の呼び出し） */
+function sentBody() {
+  const [, init] = fetchMock.mock.calls[0]!;
+  return JSON.parse(String(init?.body));
 }
 
 test("空のまま投稿すると、必須の項目にエラーが出て、API は呼ばない", async () => {
@@ -35,6 +61,7 @@ test("空のまま投稿すると、必須の項目にエラーが出て、API �
   expect(screen.getByText("＊タイトルを入力してください")).toBeTruthy();
   expect(screen.getByText("＊説明を入力してください")).toBeTruthy();
   expect(screen.getByText("＊種類は成長タスクか貢献タスクを選んでください")).toBeTruthy();
+  expect(screen.getByText("＊ポイントを入力してください")).toBeTruthy();
   expect(screen.getByLabelText(/タイトル/).getAttribute("aria-invalid")).toBe("true");
   expect(fetchMock).not.toHaveBeenCalled();
 });
@@ -86,9 +113,10 @@ test("成長タスクでは、隠れた定員・締め切りの入力があっ�
   await userEvent.click(within(group(/定員/)!).getByRole("radio", { name: "あり" }));
   await userEvent.type(screen.getByLabelText("定員"), "501");
   await userEvent.click(within(group(/締め切り日時/)!).getByRole("radio", { name: "あり" }));
-  await userEvent.type(screen.getByLabelText("締め切り日時"), "2026-12-31T18:00");
+  const closesAt = jstInputDaysLater(7);
+  await userEvent.type(screen.getByLabelText("締め切り日時"), closesAt);
   // 入力が本当に入ったことを確かめる（入っていなければ、下の closesAt: null は何も確かめていない）
-  expect(screen.getByLabelText("締め切り日時")).toHaveProperty("value", "2026-12-31T18:00");
+  expect(screen.getByLabelText("締め切り日時")).toHaveProperty("value", closesAt);
   await userEvent.click(screen.getByRole("radio", { name: "成長タスク" }));
   await userEvent.type(screen.getByLabelText(/タイトル/), "GitHub に README を書く");
   await userEvent.type(screen.getByLabelText(/ポイント/), "10");
@@ -107,7 +135,9 @@ test("成長タスクでは、隠れた定員・締め切りの入力があっ�
 });
 
 test("作成に成功すると、種類も未選択に戻る", async () => {
-  fetchMock.mockResolvedValue(Response.json({ title: "GitHub に README を書く" }, { status: 201 }));
+  fetchMock.mockResolvedValue(
+    Response.json({ id: "task-1", title: "GitHub に README を書く" }, { status: 201 }),
+  );
   renderPage();
   await userEvent.click(screen.getByRole("radio", { name: "成長タスク" }));
   await userEvent.type(screen.getByLabelText(/タイトル/), "GitHub に README を書く");
@@ -131,7 +161,8 @@ test("成長タスクとして送り、応答を待つあいだに貢献へ戻�
   await userEvent.click(within(group(/定員/)!).getByRole("radio", { name: "あり" }));
   await userEvent.type(screen.getByLabelText("定員"), "5");
   await userEvent.click(within(group(/締め切り日時/)!).getByRole("radio", { name: "あり" }));
-  await userEvent.type(screen.getByLabelText("締め切り日時"), "2026-12-31T18:00");
+  const closesAt = jstInputDaysLater(7);
+  await userEvent.type(screen.getByLabelText("締め切り日時"), closesAt);
   await userEvent.click(screen.getByRole("radio", { name: "成長タスク" }));
   await userEvent.type(screen.getByLabelText(/タイトル/), "GitHub に README を書く");
   await userEvent.type(screen.getByLabelText(/ポイント/), "10");
@@ -140,12 +171,266 @@ test("成長タスクとして送り、応答を待つあいだに貢献へ戻�
   expect(fetchMock).toHaveBeenCalledTimes(1);
 
   await userEvent.click(screen.getByRole("radio", { name: "貢献タスク" }));
-  respond(Response.json({ title: "GitHub に README を書く" }, { status: 201 }));
+  respond(Response.json({ id: "task-1", title: "GitHub に README を書く" }, { status: 201 }));
 
   expect(await screen.findByText("タスクを作成しました")).toBeTruthy();
   // 送った項目は空に戻り、書き換えた種類と、送っていない定員・締め切りは残る
   expect(screen.getByLabelText(/タイトル/)).toHaveProperty("value", "");
   expect(screen.getByRole("radio", { name: "貢献タスク" })).toHaveProperty("checked", true);
   expect(screen.getByLabelText("定員")).toHaveProperty("value", "5");
-  expect(screen.getByLabelText("締め切り日時")).toHaveProperty("value", "2026-12-31T18:00");
+  expect(screen.getByLabelText("締め切り日時")).toHaveProperty("value", closesAt);
+});
+
+describe("エラーの要約とフォーカス", () => {
+  test("投稿に失敗すると、要約にフォーカスが移り、項目ごとのエラーへのリンクが画面の順に並ぶ", async () => {
+    renderPage();
+    await userEvent.click(screen.getByRole("button", { name: "投稿" }));
+
+    const alert = screen.getByRole("alert");
+    expect(alert.parentElement).toBe(document.activeElement);
+    expect(
+      within(alert)
+        .getAllByRole("link")
+        .map((link) => link.textContent),
+    ).toEqual([
+      "種類は成長タスクか貢献タスクを選んでください",
+      "タイトルを入力してください",
+      "ポイントを入力してください",
+      "説明を入力してください",
+    ]);
+  });
+
+  test("要約のリンクを押すと、その項目の入力欄へフォーカスが移る", async () => {
+    renderPage();
+    await userEvent.click(screen.getByRole("button", { name: "投稿" }));
+    const alert = screen.getByRole("alert");
+
+    await userEvent.click(within(alert).getByRole("link", { name: "タイトルを入力してください" }));
+    expect(document.activeElement).toBe(screen.getByLabelText(/タイトル/));
+
+    // 種類はラジオボタンのまとまりなので、最初の選択肢へ移る
+    await userEvent.click(
+      within(alert).getByRole("link", { name: "種類は成長タスクか貢献タスクを選んでください" }),
+    );
+    expect(document.activeElement).toBe(screen.getByRole("radio", { name: "成長タスク" }));
+  });
+
+  test("続けて 2 回失敗しても、そのたびに要約へフォーカスが移る", async () => {
+    renderPage();
+    const submitButton = screen.getByRole("button", { name: "投稿" });
+    await userEvent.click(submitButton);
+    expect(screen.getByRole("alert").parentElement).toBe(document.activeElement);
+
+    await userEvent.click(submitButton);
+    expect(document.activeElement).not.toBe(submitButton);
+    expect(screen.getByRole("alert").parentElement).toBe(document.activeElement);
+  });
+
+  test("API が項目のエラーを返したときも、要約と項目の下に出す", async () => {
+    fetchMock.mockResolvedValue(
+      Response.json(
+        {
+          ok: false,
+          error: "invalid_input",
+          issues: [
+            {
+              code: "custom",
+              path: ["closesAt"],
+              message: "締め切りは現在より後の日時にしてください",
+            },
+          ],
+        },
+        { status: 400 },
+      ),
+    );
+    renderPage();
+    await fillContribution();
+    await userEvent.click(within(group(/締め切り日時/)!).getByRole("radio", { name: "あり" }));
+    await userEvent.type(screen.getByLabelText("締め切り日時"), jstInputDaysLater(1));
+    await userEvent.click(screen.getByRole("button", { name: "投稿" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.parentElement).toBe(document.activeElement);
+    expect(
+      within(alert).getByRole("link", { name: "締め切りは現在より後の日時にしてください" }),
+    ).toBeTruthy();
+    expect(screen.getByText("＊締め切りは現在より後の日時にしてください")).toBeTruthy();
+  });
+
+  test("動きを減らす設定なら、先頭へのスクロールを一瞬で済ませる", async () => {
+    const scrollTo = vi.spyOn(window, "scrollTo");
+    window.matchMedia = vi.fn((query: string) => ({ matches: true, media: query })) as never;
+    try {
+      renderPage();
+      await userEvent.click(screen.getByRole("button", { name: "投稿" }));
+      expect(scrollTo).toHaveBeenLastCalledWith({ top: 0, behavior: "auto" });
+    } finally {
+      // jsdom にはもともと matchMedia がない
+      delete (window as { matchMedia?: unknown }).matchMedia;
+    }
+  });
+
+  test("動きを減らす設定でなければ、なめらかにスクロールする", async () => {
+    const scrollTo = vi.spyOn(window, "scrollTo");
+    renderPage();
+    await userEvent.click(screen.getByRole("button", { name: "投稿" }));
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: 0, behavior: "smooth" });
+  });
+});
+
+describe("ポイント・定員の欄", () => {
+  test.each(["1e3", "1.5", "-1", "10ポイント"])(
+    "ポイントに %s を入れると、整数で入れるよう伝え、API は呼ばない",
+    async (value) => {
+      renderPage();
+      await userEvent.type(screen.getByLabelText(/ポイント/), value);
+      await userEvent.click(screen.getByRole("button", { name: "投稿" }));
+      expect(screen.getByText("＊ポイントは整数で入力してください")).toBeTruthy();
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+
+  test("全角数字は半角に直して送る", async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 500 }));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    renderPage();
+    await fillContribution();
+    await userEvent.clear(screen.getByLabelText(/ポイント/));
+    await userEvent.type(screen.getByLabelText(/ポイント/), "１２０");
+    await userEvent.click(within(group(/定員/)!).getByRole("radio", { name: "あり" }));
+    await userEvent.type(screen.getByLabelText("定員"), "５");
+    await userEvent.click(screen.getByRole("button", { name: "投稿" }));
+    expect(sentBody()).toMatchObject({ rewardPoints: 120, capacity: 5 });
+  });
+
+  test("定員に 1e3 を入れると、整数で入れるよう伝える", async () => {
+    renderPage();
+    await fillContribution();
+    await userEvent.click(within(group(/定員/)!).getByRole("radio", { name: "あり" }));
+    await userEvent.type(screen.getByLabelText("定員"), "1e3");
+    await userEvent.click(screen.getByRole("button", { name: "投稿" }));
+    expect(screen.getByText("＊定員は整数で入力してください")).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  test("ポイントと定員は文字の欄で、数字のキーボードを出す（ホイールで値が変わらない）", () => {
+    renderPage();
+    const points = screen.getByLabelText(/ポイント/);
+    expect(points.getAttribute("type")).toBe("text");
+    expect(points.getAttribute("inputmode")).toBe("numeric");
+  });
+});
+
+describe("締め切り日時", () => {
+  test("いまより前の締め切りは、投稿前に締め切りのエラーにし、API は呼ばない", async () => {
+    renderPage();
+    await fillContribution();
+    await userEvent.click(within(group(/締め切り日時/)!).getByRole("radio", { name: "あり" }));
+    await userEvent.type(screen.getByLabelText("締め切り日時"), jstInputDaysLater(-1));
+    await userEvent.click(screen.getByRole("button", { name: "投稿" }));
+    expect(screen.getByText("＊締め切りは現在より後の日時にしてください")).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  test("いまより後の締め切りは、UTC に直して送る", async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 500 }));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    renderPage();
+    await fillContribution();
+    await userEvent.click(within(group(/締め切り日時/)!).getByRole("radio", { name: "あり" }));
+    const closesAt = jstInputDaysLater(3);
+    await userEvent.type(screen.getByLabelText("締め切り日時"), closesAt);
+    await userEvent.click(screen.getByRole("button", { name: "投稿" }));
+    expect(sentBody().closesAt).toBe(new Date(`${closesAt}+09:00`).toISOString());
+  });
+
+  test("欄の min は、日本時間の次の 1 分（端末のタイムゾーンによらない）", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    // 2026-12-19 12:00:30 JST
+    vi.setSystemTime(new Date("2026-12-19T03:00:30.000Z"));
+    try {
+      renderPage();
+      await userEvent.click(within(group(/締め切り日時/)!).getByRole("radio", { name: "あり" }));
+      expect(screen.getByLabelText("締め切り日時").getAttribute("min")).toBe("2026-12-19T12:01");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("成功したとき", () => {
+  test("成功の表示にフォーカスが移り、作ったタスクへのリンクが出る", async () => {
+    fetchMock.mockResolvedValue(
+      Response.json({ id: "task-1", title: "部室の掃除" }, { status: 201 }),
+    );
+    renderPage();
+    await fillContribution();
+    await userEvent.click(screen.getByRole("button", { name: "投稿" }));
+
+    const status = await screen.findByRole("status");
+    expect(status.textContent).toContain("タスクを作成しました");
+    expect(status.parentElement).toBe(document.activeElement);
+    expect(
+      within(status).getByRole("link", { name: "作成したタスクを見る" }).getAttribute("href"),
+    ).toBe("/tasks/task-1");
+  });
+});
+
+describe("残りの文字数", () => {
+  test("タイトルと説明に残りの文字数を出し、前後の空白を除き NFC にしてから数える", async () => {
+    renderPage();
+    expect(screen.getByText("残り50文字")).toBeTruthy();
+    expect(screen.getByText("残り3000文字")).toBeTruthy();
+
+    await userEvent.click(screen.getByLabelText(/タイトル/));
+    // e + 結合アクセントは、NFC で é の 1 文字になる
+    await userEvent.paste("  Cafe\u0301 ");
+    expect(screen.getByText("残り46文字")).toBeTruthy();
+  });
+
+  test("上限を超えると、超えた文字数を出す", async () => {
+    renderPage();
+    await userEvent.click(screen.getByLabelText(/タイトル/));
+    await userEvent.paste("あ".repeat(52));
+    expect(screen.getByText("2文字多すぎます")).toBeTruthy();
+  });
+
+  test("残りの文字数は、入力欄の説明として読み上げられる", () => {
+    renderPage();
+    const title = screen.getByLabelText(/タイトル/);
+    const ids = title.getAttribute("aria-describedby")?.split(" ") ?? [];
+    expect(ids.map((id) => document.getElementById(id)?.textContent)).toContain("残り50文字");
+  });
+});
+
+describe("戻る", () => {
+  test("何も入力していなければ、確かめずに戻る", async () => {
+    renderPage();
+    await userEvent.click(screen.getByRole("button", { name: "戻る" }));
+    expect(screen.getByText("ホームの画面")).toBeTruthy();
+  });
+
+  test("入力の途中なら確認を出し、「入力を続ける」に初期フォーカス。Esc で閉じて「戻る」へフォーカスを戻す", async () => {
+    renderPage();
+    await userEvent.type(screen.getByLabelText(/タイトル/), "部室");
+    await userEvent.click(screen.getByRole("button", { name: "戻る" }));
+
+    const confirm = screen.getByRole("group", { name: /戻ると消えます/ });
+    expect(document.activeElement).toBe(
+      within(confirm).getByRole("button", { name: "入力を続ける" }),
+    );
+
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("group", { name: /戻ると消えます/ })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "戻る" }));
+    expect(screen.getByLabelText(/タイトル/)).toHaveProperty("value", "部室");
+  });
+
+  test("「内容を消して戻る」を押すと戻る", async () => {
+    renderPage();
+    await userEvent.type(screen.getByLabelText(/タイトル/), "部室");
+    await userEvent.click(screen.getByRole("button", { name: "戻る" }));
+    await userEvent.click(screen.getByRole("button", { name: "内容を消して戻る" }));
+    expect(screen.getByText("ホームの画面")).toBeTruthy();
+  });
 });
