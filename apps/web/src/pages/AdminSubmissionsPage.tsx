@@ -13,8 +13,10 @@ import { Card } from "../components/Card";
 import { Notice } from "../components/Notice";
 import { PageTitle } from "../components/PageTitle";
 import {
+  ActionButton,
   ActionResult,
-  type ActionTarget,
+  RowConfirm,
+  type RowActions,
   UserBadge,
   displayName,
   formatJst,
@@ -46,7 +48,7 @@ const linkClass = `rounded-4 text-key-900 underline hover:text-key-1000 ${focusR
 export function AdminSubmissionsPage() {
   const me = useMe();
   const { state, setState, reload } = useLatestLoad(fetchLists);
-  const { busy, result, run } = useAdminAction((target, ok) => {
+  const { result, ...actions } = useAdminAction((target, ok) => {
     // 成功した行は、読み直しを待たずに一覧から外す（応答を待つあいだに同じ行をもう一度押させない）
     if (ok) {
       setState((current) =>
@@ -103,8 +105,7 @@ export function AdminSubmissionsPage() {
                     key={item.progressId}
                     item={item}
                     mine={item.user.id === me.id}
-                    busy={busy}
-                    onAction={run}
+                    actions={actions}
                   />
                 ))}
               </ul>
@@ -122,8 +123,7 @@ export function AdminSubmissionsPage() {
                     key={item.entryId}
                     item={item}
                     mine={item.user.id === me.id}
-                    busy={busy}
-                    onAction={run}
+                    actions={actions}
                   />
                 ))}
               </ul>
@@ -139,11 +139,10 @@ type RowProps<T> = {
   item: T;
   /** 自分の参加か。自分の分は操作できないので、ボタンの代わりに理由を出す */
   mine: boolean;
-  busy: boolean;
-  onAction: (target: ActionTarget) => void;
+  actions: RowActions;
 };
 
-function SubmissionRow({ item, mine, busy, onAction }: RowProps<AdminSubmission>) {
+function SubmissionRow({ item, mine, actions }: RowProps<AdminSubmission>) {
   const label = `${displayName(item.user)} さんの「${item.task.title}」`;
   return (
     <li className="flex flex-col gap-3 py-4 first:pt-0 last:pb-0">
@@ -167,37 +166,36 @@ function SubmissionRow({ item, mine, busy, onAction }: RowProps<AdminSubmission>
           自分の分は承認できません。ほかの運営に依頼してください。
         </p>
       ) : (
-        <div className="flex flex-wrap gap-4">
-          <Button
-            variant="outline"
-            size="sm"
-            aria-disabled={busy}
-            onClick={() =>
-              onAction({
+        <>
+          <div className="flex flex-wrap gap-4">
+            <ActionButton
+              variant="outline"
+              actions={actions}
+              target={{
                 kind: "approve",
                 id: item.progressId,
                 label,
                 points: item.task.rewardPoints,
-              })
-            }
-          >
-            承認する
-          </Button>
-          <Button
-            variant="text"
-            size="sm"
-            aria-disabled={busy}
-            onClick={() => onAction({ kind: "reject", id: item.progressId, label })}
-          >
-            非承認にする
-          </Button>
-        </div>
+              }}
+            >
+              承認する
+            </ActionButton>
+            <ActionButton
+              variant="text"
+              actions={actions}
+              target={{ kind: "reject", id: item.progressId, label }}
+            >
+              非承認にする
+            </ActionButton>
+          </div>
+          <RowConfirm ids={[item.progressId]} actions={actions} />
+        </>
       )}
     </li>
   );
 }
 
-function RecentGrantRow({ item, mine, busy, onAction }: RowProps<AdminRecentGrant>) {
+function RecentGrantRow({ item, mine, actions }: RowProps<AdminRecentGrant>) {
   const label = `${displayName(item.user)} さんの「${item.taskTitle}」`;
   return (
     <li className="flex flex-col gap-3 py-4 first:pt-0 last:pb-0">
@@ -217,18 +215,18 @@ function RecentGrantRow({ item, mine, busy, onAction }: RowProps<AdminRecentGran
       {mine ? (
         <p className="text-solid-gray-600">自分の分は取り消せません。</p>
       ) : (
-        <div>
-          <Button
-            variant="text"
-            size="sm"
-            aria-disabled={busy}
-            onClick={() =>
-              onAction({ kind: "reverse", id: item.entryId, label, points: item.points })
-            }
-          >
-            承認を取り消す
-          </Button>
-        </div>
+        <>
+          <div>
+            <ActionButton
+              variant="text"
+              actions={actions}
+              target={{ kind: "reverse", id: item.entryId, label, points: item.points }}
+            >
+              承認を取り消す
+            </ActionButton>
+          </div>
+          <RowConfirm ids={[item.entryId]} actions={actions} />
+        </>
       )}
     </li>
   );

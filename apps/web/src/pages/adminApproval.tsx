@@ -1,6 +1,7 @@
 import { type PublicUser, adminApproveResponseSchema } from "@app/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { client } from "../api";
+import { Button, focusRing } from "../components/Button";
 import { Notice } from "../components/Notice";
 
 // 承認画面（AdminSubmissionsPage）と参加者の画面（AdminParticipantsPage）で共通の道具。
@@ -131,33 +132,43 @@ function callApi(kind: ActionKind, id: string) {
   }
 }
 
-/** 確認を挟む操作の文。承認は取り消せるので確認しない */
-function confirmMessage(target: ActionTarget): string | null {
+/** 確認を挟む操作の、問いかけ・補足・確定ボタンの文。承認はあとで取り消せるので確認しない */
+function confirmTexts(target: ActionTarget) {
   if (target.kind === "reject") {
-    return `${target.label}を非承認にしますか？参加が取り消されます。`;
+    return {
+      question: `${target.label}を非承認にしますか？`,
+      detail: "参加が取り消されます。",
+      confirmLabel: "非承認を確定する",
+    };
   }
   if (target.kind === "reverse") {
     const points = target.points === undefined ? "" : `${target.points} ポイントを差し引き、`;
-    return `${target.label}の承認を取り消しますか？${points}承認待ちに戻します。`;
+    return {
+      question: `${target.label}の承認を取り消しますか？`,
+      detail: `${points}承認待ちに戻します。`,
+      confirmLabel: "取り消しを確定する",
+    };
   }
   return null;
 }
 
+/** 確認を開いている操作。どのボタンから開いたかを控え、やめたときにそこへフォーカスを戻す */
+type Confirming = { target: ActionTarget; opener: HTMLElement | null };
+
 /**
- * 承認・非承認・取り消しを行う。応答を待つあいだは次の操作を受け付けない。
+ * 承認・非承認・取り消しを行う。非承認と取り消しは、押した行の中に確認を出してから送る。
+ * 確認を開いているあいだと応答を待つあいだは、ほかの操作を受け付けない（locked）。
  * onDone は、成功したときと、状態が変わっていた（409・404）ときに呼ばれる。画面はそこで一覧を読み直す
  */
 export function useAdminAction(onDone: (target: ActionTarget, ok: boolean) => void) {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
+  const [confirming, setConfirming] = useState<Confirming | null>(null);
   // 同じ描画のうちに 2 回押されても止められるよう、state ではなく ref で見る
   const pending = useRef(false);
 
-  async function run(target: ActionTarget) {
+  async function send(target: ActionTarget) {
     if (pending.current) return;
-    const question = confirmMessage(target);
-    if (question !== null && !window.confirm(question)) return;
-
     pending.current = true;
     setBusy(true);
     setResult(null);
@@ -203,15 +214,138 @@ export function useAdminAction(onDone: (target: ActionTarget, ok: boolean) => vo
     }
   }
 
-  return { busy, result, run };
+  /** 行のボタンが押されたとき。確認の要る操作は確認を開き、承認はそのまま送る */
+  function request(target: ActionTarget, opener: HTMLElement | null) {
+    if (pending.current || confirming) return;
+    if (confirmTexts(target) === null) {
+      void send(target);
+      return;
+    }
+    setResult(null);
+    setConfirming({ target, opener });
+  }
+
+  /** 確認で「確定する」が押されたとき */
+  function confirm() {
+    if (!confirming) return;
+    setConfirming(null);
+    void send(confirming.target);
+  }
+
+  /** 確認で「やめる」（か Esc）が押されたとき。開いたボタンにフォーカスを戻す */
+  function cancel() {
+    confirming?.opener?.focus();
+    setConfirming(null);
+  }
+
+  return {
+    busy,
+    /** 行のボタンを押せない状態か（応答待ちか、確認を開いている） */
+    locked: busy || confirming !== null,
+    result,
+    confirming: confirming?.target ?? null,
+    request,
+    confirm,
+    cancel,
+  };
 }
 
-/** 操作の結果の表示 */
+/**
+ * 行の中に出す確認。開いたら確定のボタンにフォーカスを移し、Esc でもやめられる。
+ * 確定のボタンは、操作の名前（「非承認を確定する」など）で何が起きるかが分かるようにする
+ */
+export function ConfirmAction({
+  target,
+  onConfirm,
+  onCancel,
+}: {
+  target: ActionTarget;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const confirmButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    confirmButton.current?.focus();
+  }, []);
+  const texts = confirmTexts(target);
+  if (!texts) return null;
+  return (
+    // Esc はボタンにフォーカスがあるときに押されるので、囲みで受け取る
+    <div
+      className="w-full"
+      onKeyDown={(e) => {
+        if (e.key === "Escape") onCancel();
+      }}
+    >
+      <Notice kind="info" title={texts.question}>
+        <p>{texts.detail}</p>
+        <div className="mt-3 flex flex-wrap gap-4">
+          <Button ref={confirmButton} variant="outline" size="sm" onClick={onConfirm}>
+            {texts.confirmLabel}
+          </Button>
+          <Button variant="text" size="sm" onClick={onCancel}>
+            やめる
+          </Button>
+        </div>
+      </Notice>
+    </div>
+  );
+}
+
+/**
+ * 操作の結果の表示。結果が出たらここへフォーカスを移す
+ * （成功すると押した行が一覧から消え、フォーカスの行き場がなくなるため）
+ */
 export function ActionResult({ result }: { result: Result | null }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (result) box.current?.focus();
+  }, [result]);
   if (!result) return null;
   return (
-    <Notice kind={result.kind} title={result.title}>
-      {result.message}
-    </Notice>
+    <div ref={box} tabIndex={-1} className={`rounded-12 ${focusRing}`}>
+      <Notice kind={result.kind} title={result.title}>
+        {result.message}
+      </Notice>
+    </div>
+  );
+}
+
+/** 行に渡す操作の道具。useAdminAction の戻り値をそのまま渡す */
+export type RowActions = Pick<
+  ReturnType<typeof useAdminAction>,
+  "locked" | "confirming" | "request" | "confirm" | "cancel"
+>;
+
+/** 行の中の操作ボタン 1 つ。押したボタンを控えて、確認をやめたときにフォーカスを戻せるようにする */
+export function ActionButton({
+  target,
+  actions,
+  variant,
+  children,
+}: {
+  target: ActionTarget;
+  actions: RowActions;
+  variant: "outline" | "text";
+  children: string;
+}) {
+  return (
+    <Button
+      variant={variant}
+      size="sm"
+      aria-disabled={actions.locked}
+      onClick={(e) => actions.request(target, e.currentTarget)}
+    >
+      {children}
+    </Button>
+  );
+}
+
+/** その行で開いている確認。行の操作のどれかで確認を開いていれば、ボタンの下に出す */
+export function RowConfirm({ ids, actions }: { ids: string[]; actions: RowActions }) {
+  const { confirming } = actions;
+  if (!confirming || !ids.includes(confirming.id)) return null;
+  return (
+    <ConfirmAction target={confirming} onConfirm={actions.confirm} onCancel={actions.cancel} />
   );
 }

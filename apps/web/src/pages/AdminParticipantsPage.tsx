@@ -13,8 +13,10 @@ import { Card } from "../components/Card";
 import { Notice } from "../components/Notice";
 import { PageTitle } from "../components/PageTitle";
 import {
+  ActionButton,
   ActionResult,
-  type ActionTarget,
+  RowConfirm,
+  type RowActions,
   UserBadge,
   displayName,
   formatJst,
@@ -53,7 +55,7 @@ function Participants({ taskId }: { taskId: string }) {
   const { state, reload } = useLatestLoad(fetcher);
   const me = useMe();
   // 成功しても状態が変わっていても、表示はサーバーの最新に合わせる
-  const { busy, result, run } = useAdminAction(reload);
+  const { result, ...actions } = useAdminAction(reload);
   const data = state.status === "ready" ? state.data : null;
 
   if (state.status === "ready" && data === null) return <NotFoundPage />;
@@ -111,8 +113,7 @@ function Participants({ taskId }: { taskId: string }) {
                     taskTitle={data.task.title}
                     rewardPoints={data.task.rewardPoints}
                     mine={participant.user.id === me.id}
-                    busy={busy}
-                    onAction={run}
+                    actions={actions}
                   />
                 ))}
               </ul>
@@ -129,15 +130,13 @@ function ParticipantRow({
   taskTitle,
   rewardPoints,
   mine,
-  busy,
-  onAction,
+  actions,
 }: {
   participant: AdminParticipant;
   taskTitle: string;
   rewardPoints: number;
   mine: boolean;
-  busy: boolean;
-  onAction: (target: ActionTarget) => void;
+  actions: RowActions;
 }) {
   const label = `${displayName(participant.user)} さんの「${taskTitle}」`;
   const { grant } = participant;
@@ -163,47 +162,46 @@ function ParticipantRow({
           自分の分は操作できません。ほかの運営に依頼してください。
         </p>
       ) : (
-        <div className="flex flex-wrap gap-4">
-          {participant.status === "submitted" && (
-            <Button
-              variant="outline"
-              size="sm"
-              aria-disabled={busy}
-              onClick={() =>
-                onAction({
+        <>
+          <div className="flex flex-wrap gap-4">
+            {participant.status === "submitted" && (
+              <ActionButton
+                variant="outline"
+                actions={actions}
+                target={{
                   kind: "approve",
                   id: participant.progressId,
                   label,
                   points: rewardPoints,
-                })
-              }
-            >
-              承認する
-            </Button>
-          )}
-          {participant.status !== "completed" && (
-            <Button
-              variant="text"
-              size="sm"
-              aria-disabled={busy}
-              onClick={() => onAction({ kind: "reject", id: participant.progressId, label })}
-            >
-              非承認にする
-            </Button>
-          )}
-          {grant && (
-            <Button
-              variant="text"
-              size="sm"
-              aria-disabled={busy}
-              onClick={() =>
-                onAction({ kind: "reverse", id: grant.entryId, label, points: grant.points })
-              }
-            >
-              承認を取り消す
-            </Button>
-          )}
-        </div>
+                }}
+              >
+                承認する
+              </ActionButton>
+            )}
+            {participant.status !== "completed" && (
+              <ActionButton
+                variant="text"
+                actions={actions}
+                target={{ kind: "reject", id: participant.progressId, label }}
+              >
+                非承認にする
+              </ActionButton>
+            )}
+            {grant && (
+              <ActionButton
+                variant="text"
+                actions={actions}
+                target={{ kind: "reverse", id: grant.entryId, label, points: grant.points }}
+              >
+                承認を取り消す
+              </ActionButton>
+            )}
+          </div>
+          <RowConfirm
+            ids={grant ? [participant.progressId, grant.entryId] : [participant.progressId]}
+            actions={actions}
+          />
+        </>
       )}
     </li>
   );

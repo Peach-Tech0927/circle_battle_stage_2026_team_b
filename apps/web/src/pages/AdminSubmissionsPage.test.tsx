@@ -1,5 +1,5 @@
 import type { AdminRecentGrant, AdminSubmission } from "@app/shared";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router";
@@ -185,34 +185,59 @@ test("承認すると、結果を出して一覧を読み直す", async () => {
   expect(countOf("GET /api/admin/submissions")).toBe(2);
 });
 
-test("非承認は確認を挟み、やめると API を呼ばない", async () => {
-  server.submissions = [submission("p1", "桃 花子", "写真を撮る")];
-  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+test("非承認は行の中に確認を出し、やめると API を呼ばず、押したボタンにフォーカスが戻る", async () => {
+  server.submissions = [
+    submission("p1", "桃 花子", "写真を撮る"),
+    submission("p2", "梅 次郎", "紹介文"),
+  ];
   handler = (path, method) => {
     if (method === "POST" && path === "/api/admin/progress/p1/reject") {
-      server.submissions = [];
+      server.submissions = server.submissions.filter((item) => item.progressId !== "p1");
       return Response.json({ ok: true, progressId: "p1", status: "released" });
     }
     return defaultHandler(path, method);
   };
   await renderPage();
 
-  await userEvent.click(within(rowOf("桃 花子")).getByRole("button", { name: "非承認にする" }));
-  expect(confirm).toHaveBeenCalledWith(
-    expect.stringContaining("桃 花子 さんの「写真を撮る」を非承認にしますか"),
-  );
-  expect(countOf("POST /api/admin/progress/p1/reject")).toBe(0);
+  const rejectButton = within(rowOf("桃 花子")).getByRole("button", { name: "非承認にする" });
+  await userEvent.click(rejectButton);
+  // 確認は押した行の中に出て、確定のボタンにフォーカスが移る
+  const row = rowOf("桃 花子");
+  expect(row.textContent).toContain("桃 花子 さんの「写真を撮る」を非承認にしますか？");
+  const confirmButton = within(row).getByRole("button", { name: "非承認を確定する" });
+  expect(document.activeElement).toBe(confirmButton);
+  // 確認を開いているあいだは、ほかの行の操作を受け付けない
+  const otherApprove = within(rowOf("梅 次郎")).getByRole("button", { name: "承認する" });
+  expect(otherApprove.getAttribute("aria-disabled")).toBe("true");
+  await userEvent.click(otherApprove);
+  expect(calls.filter((c) => c.startsWith("POST"))).toEqual([]);
 
-  confirm.mockReturnValue(true);
-  await userEvent.click(within(rowOf("桃 花子")).getByRole("button", { name: "非承認にする" }));
-  expect((await screen.findByRole("status")).textContent).toContain("非承認にしました");
-  expect(countOf("POST /api/admin/progress/p1/reject")).toBe(1);
-  expect(await screen.findByText("承認待ちの参加はありません。")).toBeTruthy();
+  // やめると、確認が消えて押したボタンにフォーカスが戻る
+  await userEvent.click(within(row).getByRole("button", { name: "やめる" }));
+  expect(within(rowOf("桃 花子")).queryByRole("button", { name: "非承認を確定する" })).toBeNull();
+  expect(document.activeElement).toBe(rejectButton);
+  expect(otherApprove.getAttribute("aria-disabled")).toBe("false");
+
+  // Esc でもやめられる
+  await userEvent.click(rejectButton);
+  await userEvent.keyboard("{Escape}");
+  expect(within(rowOf("桃 花子")).queryByRole("button", { name: "非承認を確定する" })).toBeNull();
+  expect(document.activeElement).toBe(rejectButton);
+  expect(calls.filter((c) => c.startsWith("POST"))).toEqual([]);
+
+  // 確定すると送る
+  await userEvent.click(rejectButton);
+  await userEvent.click(within(rowOf("桃 花子")).getByRole("button", { name: "非承認を確定する" }));
+  const notice = await screen.findByRole("status");
+  expect(notice.textContent).toContain("非承認にしました");
+  // 押した行は消えるので、フォーカスは結果の表示に移す
+  expect(notice.parentElement).toBe(document.activeElement);
+  expect(calls.filter((c) => c.startsWith("POST"))).toEqual(["POST /api/admin/progress/p1/reject"]);
+  await waitFor(() => expect(screen.queryByText("桃 花子")).toBeNull());
 });
 
 test("最近の承認は、確認のうえで取り消せる", async () => {
   server.recent = [recentGrant("e1", "桃 花子", "紹介文")];
-  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
   handler = (path, method) => {
     if (method === "POST" && path === "/api/admin/point-entries/e1/reverse") {
       server.recent = [];
@@ -237,7 +262,11 @@ test("最近の承認は、確認のうえで取り消せる", async () => {
   const recent = recentRowOf("桃 花子");
   expect(recent.textContent).toContain("2026/12/11 12:30");
   await userEvent.click(within(recent).getByRole("button", { name: "承認を取り消す" }));
-  expect(confirm).toHaveBeenCalledWith(expect.stringContaining("20 ポイントを差し引き"));
+  expect(recentRowOf("桃 花子").textContent).toContain("20 ポイントを差し引き");
+  expect(countOf("POST /api/admin/point-entries/e1/reverse")).toBe(0);
+  await userEvent.click(
+    within(recentRowOf("桃 花子")).getByRole("button", { name: "取り消しを確定する" }),
+  );
   expect((await screen.findByRole("status")).textContent).toContain("承認を取り消しました");
   // 取り消した参加は承認待ちに戻る
   expect(await screen.findByRole("button", { name: "承認する" })).toBeTruthy();
@@ -272,7 +301,6 @@ test("応答を待つあいだは、ほかのボタンを押しても送らな�
   ];
   const pending = deferred();
   handler = (path, method) => (method === "POST" ? pending.promise : defaultHandler(path, method));
-  vi.spyOn(window, "confirm").mockReturnValue(true);
   await renderPage();
 
   const approveP1 = within(rowOf("桃 花子")).getByRole("button", { name: "承認する" });
@@ -294,7 +322,6 @@ test("先に始めた読み直しの応答が遅れて届いても、あとの�
     submission("p1", "桃 花子", "写真を撮る"),
     submission("p2", "梅 次郎", "紹介文"),
   ];
-  vi.spyOn(window, "confirm").mockReturnValue(true);
   /** 1 回目の操作のあとの読み直し。止めておき、2 回目の操作のあとで古い中身を返す */
   const slowReload = deferred();
   let submissionsGets = 0;
@@ -328,6 +355,7 @@ test("先に始めた読み直しの応答が遅れて届いても、あとの�
   await userEvent.click(within(rowOf("桃 花子")).getByRole("button", { name: "承認する" }));
   await screen.findByRole("status");
   await userEvent.click(within(rowOf("梅 次郎")).getByRole("button", { name: "非承認にする" }));
+  await userEvent.click(within(rowOf("梅 次郎")).getByRole("button", { name: "非承認を確定する" }));
   expect(await screen.findByText("承認待ちの参加はありません。")).toBeTruthy();
   expect(submissionsGets).toBe(3);
 

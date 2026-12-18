@@ -115,7 +115,6 @@ test("状態ごとに出せる操作だけを出し、完了には付けたポ�
 });
 
 test("完了した人の承認を、付与の行の ID を指定して取り消し、一覧を読み直す", async () => {
-  vi.spyOn(window, "confirm").mockReturnValue(true);
   handler = (path, method) => {
     if (method === "POST" && path === "/api/admin/point-entries/entry-p3/reverse") {
       server!.participants[2] = participant("p3", "桜 三郎", "submitted");
@@ -138,6 +137,9 @@ test("完了した人の承認を、付与の行の ID を指定して取り消�
   await screen.findByRole("heading", { name: "参加者: 紹介文を書く" });
 
   await userEvent.click(within(rowOf("桜 三郎")).getByRole("button", { name: "承認を取り消す" }));
+  await userEvent.click(
+    within(rowOf("桜 三郎")).getByRole("button", { name: "取り消しを確定する" }),
+  );
   expect((await screen.findByRole("status")).textContent).toContain(
     "桜 三郎 さんの「紹介文を書く」の承認を取り消し、承認待ちに戻しました。",
   );
@@ -147,7 +149,6 @@ test("完了した人の承認を、付与の行の ID を指定して取り消�
 });
 
 test("取り消しで 409 が返ったら、理由を出して読み直す", async () => {
-  vi.spyOn(window, "confirm").mockReturnValue(true);
   handler = (path, method) => {
     if (method === "POST") {
       return Response.json({ ok: false, error: "already_reversed" }, { status: 409 });
@@ -158,6 +159,9 @@ test("取り消しで 409 が返ったら、理由を出して読み直す", asy
   await screen.findByRole("heading", { name: "参加者: 紹介文を書く" });
 
   await userEvent.click(within(rowOf("桜 三郎")).getByRole("button", { name: "承認を取り消す" }));
+  await userEvent.click(
+    within(rowOf("桜 三郎")).getByRole("button", { name: "取り消しを確定する" }),
+  );
   expect((await screen.findByRole("alert")).textContent).toContain(
     "この承認はすでに取り消されています",
   );
