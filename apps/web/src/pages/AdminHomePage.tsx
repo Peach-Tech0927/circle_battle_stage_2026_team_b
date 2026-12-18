@@ -10,6 +10,15 @@ export function AdminHomePage() {
         運営の人だけが開けるページです。タスクの作成など、運営用の操作はここから行います。
       </PageTitle>
 
+      <Card title="承認">
+        <p>
+          メンバーから判定の依頼が届いた参加を確認し、承認か非承認を選びます。承認の取り消しもここから行います。
+        </p>
+        <ButtonLink to="/admin/submissions" variant="outline">
+          承認待ちを見る
+        </ButtonLink>
+      </Card>
+
       <Card title="タスク">
         <p>メンバーが取り組むタスクを作成します。</p>
         <ButtonLink to="/admin/tasks/new">タスクを作成する</ButtonLink>

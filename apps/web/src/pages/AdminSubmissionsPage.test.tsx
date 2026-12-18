@@ -1,0 +1,359 @@
+import type { AdminRecentGrant, AdminSubmission } from "@app/shared";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
+import { MemoryRouter } from "react-router";
+import { beforeEach, expect, test, vi } from "vitest";
+import { AuthProvider, useAuth } from "../auth";
+import { AdminSubmissionsPage } from "./AdminSubmissionsPage";
+
+// 承認画面。fetch を差し替え、URL とメソッドで応答を決める（ログイン状態の確認と一覧の読み込みが入り混じるため、呼ばれた順では決めない）
+
+const me = {
+  id: "admin-1",
+  githubUsername: "admin",
+  name: "運営 太郎",
+  avatarUrl: null,
+  isAdmin: true,
+};
+
+const user = (id: string, name: string | null) => ({
+  id,
+  githubUsername: `gh-${id}`,
+  name,
+  avatarUrl: null,
+});
+
+const submission = (id: string, name: string, title: string): AdminSubmission => ({
+  progressId: id,
+  user: user(`user-${id}`, name),
+  task: { id: `task-${id}`, title, type: "contribution", rewardPoints: 30 },
+  joinedAt: "2026-12-01T00:00:00.000Z",
+  // 日本時間では 2026/12/10 09:00
+  submittedAt: "2026-12-10T00:00:00.000Z",
+});
+
+const recentGrant = (id: string, name: string, title: string): AdminRecentGrant => ({
+  entryId: id,
+  points: 20,
+  createdAt: "2026-12-11T03:30:00.000Z",
+  progressId: `progress-${id}`,
+  taskId: `task-${id}`,
+  taskTitle: title,
+  user: user(`user-${id}`, name),
+});
+
+type Handler = (path: string, method: string) => Response | Promise<Response>;
+
+const fetchMock = vi.fn<typeof fetch>();
+let handler: Handler;
+/** 呼ばれた API（メソッドとパス）。ログイン状態の確認は除く */
+let calls: string[];
+
+/** 承認待ちと最近の承認の中身。GET はこの値を返す（その時点の値で応答を作る） */
+let server: { submissions: AdminSubmission[]; recent: AdminRecentGrant[] };
+
+function defaultHandler(path: string, method: string): Response | Promise<Response> {
+  if (path === "/api/admin/submissions") return Response.json({ items: server.submissions });
+  if (path === "/api/admin/recent-grants") return Response.json({ items: server.recent });
+  throw new Error(`想定していない呼び出し: ${method} ${path}`);
+}
+
+beforeEach(() => {
+  calls = [];
+  server = { submissions: [], recent: [] };
+  handler = defaultHandler;
+  fetchMock.mockReset();
+  fetchMock.mockImplementation(async (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const path = new URL(url, "http://localhost").pathname;
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (path === "/api/auth/me") return Response.json({ user: me });
+    calls.push(`${method} ${path}`);
+    return handler(path, method);
+  });
+  vi.spyOn(globalThis, "fetch").mockImplementation(fetchMock);
+});
+
+/** ログイン状態の確認が終わってから中身を出す（App の WaitForAuth の代わり） */
+function WhenLoggedIn({ children }: { children: ReactNode }) {
+  const { me } = useAuth();
+  return me ? children : null;
+}
+
+async function renderPage() {
+  render(
+    <MemoryRouter>
+      <AuthProvider>
+        <WhenLoggedIn>
+          <AdminSubmissionsPage />
+        </WhenLoggedIn>
+      </AuthProvider>
+    </MemoryRouter>,
+  );
+  await screen.findByRole("heading", { name: /承認待ち（/ });
+}
+
+/** 承認待ちの一覧の中で、その名前の人の行 */
+function rowOf(name: string) {
+  const list = screen.getByRole("heading", { name: /承認待ち（/ }).closest("section")!;
+  return within(list).getByText(name).closest("li")!;
+}
+
+function recentRowOf(name: string) {
+  const list = screen.getByRole("heading", { name: "最近の承認" }).closest("section")!;
+  return within(list).getByText(name).closest("li")!;
+}
+
+/** あとから応答を返せる Promise */
+function deferred() {
+  let resolve: (res: Response) => void = () => {};
+  const promise = new Promise<Response>((r) => (resolve = r));
+  return { promise, resolve };
+}
+
+const countOf = (call: string) => calls.filter((c) => c === call).length;
+
+test("承認待ちの一覧に、メンバー・タスク・種類・配点・依頼の日時（日本時間）が出る", async () => {
+  server.submissions = [submission("p1", "桃 花子", "写真を撮る")];
+  await renderPage();
+
+  const row = rowOf("桃 花子");
+  expect(within(row).getByRole("link", { name: "写真を撮る" }).getAttribute("href")).toBe(
+    "/admin/tasks/task-p1/participants",
+  );
+  expect(row.textContent).toContain("貢献タスク");
+  expect(row.textContent).toContain("30 ポイント");
+  expect(row.textContent).toContain("2026/12/10 09:00");
+  expect(within(row).getByRole("button", { name: "承認する" })).toBeTruthy();
+  expect(within(row).getByRole("button", { name: "非承認にする" })).toBeTruthy();
+});
+
+test("一覧が空なら、そのことを伝える", async () => {
+  await renderPage();
+  expect(screen.getByText("承認待ちの参加はありません。")).toBeTruthy();
+  expect(screen.getByText("まだ承認したものはありません。")).toBeTruthy();
+});
+
+test("自分の分にはボタンを出さず、理由を出す", async () => {
+  server.submissions = [
+    { ...submission("p1", "", "写真を撮る"), user: { ...user(me.id, "運営 太郎") } },
+  ];
+  server.recent = [{ ...recentGrant("e1", "", "紹介文"), user: { ...user(me.id, "自分") } }];
+  await renderPage();
+
+  const row = rowOf("運営 太郎");
+  expect(within(row).queryByRole("button")).toBeNull();
+  expect(row.textContent).toContain("自分の分は承認できません");
+  const recent = recentRowOf("自分");
+  expect(within(recent).queryByRole("button")).toBeNull();
+  expect(recent.textContent).toContain("自分の分は取り消せません");
+});
+
+test("承認すると、結果を出して一覧を読み直す", async () => {
+  server.submissions = [submission("p1", "桃 花子", "写真を撮る")];
+  handler = (path, method) => {
+    if (method === "POST" && path === "/api/admin/progress/p1/approve") {
+      server.submissions = [];
+      return Response.json({
+        ok: true,
+        progressId: "p1",
+        status: "completed",
+        // 一覧を読んだあとに配点が変わっていても、応答の点数を出す
+        entry: {
+          id: "e1",
+          userId: "user-p1",
+          points: 45,
+          taskTitle: "写真を撮る",
+          createdAt: "2026-12-12T00:00:00.000Z",
+        },
+      });
+    }
+    return defaultHandler(path, method);
+  };
+  await renderPage();
+
+  await userEvent.click(within(rowOf("桃 花子")).getByRole("button", { name: "承認する" }));
+
+  const notice = await screen.findByRole("status");
+  expect(notice.textContent).toContain("承認しました");
+  expect(notice.textContent).toContain(
+    "桃 花子 さんの「写真を撮る」を承認しました（+45 ポイント）",
+  );
+  expect(await screen.findByText("承認待ちの参加はありません。")).toBeTruthy();
+  expect(countOf("POST /api/admin/progress/p1/approve")).toBe(1);
+  expect(countOf("GET /api/admin/submissions")).toBe(2);
+});
+
+test("非承認は確認を挟み、やめると API を呼ばない", async () => {
+  server.submissions = [submission("p1", "桃 花子", "写真を撮る")];
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  handler = (path, method) => {
+    if (method === "POST" && path === "/api/admin/progress/p1/reject") {
+      server.submissions = [];
+      return Response.json({ ok: true, progressId: "p1", status: "released" });
+    }
+    return defaultHandler(path, method);
+  };
+  await renderPage();
+
+  await userEvent.click(within(rowOf("桃 花子")).getByRole("button", { name: "非承認にする" }));
+  expect(confirm).toHaveBeenCalledWith(
+    expect.stringContaining("桃 花子 さんの「写真を撮る」を非承認にしますか"),
+  );
+  expect(countOf("POST /api/admin/progress/p1/reject")).toBe(0);
+
+  confirm.mockReturnValue(true);
+  await userEvent.click(within(rowOf("桃 花子")).getByRole("button", { name: "非承認にする" }));
+  expect((await screen.findByRole("status")).textContent).toContain("非承認にしました");
+  expect(countOf("POST /api/admin/progress/p1/reject")).toBe(1);
+  expect(await screen.findByText("承認待ちの参加はありません。")).toBeTruthy();
+});
+
+test("最近の承認は、確認のうえで取り消せる", async () => {
+  server.recent = [recentGrant("e1", "桃 花子", "紹介文")];
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  handler = (path, method) => {
+    if (method === "POST" && path === "/api/admin/point-entries/e1/reverse") {
+      server.recent = [];
+      server.submissions = [submission("progress-e1", "桃 花子", "紹介文")];
+      return Response.json({
+        ok: true,
+        progressId: "progress-e1",
+        status: "submitted",
+        entry: {
+          id: "r1",
+          userId: "user-e1",
+          points: -20,
+          taskTitle: "紹介文",
+          createdAt: "2026-12-12T00:00:00.000Z",
+        },
+      });
+    }
+    return defaultHandler(path, method);
+  };
+  await renderPage();
+
+  const recent = recentRowOf("桃 花子");
+  expect(recent.textContent).toContain("2026/12/11 12:30");
+  await userEvent.click(within(recent).getByRole("button", { name: "承認を取り消す" }));
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining("20 ポイントを差し引き"));
+  expect((await screen.findByRole("status")).textContent).toContain("承認を取り消しました");
+  // 取り消した参加は承認待ちに戻る
+  expect(await screen.findByRole("button", { name: "承認する" })).toBeTruthy();
+  expect(screen.getByText("まだ承認したものはありません。")).toBeTruthy();
+});
+
+test("409 が返ったら、理由を出して一覧を読み直す", async () => {
+  server.submissions = [submission("p1", "桃 花子", "写真を撮る")];
+  handler = (path, method) => {
+    if (method === "POST" && path === "/api/admin/progress/p1/approve") {
+      // ほかの運営が先に承認していた
+      server.submissions = [];
+      return Response.json({ ok: false, error: "invalid_state" }, { status: 409 });
+    }
+    return defaultHandler(path, method);
+  };
+  await renderPage();
+
+  await userEvent.click(within(rowOf("桃 花子")).getByRole("button", { name: "承認する" }));
+
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("承認できませんでした");
+  expect(alert.textContent).toContain("状態が変わっています");
+  expect(await screen.findByText("承認待ちの参加はありません。")).toBeTruthy();
+  expect(countOf("GET /api/admin/submissions")).toBe(2);
+});
+
+test("応答を待つあいだは、ほかのボタンを押しても送らない", async () => {
+  server.submissions = [
+    submission("p1", "桃 花子", "写真を撮る"),
+    submission("p2", "梅 次郎", "紹介文"),
+  ];
+  const pending = deferred();
+  handler = (path, method) => (method === "POST" ? pending.promise : defaultHandler(path, method));
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  await renderPage();
+
+  const approveP1 = within(rowOf("桃 花子")).getByRole("button", { name: "承認する" });
+  await userEvent.click(approveP1);
+  await userEvent.click(approveP1);
+  await userEvent.click(within(rowOf("梅 次郎")).getByRole("button", { name: "非承認にする" }));
+  expect(calls.filter((c) => c.startsWith("POST"))).toEqual([
+    "POST /api/admin/progress/p1/approve",
+  ]);
+  expect(approveP1.getAttribute("aria-disabled")).toBe("true");
+
+  pending.resolve(Response.json({ ok: false, error: "invalid_state" }, { status: 409 }));
+  await screen.findByRole("alert");
+  expect(approveP1.getAttribute("aria-disabled")).toBe("false");
+});
+
+test("先に始めた読み直しの応答が遅れて届いても、あとの操作の結果を上書きしない", async () => {
+  server.submissions = [
+    submission("p1", "桃 花子", "写真を撮る"),
+    submission("p2", "梅 次郎", "紹介文"),
+  ];
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  /** 1 回目の操作のあとの読み直し。止めておき、2 回目の操作のあとで古い中身を返す */
+  const slowReload = deferred();
+  let submissionsGets = 0;
+  handler = (path, method) => {
+    if (method === "POST" && path === "/api/admin/progress/p1/approve") {
+      return Response.json({
+        ok: true,
+        progressId: "p1",
+        status: "completed",
+        entry: {
+          id: "e1",
+          userId: "user-p1",
+          points: 30,
+          taskTitle: "写真を撮る",
+          createdAt: "2026-12-12T00:00:00.000Z",
+        },
+      });
+    }
+    if (method === "POST" && path === "/api/admin/progress/p2/reject") {
+      server.submissions = [];
+      return Response.json({ ok: true, progressId: "p2", status: "released" });
+    }
+    if (path === "/api/admin/submissions") {
+      submissionsGets++;
+      if (submissionsGets === 2) return slowReload.promise;
+    }
+    return defaultHandler(path, method);
+  };
+  await renderPage();
+
+  await userEvent.click(within(rowOf("桃 花子")).getByRole("button", { name: "承認する" }));
+  await screen.findByRole("status");
+  await userEvent.click(within(rowOf("梅 次郎")).getByRole("button", { name: "非承認にする" }));
+  expect(await screen.findByText("承認待ちの参加はありません。")).toBeTruthy();
+  expect(submissionsGets).toBe(3);
+
+  // 1 回目の読み直しの応答（p2 がまだ承認待ちだった時点の中身）が、いまごろ届く
+  slowReload.resolve(Response.json({ items: [submission("p2", "梅 次郎", "紹介文")] }));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(screen.getByText("承認待ちの参加はありません。")).toBeTruthy();
+  expect(screen.queryByText("梅 次郎")).toBeNull();
+});
+
+test("一覧を読めなければ、やり直しのボタンを出す", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  let fail = true;
+  handler = (path, method) =>
+    fail ? new Response(null, { status: 500 }) : defaultHandler(path, method);
+  render(
+    <MemoryRouter>
+      <AuthProvider>
+        <WhenLoggedIn>
+          <AdminSubmissionsPage />
+        </WhenLoggedIn>
+      </AuthProvider>
+    </MemoryRouter>,
+  );
+  expect((await screen.findByRole("alert")).textContent).toContain("一覧を読み込めませんでした");
+  fail = false;
+  await userEvent.click(screen.getByRole("button", { name: "もう一度読み込む" }));
+  expect(await screen.findByText("承認待ちの参加はありません。")).toBeTruthy();
+});
