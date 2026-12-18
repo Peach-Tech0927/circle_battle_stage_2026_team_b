@@ -10,7 +10,6 @@ import {
   inArray,
   lt,
   notExists,
-  or,
   sql,
 } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
@@ -67,14 +66,12 @@ export function decodeCursor(cursor: string): Cursor {
 
 /**
  * カーソルより後ろ（created_at DESC, id DESC の並びで次）の行。
- * 何件目から、ではなく created_at と id で区切るので、途中で行が増えたり取り消されたりしても重複や抜けが出ない
+ * 何件目から、ではなく created_at と id で区切るので、途中で行が増えたり取り消されたりしても重複や抜けが出ない。
+ * 「a < ? or (a = ? and b < ?)」の形だと SQLite が索引の途中から読み始められないので、行値で比べる
  */
 const afterCursor = (cursor: Cursor | undefined): SQL | undefined =>
   cursor
-    ? or(
-        lt(pointEntries.createdAt, cursor.createdAt),
-        and(eq(pointEntries.createdAt, cursor.createdAt), lt(pointEntries.id, cursor.id)),
-      )
+    ? sql`(${pointEntries.createdAt}, ${pointEntries.id}) < (${cursor.createdAt}, ${cursor.id})`
     : undefined;
 
 /** 1 件多く読んだ結果を 1 ページ分に切り、続きがあれば次のカーソルを付ける */
@@ -174,7 +171,10 @@ export function selectStanding(db: Db, userId: string, week: WeekRange) {
 
 // ---- タイムライン・獲得履歴 ----
 
-/** タイムライン。全員の有効な獲得を新しい順に 1 ページ分（判定用に 1 件多く読む） */
+/**
+ * タイムライン。全員の有効な獲得を新しい順に 1 ページ分（判定用に 1 件多く読む）。
+ * 台帳と users の両方の id を選ぶので、db.batch には入れない（selectActiveTasks の注意を参照）
+ */
 export function selectTimeline(db: Db, cursor: Cursor | undefined) {
   return db
     .select({

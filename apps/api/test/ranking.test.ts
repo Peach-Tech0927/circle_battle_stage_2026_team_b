@@ -1,6 +1,6 @@
 import type { RankingResponse, RisingResponse } from "@app/shared";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { insertReversal, loginAsMember, send } from "./helpers";
+import { insertReversal, loginAsAdmin, loginAsMember, send } from "./helpers";
 import { freezeTime, grantTo } from "./points-helpers";
 
 // 今週のランキングと急上昇（/api/ranking、/api/ranking/rising）。
@@ -84,8 +84,11 @@ describe("GET /api/ranking", () => {
   });
 
   test("ほかの人に見せる項目だけを返す（運営かどうかやメールは返さない）", async () => {
-    freezeTime(iso(weekStartOf(0) + 3 * DAY));
+    const start = weekStartOf(7);
+    freezeTime(iso(start + 3 * DAY));
     const { cookie } = await loginAsMember();
+    const admin = await loginAsAdmin();
+    await grantTo(admin.user.id, 10, iso(start + DAY));
     const ranking = await rankingOf("week", cookie);
     expect(Object.keys(ranking).sort()).toEqual(
       ["entries", "me", "nextWeekStart", "period", "weekStart"].sort(),
@@ -242,11 +245,29 @@ describe("GET /api/ranking/rising", () => {
     ]);
   });
 
-  test("条件を満たす人がいなければ空", async () => {
+  test("伸びが 1 未満の人と、今週の合計が 1 未満の人は出ない（3 人に満たなくても）", async () => {
     const start = weekStartOf(6);
     freezeTime(iso(start + 3 * DAY));
     const viewer = await loginAsMember();
-    await grantTo(viewer.user.id, 10, iso(start - 2 * DAY));
+    const [onlyLast, flat, minusLast, cancelled] = await Promise.all(
+      Array.from({ length: 4 }, () => loginAsMember()),
+    ).then((list) => list.map((l) => l.user.id));
+    if (!onlyLast || !flat || !minusLast || !cancelled) throw new Error("unreachable");
+    const lastWeek = iso(start - 2 * DAY);
+    const thisWeek = iso(start + DAY);
+
+    // 先週だけ獲得（伸び -10）
+    await grantTo(onlyLast, 10, lastWeek);
+    // 先週も今週も 10 点（伸び 0）
+    await grantTo(flat, 10, lastWeek);
+    await grantTo(flat, 10, thisWeek);
+    // 先週 -10・今週 0（伸び 10 だが今週 0）
+    const old = await grantTo(minusLast, 10, iso(start - 10 * DAY));
+    await insertReversal(old, { createdAt: lastWeek });
+    // 今週付与して今週取り消し（伸び 0・今週 0）
+    const g = await grantTo(cancelled, 10, thisWeek);
+    await insertReversal(g, { createdAt: iso(start + 2 * DAY) });
+
     const rising = await risingOf(viewer.cookie);
     expect(rising.entries).toEqual([]);
   });
