@@ -10,6 +10,8 @@ import { healthChecks } from "./db/schema";
 import type { AppEnv } from "./env";
 import { taskRoutes } from "./tasks/routes";
 import { adminTaskRoutes } from "./tasks/admin-routes";
+import { rankingRoutes, timelineRoutes } from "./points/routes";
+import { meRoutes, userRoutes } from "./users/routes";
 
 export type { Bindings } from "./env";
 
@@ -45,7 +47,11 @@ const api = new Hono<AppEnv>()
   })
   .route("/auth", authRoutes)
   .route("/admin", adminRoutes)
-  .route("/tasks", taskRoutes);
+  .route("/tasks", taskRoutes)
+  .route("/ranking", rankingRoutes)
+  .route("/timeline", timelineRoutes)
+  .route("/me", meRoutes)
+  .route("/users", userRoutes);
 
 export const app = new Hono<AppEnv>()
   .onError((error, c) => {
