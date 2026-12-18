@@ -1,4 +1,4 @@
-import { formatPoints, formatRank } from "../format";
+import { formatRank } from "../format";
 
 /** 累計・今週のポイントと順位を並べる。マイページとユーザーのページで使う */
 export function PointStanding({
@@ -17,16 +17,17 @@ export function PointStanding({
     { label: "今週", points: weekPoints, rank: weekRank },
   ];
   return (
-    <dl className="grid w-full grid-cols-1 gap-4 sm:grid-cols-2">
+    <dl className="grid w-full grid-cols-1 gap-3 sm:grid-cols-2">
       {items.map((item) => (
-        <div key={item.label} className="rounded-8 border border-solid-gray-420 p-4">
-          <dt className="text-std-16B-170 text-solid-gray-900">{item.label}</dt>
+        <div key={item.label} className="rounded-2xl bg-pink-50 px-5 py-4">
+          <dt className="text-sm font-bold text-ink-muted">{item.label}</dt>
           <dd className="mt-1 flex flex-wrap items-baseline gap-x-4">
-            <span className="text-std-28B-150 text-solid-gray-900">
-              {formatPoints(item.points)}
+            <span className="font-num text-3xl font-semibold text-ink">
+              {item.points}
+              <span className="ml-0.5 text-base">pt</span>
             </span>
-            <span>
-              順位: <span className="text-std-16B-170">{formatRank(item.rank)}</span>
+            <span className="text-sm text-ink-muted">
+              順位: <span className="font-bold text-ink">{formatRank(item.rank)}</span>
             </span>
           </dd>
         </div>

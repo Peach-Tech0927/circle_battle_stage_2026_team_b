@@ -7,7 +7,12 @@ import { Notice } from "./Notice";
 
 export function Loading({ label = "読み込み中…" }: { label?: string }) {
   return (
-    <p role="status" className="text-std-16N-170">
+    <p role="status" className="flex items-center gap-2 text-ink-muted">
+      {/* 動きを減らす設定の人には、回さずに丸だけを出す */}
+      <span
+        aria-hidden="true"
+        className="size-4 rounded-full border-2 border-pink-200 border-t-pink-700 motion-safe:animate-spin"
+      />
       {label}
     </p>
   );

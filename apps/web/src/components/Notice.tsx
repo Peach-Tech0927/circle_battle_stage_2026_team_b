@@ -4,10 +4,10 @@ import type { ReactNode } from "react";
 
 type Kind = "error" | "success" | "info";
 
-const styles: Record<Kind, string> = {
-  error: "border-error-1",
-  success: "border-success-2",
-  info: "border-key-900",
+const styles: Record<Kind, { box: string; title: string }> = {
+  error: { box: "bg-red-50 ring-red-200", title: "text-red-700" },
+  success: { box: "bg-mint-100 ring-mint-300/40", title: "text-mint-700" },
+  info: { box: "bg-pink-50 ring-pink-200", title: "text-pink-800" },
 };
 
 export function Notice({
@@ -22,10 +22,10 @@ export function Notice({
   return (
     <div
       role={kind === "error" ? "alert" : "status"}
-      className={`rounded-12 border-[3px] bg-white p-4 ${styles[kind]}`}
+      className={`w-full rounded-2xl px-5 py-4 ring-1 ring-inset ${styles[kind].box}`}
     >
-      <p className="text-std-17B-170 text-solid-gray-900">{title}</p>
-      {children && <div className="mt-1 text-std-16N-170 text-solid-gray-800">{children}</div>}
+      <p className={`font-bold ${styles[kind].title}`}>{title}</p>
+      {children && <div className="mt-1 text-ink">{children}</div>}
     </div>
   );
 }
