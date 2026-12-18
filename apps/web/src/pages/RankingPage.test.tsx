@@ -121,6 +121,8 @@ test("急上昇は、伸びた点数と今週の合計を出す", async () => {
   expect(within(rows[1]!).getByRole("link", { name: "ぼたん" }).getAttribute("href")).toBe(
     "/users/b",
   );
+  // 急上昇は今週の基準なので、今週の期間を出す
+  expect(screen.getByText("今週: 12月14日（月）〜12月20日（日）（日本時間）")).toBeTruthy();
 });
 
 test("急上昇の人がいなければ、その旨を出す", async () => {

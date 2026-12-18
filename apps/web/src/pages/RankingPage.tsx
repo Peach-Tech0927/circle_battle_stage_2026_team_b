@@ -156,6 +156,13 @@ function RisingSection() {
       {rising.state.status === "error" && (
         <LoadError title="急上昇を読み込めませんでした" onRetry={rising.retry} />
       )}
+      {/* 累計のタブを開いていても急上昇は今週の基準なので、ここにも今週の期間を出す */}
+      {rising.state.status === "ok" && (
+        <p>
+          今週: {formatWeekRange(rising.state.data.weekStart, rising.state.data.nextWeekStart)}
+          （日本時間）
+        </p>
+      )}
       {rising.state.status === "ok" &&
         (rising.state.data.entries.length === 0 ? (
           <p>今週は、まだ急上昇の人はいません。</p>
