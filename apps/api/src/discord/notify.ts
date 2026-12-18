@@ -45,7 +45,9 @@ export function sanitizeForDiscord(value: string, limit: number): string {
   const cut = chars.length > limit ? `${chars.slice(0, limit - 1).join("")}…` : oneLine;
   return (
     cut
-      .replace(/[\\*_`~|>[\]()<#:@-]/g, (ch) => `\\${ch}`)
+      .replace(/[\\*_`~|>[\]()<#:@]/g, (ch) => `\\${ch}`)
+      // `-` と `+` は行頭（文面の先頭は名前）でだけ箇条書きや `-#` の小さい文字になるので、先頭だけエスケープする
+      .replace(/^[-+]/, (ch) => `\\${ch}`)
       // `\:` のあとに幅のない空白を足し、`https\:` + `//` でもリンクにならないようにする
       .replace(/\\:/g, `\\:${ZWSP}`)
       // `@everyone` などが強調表示されないよう、`@` のあとにも幅のない空白を挟む

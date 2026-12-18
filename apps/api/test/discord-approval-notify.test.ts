@@ -116,7 +116,7 @@ describe("承認したときのメンバー向けの通知", () => {
     const row = await insertProgress(task.id, member.user.id, "submitted");
     expect((await approve(row.id, admin.cookie)).status).toBe(200);
     expect(sentBodies(spy)[0]?.content).toBe(
-      `${member.user.githubUsername.replaceAll("-", "\\-")} さんが『掃除』をクリアしました（+10pt）`,
+      `${member.user.githubUsername} さんが『掃除』をクリアしました（+10pt）`,
     );
   });
 

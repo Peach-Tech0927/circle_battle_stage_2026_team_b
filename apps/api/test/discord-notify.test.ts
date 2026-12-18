@@ -121,6 +121,14 @@ describe("文面", () => {
     expect(visible(message)).toContain("https://evil.example/a discord.gg/abc");
   });
 
+  test("先頭の - や + は箇条書きにならないようエスケープし、途中の - はそのまま", () => {
+    expect(memberApprovedMessage({ name: "-# 小さい", taskTitle: "a-b", points: 1 })).toBe(
+      "\\-\\# 小さい さんが『a-b』をクリアしました（+1pt）",
+    );
+    expect(sanitizeForDiscord("+ 箇条書き", 100)).toBe("\\+ 箇条書き");
+    expect(sanitizeForDiscord("member-1", 100)).toBe("member-1");
+  });
+
   test("改行は空白になり、1 行に収まる", () => {
     const message = memberApprovedMessage({
       name: "a\n# 見出し\r\n> 引用",
