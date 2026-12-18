@@ -84,6 +84,25 @@ describe("safeNextPath", () => {
     expect(safeNextPath(`${atMax}a`)).toBeNull();
   });
 
+  test("日本語などをエンコードして 512 文字を超えるなら断る（入力は 512 文字以内でも）", () => {
+    // 「あ」は 1 文字だが、エンコードすると %E3%81%82 の 9 文字になる
+    const input = `/?q=${"あ".repeat(100)}`;
+    expect(input.length).toBeLessThanOrEqual(LOGIN_NEXT_MAX);
+    expect(safeNextPath(input)).toBeNull();
+  });
+
+  test.each([
+    "/tasks/abc?x=1#y",
+    "/tasks/./abc",
+    "/users/あ?q=日本語の検索#見出し",
+    "/?q=" + "あ".repeat(56),
+    "/?q=" + "あ".repeat(57),
+    "/a/../b?c=%E3%81%82",
+  ])("何度通しても同じ値になる（%j）", (input) => {
+    const once = safeNextPath(input);
+    expect(safeNextPath(once)).toBe(once);
+  });
+
   test("通った値はどれも同じサイトの中を指す", () => {
     const inputs = ["/tasks/abc?x=1#y", "/a/../b", "/#//evil.com", "/?u=//evil.com", "/@evil.com"];
     for (const input of inputs) {

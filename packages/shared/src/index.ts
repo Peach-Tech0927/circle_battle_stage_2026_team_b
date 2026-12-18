@@ -233,16 +233,19 @@ export function isInvisibleOnly(value: string): boolean {
 
 /** 表示名から取り除く文字。タイトルに使えない文字（FORBIDDEN_SINGLE_LINE）と同じ集まりで、全部を置き換えるため g を付ける */
 const PROFILE_NAME_STRIP = new RegExp(FORBIDDEN_SINGLE_LINE.source, "gu");
+/** 単独サロゲート（LONE_SURROGATE）をすべて取り除くため、g を付けたもの。u があるので、ペアになった絵文字には当たらない */
+const LONE_SURROGATES = new RegExp(LONE_SURROGATE.source, "gu");
 
 /**
  * GitHub の表示名（Name 欄）を、保存・表示してよい形に整える。整えた結果がなければ null。
- * 制御文字（改行・タブも含む）と双方向制御文字（隣に並ぶ文の見え方まで入れ替えられる）を取り除き、前後の空白を取る。
+ * 制御文字（改行・タブも含む）と双方向制御文字（隣に並ぶ文の見え方まで入れ替えられる）、
+ * 単独サロゲート（D1 に入れると U+FFFD に化ける）を取り除き、前後の空白を取る。
  * 空や見えない文字だけ（isInvisibleOnly）になったら null にする（画面ではユーザー名を出す）。
  * ログインで保存するとき（apps/api/src/auth/routes.ts）と、画面の displayName（整える前に保存された名前のため）で使う
  */
 export function sanitizeProfileName(name: string | null | undefined): string | null {
   if (typeof name !== "string") return null;
-  const cleaned = name.replace(PROFILE_NAME_STRIP, "").trim();
+  const cleaned = name.replace(PROFILE_NAME_STRIP, "").replace(LONE_SURROGATES, "").trim();
   return isInvisibleOnly(cleaned) ? null : cleaned;
 }
 

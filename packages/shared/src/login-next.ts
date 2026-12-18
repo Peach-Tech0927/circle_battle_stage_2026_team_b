@@ -37,7 +37,7 @@ function isExcludedPath(pathname: string): boolean {
 /**
  * ログインのあとに戻る先として使ってよい値なら、URL として解析し直した「パス + クエリ + #」を返す。使えなければ null。
  * 呼び出し側は null のとき "/"（ホーム）へ移す。決まり:
- *   1. 文字列で 512 文字以内、"/" で始まり、制御文字・空白・"\" を含まない
+ *   1. 文字列で 512 文字以内、"/" で始まり、制御文字・空白・"\" を含まない（解析し直して返す値も 512 文字以内）
  *   2. 実在しない origin を基準に URL として解析し、origin が基準のまま（外のサイトを指していない）
  *   3. 解析したパスが "//" で始まらない、/api/ でない、/login でない。
  *      %2F（/）や %5C（\）で書いた "//" も、どこかでデコードされたときに外を指さないよう、デコードしたパスでも確かめる
@@ -64,7 +64,10 @@ export function safeNextPath(next: unknown): string | null {
   if (isExcludedPath(url.pathname) || isExcludedPath(decoded) || decoded.includes("\\")) {
     return null;
   }
-  return url.pathname + url.search + url.hash;
+  // 解析し直すと日本語などがエンコードされて長くなるので、返す値でも長さを確かめる
+  // （返した値をもう一度この関数に通しても、同じ値が返るようにするため）
+  const normalized = url.pathname + url.search + url.hash;
+  return normalized.length > LOGIN_NEXT_MAX ? null : normalized;
 }
 
 /**

@@ -394,6 +394,14 @@ describe("sanitizeProfileName", () => {
     }
   });
 
+  test("単独サロゲートは取り除き、それしかなければ null", () => {
+    expect(sanitizeProfileName("桃\uD800太\uDFFF郎")).toBe("桃太郎");
+    expect(sanitizeProfileName("\uD83D")).toBeNull();
+    expect(sanitizeProfileName(" \uDC00 ")).toBeNull();
+    // ペアになったサロゲート（絵文字）は残す
+    expect(sanitizeProfileName("桃\uD83C\uDF51")).toBe("桃\u{1F351}");
+  });
+
   test("null・undefined は null", () => {
     expect(sanitizeProfileName(null)).toBeNull();
     expect(sanitizeProfileName(undefined)).toBeNull();
