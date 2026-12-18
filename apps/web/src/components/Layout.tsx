@@ -13,6 +13,7 @@ export function Layout() {
   const [logoutError, setLogoutError] = useState<string | null>(null);
   // ページの出し分け（App.tsx）と同じ決まりで判定する
   const inAdmin = useMatch("/admin/*") !== null;
+  const onTasks = useMatch("/tasks/*") !== null;
   const onRanking = useMatch("/ranking") !== null;
   const onMe = useMatch("/me") !== null;
 
@@ -48,6 +49,14 @@ export function Layout() {
           {/* メンバー画面の主なページへのリンク。運営画面では、運営用の操作の邪魔をしないよう出さない */}
           {me && !inAdmin && (
             <nav aria-label="メイン" className="flex flex-wrap items-center gap-x-2 gap-y-3">
+              <ButtonLink
+                to="/tasks"
+                variant="text"
+                size="sm"
+                aria-current={onTasks ? "page" : undefined}
+              >
+                タスク
+              </ButtonLink>
               <ButtonLink
                 to="/ranking"
                 variant="text"

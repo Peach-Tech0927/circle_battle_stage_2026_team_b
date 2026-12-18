@@ -1,0 +1,89 @@
+import type { ClosedReason, MemberTask, ProgressStatus, TaskType } from "@app/shared";
+import { formatDateTime } from "./format";
+
+// タスクの一覧・詳細で共通に使う、タスク固有の言葉の決まり。日時やポイントの書き方は format.ts のものを使う。
+
+/** 募集の状態。満員だけが理由なら「満員」、手動終了・締め切りを含めば「募集終了」 */
+export function recruitmentLabel(task: Pick<MemberTask, "closedReasons">): string {
+  if (task.closedReasons.length === 0) return "募集中";
+  if (task.closedReasons.every((reason) => reason === "capacity_reached")) return "満員";
+  return "募集終了";
+}
+
+/** 参加人数。定員があれば「3 / 5 人」 */
+export function participantLabel(task: Pick<MemberTask, "participantCount" | "capacity">): string {
+  return task.capacity === null
+    ? `${task.participantCount} 人`
+    : `${task.participantCount} / ${task.capacity} 人`;
+}
+
+/** 締め切り。成長タスクなど、締め切りがなければ「なし」 */
+export function closesAtLabel(task: Pick<MemberTask, "closesAt">): string {
+  return task.closesAt === null ? "なし" : formatDateTime(task.closesAt);
+}
+
+/** 募集の状態のラベルの色。募集中だけを目立たせる */
+export function recruitmentTone(task: Pick<MemberTask, "closedReasons">): "key" | "neutral" {
+  return task.closedReasons.length === 0 ? "key" : "neutral";
+}
+
+/** 進捗の状態の名前 */
+const progressStatusLabels: Record<ProgressStatus, string> = {
+  in_progress: "参加中",
+  submitted: "承認待ち",
+  completed: "完了",
+  released: "参加していない",
+};
+
+/** 自分の状態。一覧・詳細の myProgress は外れた進捗を返さないので、null は「未参加」 */
+export function myStatusLabel(myProgress: MemberTask["myProgress"]): string {
+  return myProgress === null ? "未参加" : progressStatusLabels[myProgress.status];
+}
+
+/** 自分の状態のラベルの色。マイページと同じく、承認待ちを目立たせる */
+export function myStatusTone(myProgress: MemberTask["myProgress"]): "key" | "neutral" {
+  return myProgress?.status === "submitted" ? "key" : "neutral";
+}
+
+/** 参加のボタンの文言。成長タスクは「挑戦する」 */
+export function joinLabel(type: TaskType): string {
+  return type === "growth" ? "挑戦する" : "やります";
+}
+
+/** 募集していない理由ごとの文 */
+const closedReasonMessages: Record<ClosedReason, string> = {
+  manual: "募集が終了しました。",
+  deadline_passed: "締め切りを過ぎました。",
+  capacity_reached: "定員に達しました。",
+};
+
+/** 参加の API が 409 で返す本文のうち、文を選ぶのに使う部分 */
+export type ConflictBody = {
+  error: string;
+  status?: ProgressStatus;
+  closedReasons?: readonly ClosedReason[];
+};
+
+/** 参加・判定依頼・取り下げ・辞退が 409 で断られたときに出す文。エラー名ごとに言い分ける */
+export function conflictMessage(body: ConflictBody): string {
+  switch (body.error) {
+    case "already_participating":
+      return body.status
+        ? `すでに参加しています（いまの状態: ${progressStatusLabels[body.status]}）。`
+        : "すでに参加しています。";
+    case "already_completed":
+      return "このタスクはすでに完了しています。";
+    case "not_recruiting": {
+      const reasons = (body.closedReasons ?? []).map((reason) => closedReasonMessages[reason]);
+      return reasons.length > 0 ? reasons.join("") : "いまは募集していません。";
+    }
+    case "not_participating":
+      return "このタスクに参加していません。";
+    case "invalid_transition":
+      return body.status
+        ? `いまの状態（${progressStatusLabels[body.status]}）では、この操作はできません。`
+        : "いまの状態では、この操作はできません。";
+    default:
+      return "ほかの操作で状態が変わったため、操作できませんでした。";
+  }
+}

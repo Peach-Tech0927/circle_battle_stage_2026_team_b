@@ -156,6 +156,45 @@ export type Task = z.infer<typeof taskSchema>;
 export type TaskList = z.infer<typeof taskListSchema>;
 
 /**
+ * ほかの人に見せてよいユーザー情報。運営かどうか（isAdmin）は含めない（#28 の 6 節）。タスクの作成者にも使う。
+ * userSchema から pick せず別に書くのは、userSchema に項目が増えてもここへ自動で混ざらないようにするため
+ */
+export const publicUserSchema = z.object({
+  id: z.string(),
+  githubUsername: z.string(),
+  name: z.string().nullable(),
+  avatarUrl: z.string().nullable(),
+});
+export type PublicUser = z.infer<typeof publicUserSchema>;
+
+/** 募集の状態の理由の zod スキーマ。値の一覧は CLOSED_REASONS */
+export const closedReasonSchema = z.enum(CLOSED_REASONS);
+
+/**
+ * メンバー向けの一覧・詳細（GET /api/tasks、GET /api/tasks/:taskId）が返すタスク 1 件。
+ * 運営の作成・編集 API は taskSchema の形のまま返すので、別のスキーマにしている
+ */
+export const memberTaskSchema = taskSchema.extend({
+  /** 外れた人（released）を除く参加者の数。参加中・承認待ち・完了の合計で、定員もこれで数える */
+  participantCount: z.number().int().nonnegative(),
+  /** closedReasons が空なら open、1 件以上なら closed */
+  recruitmentStatus: z.enum(["open", "closed"]),
+  closedReasons: z.array(closedReasonSchema),
+  /**
+   * 本人の外れていない進捗（参加中・承認待ち・完了）。参加していない・外れたあとなら null。
+   * 形は参加の API が返すものと同じだが、一覧・詳細では released の行を返さない
+   */
+  myProgress: myProgressSchema
+    .extend({ status: z.enum(["in_progress", "submitted", "completed"]) })
+    .nullable(),
+  /** 作成者。作成者が削除されていれば null */
+  creator: publicUserSchema.nullable(),
+});
+export const memberTaskListSchema = z.array(memberTaskSchema);
+export type MemberTask = z.infer<typeof memberTaskSchema>;
+export type MemberTaskList = z.infer<typeof memberTaskListSchema>;
+
+/**
  * 作成・編集で共通の入力項目。
  * refine を付けたオブジェクトには omit や pick を使えないので、refine なしの土台として分けている
  */
@@ -216,18 +255,6 @@ export type CreateTaskInput = z.infer<typeof createTaskSchema>;
 export type UpdateTaskInput = z.infer<typeof updateTaskSchema>;
 
 // ---- ポイントの台帳を読む API（ランキング・急上昇・タイムライン・マイページ・ユーザーのページ） ----
-
-/**
- * ほかの人に見せてよいユーザー情報。運営かどうか（isAdmin）は含めない（#28 の 6 節）。
- * userSchema から pick せず別に書くのは、userSchema に項目が増えてもここへ自動で混ざらないようにするため
- */
-export const publicUserSchema = z.object({
-  id: z.string(),
-  githubUsername: z.string(),
-  name: z.string().nullable(),
-  avatarUrl: z.string().nullable(),
-});
-export type PublicUser = z.infer<typeof publicUserSchema>;
 
 /** 1 ページの件数。タイムラインと獲得履歴で共通 */
 export const POINT_PAGE_SIZE = 30;

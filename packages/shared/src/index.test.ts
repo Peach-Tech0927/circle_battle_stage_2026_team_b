@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { createTaskSchema, updateTaskSchema } from "./index";
+import { createTaskSchema, updateTaskSchema, memberTaskSchema } from "./index";
 
 // 正しい入力。各テストでは 1 項目だけを変えて、その項目の決まりだけを確かめる
 const valid = {
@@ -135,5 +135,59 @@ describe("updateTaskSchema", () => {
   // 成長タスクかどうかは DB に保存された種類で決まるので、ここでは定員・締め切りを断らない（API で確かめる）
   test("定員・締め切りありも通る", () => {
     expect(updateTaskSchema.safeParse(editable).data).toMatchObject({ capacity: 3 });
+  });
+});
+
+describe("memberTaskSchema", () => {
+  const progress = {
+    id: "p1",
+    taskId: "t1",
+    status: "submitted",
+    releasedReason: null,
+    createdAt: "2026-12-02T00:00:00.000Z",
+    updatedAt: "2026-12-02T00:00:00.000Z",
+  };
+  const task = {
+    id: "t1",
+    title: "部室の掃除",
+    description: "机と床をきれいにする",
+    rewardPoints: 10,
+    createdBy: "u1",
+    createdAt: "2026-12-01T00:00:00.000Z",
+    updatedAt: "2026-12-01T00:00:00.000Z",
+    status: "open",
+    capacity: 5,
+    closesAt: null,
+    type: "contribution",
+    participantCount: 3,
+    recruitmentStatus: "open",
+    closedReasons: [],
+    myProgress: progress,
+    creator: { id: "u1", name: null, githubUsername: "admin", avatarUrl: null },
+  };
+
+  test("追加の項目を含むタスクは通る", () => {
+    expect(memberTaskSchema.safeParse(task).success).toBe(true);
+  });
+
+  test("myProgress と creator は null でもよい", () => {
+    expect(memberTaskSchema.safeParse({ ...task, myProgress: null, creator: null }).success).toBe(
+      true,
+    );
+  });
+
+  // 一覧・詳細では、外れた進捗は返さない（null にする）
+  test("myProgress に released は入らない", () => {
+    const released = { ...progress, status: "released", releasedReason: "member" };
+    expect(memberTaskSchema.safeParse({ ...task, myProgress: released }).success).toBe(false);
+  });
+
+  test("知らない募集終了の理由は断る", () => {
+    expect(memberTaskSchema.safeParse({ ...task, closedReasons: ["unknown"] }).success).toBe(false);
+  });
+
+  test("作成者に運営かどうかは含めない", () => {
+    const parsed = memberTaskSchema.parse({ ...task, creator: { ...task.creator, isAdmin: true } });
+    expect(parsed.creator).not.toHaveProperty("isAdmin");
   });
 });

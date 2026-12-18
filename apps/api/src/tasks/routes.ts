@@ -1,4 +1,4 @@
-import { taskListSchema, taskSchema } from "@app/shared";
+import { memberTaskListSchema, memberTaskSchema } from "@app/shared";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import type { Context } from "hono";
@@ -6,6 +6,8 @@ import { Hono } from "hono";
 import { requireUser } from "../auth/session";
 import { tasks } from "../db/schema";
 import type { AppEnv } from "../env";
+import { displayName, notifyAdminReviewRequested, runAfterResponse } from "../discord/notify";
+import { selectMemberTasks } from "./member-tasks";
 import { join, type ParticipationError, transition } from "./participation";
 
 /** 操作に失敗したときの応答。タスクがなければ 404、状態が合わなければ 409 */
@@ -22,31 +24,61 @@ function userIdOf(c: Context<AppEnv>): string {
   return user.id;
 }
 
+/**
+ * 判定依頼が通ったことを、運営向けの Discord チャンネルに送る（#28 の 7 節）。
+ * 状態が実際に変わったときだけ呼ぶ。タスク名の読み取りも含めて応答を返したあとに行うので、
+ * 読み取りや送信に失敗しても、判定依頼は成功のまま（失敗は runAfterResponse がログに残す）
+ */
+function notifyReviewRequested(c: Context<AppEnv>, taskId: string) {
+  const user = c.var.user;
+  // 送り先がなければ、タスク名も読まない
+  if (!user || !c.env.DISCORD_ADMIN_WEBHOOK_URL) return;
+  const origin = new URL(c.req.url).origin;
+  runAfterResponse(
+    c,
+    (async () => {
+      const [task] = await drizzle(c.env.DB)
+        .select({ title: tasks.title })
+        .from(tasks)
+        .where(eq(tasks.id, taskId))
+        .limit(1);
+      if (!task) return;
+      await notifyAdminReviewRequested(c.env.DISCORD_ADMIN_WEBHOOK_URL, {
+        name: displayName(user.name, user.githubUsername),
+        taskTitle: task.title,
+        origin,
+      });
+    })(),
+  );
+}
+
 export const taskRoutes = new Hono<AppEnv>()
   // 一覧・詳細・参加の操作のすべてで、ログインを必須にする
   .use(requireUser)
 
   // タスク一覧
   .get("/", async (c) => {
-    const db = drizzle(c.env.DB);
-    const rows = await db.select().from(tasks);
+    const rows = await selectMemberTasks(drizzle(c.env.DB), userIdOf(c), new Date().toISOString());
 
-    const response = taskListSchema.parse(rows);
+    const response = memberTaskListSchema.parse(rows);
     return c.json(response, 200);
   })
 
   // タスク詳細
   .get("/:taskId", async (c) => {
     const taskId = c.req.param("taskId");
-    const db = drizzle(c.env.DB);
-
-    const [task] = await db.select().from(tasks).where(eq(tasks.id, taskId)).limit(1);
+    const [task] = await selectMemberTasks(
+      drizzle(c.env.DB),
+      userIdOf(c),
+      new Date().toISOString(),
+      taskId,
+    );
 
     if (!task) {
       return c.json({ ok: false, error: "not_found" }, 404);
     }
 
-    const response = taskSchema.parse(task);
+    const response = memberTaskSchema.parse(task);
     return c.json(response, 200);
   })
 
@@ -87,6 +119,7 @@ export const taskRoutes = new Hono<AppEnv>()
       new Date().toISOString(),
     );
     if (!("ok" in result)) return participationError(c, result);
+    notifyReviewRequested(c, result.progress.taskId);
     return c.json(result.progress, 200);
   })
 

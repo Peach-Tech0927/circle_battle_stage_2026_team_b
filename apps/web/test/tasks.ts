@@ -1,0 +1,68 @@
+import type { MemberTask } from "@app/shared";
+import { type Handler, mockApi, publicUser } from "./fake-api";
+
+// タスクの画面のテストで使う、API の応答の見本と、応答を順に返す道具
+
+/** メンバー向けのタスク 1 件。各テストでは必要な項目だけを上書きする */
+export function memberTask(overrides: Partial<MemberTask> = {}): MemberTask {
+  return {
+    id: "t1",
+    title: "部室の掃除",
+    description: "机と床をきれいにする",
+    rewardPoints: 10,
+    createdBy: "u1",
+    createdAt: "2026-12-01T00:00:00.000Z",
+    updatedAt: "2026-12-01T00:00:00.000Z",
+    status: "open",
+    capacity: null,
+    closesAt: null,
+    type: "contribution",
+    participantCount: 0,
+    recruitmentStatus: "open",
+    closedReasons: [],
+    myProgress: null,
+    creator: publicUser("u1", "運営 太郎"),
+    ...overrides,
+  };
+}
+
+/** 自分の進捗。参加・判定依頼などの API の応答と、一覧・詳細の myProgress に使う */
+export function myProgress(status: "in_progress" | "submitted" | "completed" = "in_progress") {
+  return {
+    id: "p1",
+    taskId: "t1",
+    status,
+    releasedReason: null,
+    createdAt: "2026-12-02T00:00:00.000Z",
+    updatedAt: "2026-12-02T00:00:00.000Z",
+  } as const;
+}
+
+/**
+ * mockApi の上に、同じ API が呼ばれるたびに、用意した応答を順に返す仕組みを載せる。
+ * 用意した数より多く呼ばれたら、テストが気づけるよう例外にする
+ */
+export function mockApiInOrder(routes: Record<string, Handler[]>) {
+  const handlers: Record<string, Handler> = {};
+  for (const [key, queue] of Object.entries(routes)) {
+    handlers[key] = (url) => {
+      const next = queue.shift();
+      if (!next) throw new Error(`テストで用意した数より多く呼ばれました: ${key}`);
+      return next(url);
+    };
+  }
+  return mockApi(handlers);
+}
+
+/** fetch の呼び出しを「メソッド パス」の形で並べる。ログイン状態の確認は除く */
+export function callsOf(fetchMock: ReturnType<typeof mockApi>): string[] {
+  return fetchMock.mock.calls
+    .map(([input, init]) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
+      const method = (
+        init?.method ?? (input instanceof Request ? input.method : "GET")
+      ).toUpperCase();
+      return `${method} ${url.pathname}`;
+    })
+    .filter((call) => call !== "GET /api/auth/me");
+}

@@ -78,7 +78,7 @@ test("取り消しの行と、あとで取り消された獲得を、言葉で�
   expect(standing("今週")?.textContent).toBe("-10pt順位: —");
 });
 
-test("取り組み中のタスクは、タイトル・種類・配点・状態を出す", async () => {
+test("取り組み中のタスクは、タイトル（タスク詳細へのリンク）・種類・配点・状態を出す", async () => {
   mockApi({
     "GET /api/me/summary": () =>
       Response.json(
@@ -117,9 +117,13 @@ test("取り組み中のタスクは、タイトル・種類・配点・状態�
   const rows = within(await screen.findByRole("list", { name: "取り組み中のタスク" })).getAllByRole(
     "listitem",
   );
-  // タスク詳細の画面はまだないので、タイトルはリンクにしない
-  expect(within(rows[0]!).getByText("README を書く")).toBeTruthy();
-  expect(within(rows[0]!).queryByRole("link")).toBeNull();
+  // タイトルはタスク詳細へのリンクにする
+  expect(within(rows[0]!).getByRole("link", { name: "README を書く" }).getAttribute("href")).toBe(
+    "/tasks/t1",
+  );
+  expect(within(rows[1]!).getByRole("link", { name: "紹介文を書く" }).getAttribute("href")).toBe(
+    "/tasks/t2",
+  );
   expect(rows[0]!.textContent).toContain("参加中");
   expect(rows[0]!.textContent).toContain("成長タスク・10pt");
   expect(rows[1]!.textContent).toContain("承認待ち");

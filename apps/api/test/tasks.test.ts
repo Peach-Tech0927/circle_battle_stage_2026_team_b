@@ -37,8 +37,9 @@ describe("GET /api/tasks（一覧）", () => {
     const res = await send("GET", "/api/tasks", cookie);
     expect(res.status).toBe(200);
     // 同じファイルのほかのテストで作ったタスクも入るので、件数ではなく「含まれる」で確かめる
+    // 一覧には参加人数などの項目が足されるので、作成時の項目が含まれるかで確かめる
     const list = (await res.json()) as TaskList;
-    expect(list).toContainEqual(task);
+    expect(list).toContainEqual(expect.objectContaining(task));
   });
 });
 
@@ -54,7 +55,7 @@ describe("GET /api/tasks/:taskId（詳細）", () => {
     const { cookie } = await loginAsMember();
     const res = await send("GET", `/api/tasks/${task.id}`, cookie);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual(task);
+    expect(await res.json()).toMatchObject(task);
   });
 
   test("存在しないタスクは 404", async () => {
