@@ -575,22 +575,32 @@ describe("GET /api/admin/tasks/:taskId/participants（タスクの参加者）",
 });
 
 describe("GET /api/admin/recent-grants（最近の承認）", () => {
+  /**
+   * 付与の日時を書き換える。2 件の承認が同じミリ秒になると並びが ID で決まってしまうので、日時をはっきりずらす。
+   * 同じファイルのほかのテストの付与（いまの日時）より新しくし、上限の 20 件に必ず入るようにする
+   */
+  const setCreatedAt = (entryId: string, createdAt: string) =>
+    db.update(pointEntries).set({ createdAt }).where(eq(pointEntries.id, entryId));
+
   test("有効な付与だけを新しい順に返し、取り消されたものは出さない", async () => {
     const first = await approved(10);
     const second = await approved(20);
     const undone = await approved(30);
     await reverse(undone.grant.id, undone.admin.cookie);
+    await setCreatedAt(first.grant.id, "2099-01-01T00:00:00.000Z");
+    await setCreatedAt(second.grant.id, "2099-01-02T00:00:00.000Z");
 
     const res = await send("GET", "/api/admin/recent-grants", first.admin.cookie);
     expect(res.status).toBe(200);
     const { items } = (await res.json()) as AdminRecentGrantsResponse;
     const ids = items.map((item) => item.entryId);
     expect(ids).not.toContain(undone.grant.id);
+    expect(ids).toContain(first.grant.id);
     expect(ids.indexOf(second.grant.id)).toBeLessThan(ids.indexOf(first.grant.id));
     expect(items.find((item) => item.entryId === second.grant.id)).toEqual({
       entryId: second.grant.id,
       points: 20,
-      createdAt: second.grant.createdAt,
+      createdAt: "2099-01-02T00:00:00.000Z",
       progressId: second.progressRow.id,
       taskId: second.task.id,
       taskTitle: second.task.title,
@@ -601,6 +611,26 @@ describe("GET /api/admin/recent-grants（最近の承認）", () => {
         avatarUrl: null,
       },
     });
+  });
+
+  test("同じ日時の付与は、ID の降順に並ぶ", async () => {
+    const admin = await loginAsAdmin();
+    const sameTime = "2099-02-01T00:00:00.000Z";
+    const grants = [];
+    for (let i = 0; i < 3; i++) {
+      const member = await loginAsMember();
+      const task = await taskWith(10);
+      const row = await insertProgress(task.id, member.user.id, "completed");
+      grants.push(await insertGrant(row, 10, { createdAt: sameTime }));
+    }
+
+    const { items } = (await (
+      await send("GET", "/api/admin/recent-grants", admin.cookie)
+    ).json()) as AdminRecentGrantsResponse;
+    const ids = items.filter((item) => item.createdAt === sameTime).map((item) => item.entryId);
+    // SQLite の文字列の比べ方（バイト順）と同じ並びにするため、localeCompare ではなく < で比べる
+    const expected = grants.map((grant) => grant.id).sort((a, b) => (a < b ? 1 : -1));
+    expect(ids).toEqual(expected);
   });
 });
 
