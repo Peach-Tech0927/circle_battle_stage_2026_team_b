@@ -1,7 +1,15 @@
 import { env } from "cloudflare:workers";
 import { drizzle } from "drizzle-orm/d1";
 import { randomToken, sha256Hex } from "../src/auth/crypto";
-import { type UserRow, sessions, users } from "../src/db/schema";
+import {
+  type PointEntryRow,
+  type ProgressRow,
+  type UserRow,
+  pointEntries,
+  progress,
+  sessions,
+  users,
+} from "../src/db/schema";
 import { app } from "../src/index";
 
 // API のテストで使う道具。D1 は同じテストファイルの中で共有されるので、
@@ -91,4 +99,72 @@ export function sendJson(
 /** JSON を送らないリクエスト（GET や DELETE）。cookie を省略すると未ログインになる */
 export function send(method: "GET" | "DELETE", path: string, cookie?: string) {
   return request(path, { method, headers: cookie ? { Cookie: cookie } : {} });
+}
+
+/**
+ * 進捗の行を DB に直接入れる。参加の API ができるまでの、削除などのテストの下ごしらえ用。
+ * released のときは理由も要る（CHECK progress_released_reason）ので、運営の非承認として入れる
+ */
+export async function insertProgress(
+  taskId: string,
+  userId: string,
+  status: ProgressRow["status"] = "in_progress",
+) {
+  const now = new Date().toISOString();
+  const [row] = await drizzle(env.DB)
+    .insert(progress)
+    .values({
+      id: crypto.randomUUID(),
+      taskId,
+      userId,
+      status,
+      releasedReason: status === "released" ? "admin" : null,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .returning();
+  if (!row) throw new Error("テスト用の進捗を作れませんでした");
+  return row;
+}
+
+/**
+ * 台帳の付与の行を DB に直接入れる。承認の API ができるまでの下ごしらえ用。
+ * 本物の承認と同じく、行の持ち主は進捗の参加者にする
+ */
+export async function insertGrant(progressRow: ProgressRow, points = 10) {
+  const [row] = await drizzle(env.DB)
+    .insert(pointEntries)
+    .values({
+      id: crypto.randomUUID(),
+      userId: progressRow.userId,
+      points,
+      reason: "task",
+      progressId: progressRow.id,
+      taskTitle: "タスク",
+      dedupeKey: `grant:${progressRow.id}:${crypto.randomUUID()}`,
+      createdAt: new Date().toISOString(),
+    })
+    .returning();
+  if (!row) throw new Error("テスト用の付与の行を作れませんでした");
+  return row;
+}
+
+/** 付与の行を取り消すマイナスの行を DB に直接入れる */
+export async function insertReversal(grant: PointEntryRow) {
+  const [row] = await drizzle(env.DB)
+    .insert(pointEntries)
+    .values({
+      id: crypto.randomUUID(),
+      userId: grant.userId,
+      points: -grant.points,
+      reason: "reversal",
+      progressId: grant.progressId,
+      reversesEntryId: grant.id,
+      taskTitle: grant.taskTitle,
+      dedupeKey: `reverse:${grant.id}`,
+      createdAt: new Date().toISOString(),
+    })
+    .returning();
+  if (!row) throw new Error("テスト用の取り消しの行を作れませんでした");
+  return row;
 }

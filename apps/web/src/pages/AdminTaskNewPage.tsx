@@ -1,4 +1,10 @@
-import { type CreateTaskInput, createTaskSchema } from "@app/shared";
+import {
+  CREATABLE_TASK_TYPES,
+  type CreatableTaskType,
+  type CreateTaskInput,
+  TASK_TYPE_LABELS,
+  createTaskSchema,
+} from "@app/shared";
 import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { client } from "../api";
@@ -11,10 +17,15 @@ import { PageTitle } from "../components/PageTitle";
 
 /** 画面に入力欄がある項目。status は欄がなく、いつも "open" を送る */
 type FieldName = Exclude<keyof CreateTaskInput, "status">;
-const fieldShape = createTaskSchema.omit({ status: true }).shape;
+// createTaskSchema は refine 付きで omit を使えないので、項目名の一覧から status を外す
+const fieldNames = new Set<string>(
+  Object.keys(createTaskSchema.shape).filter((key) => key !== "status"),
+);
 
 /** 入力欄の中身。input の値はすべて文字列なので、送る直前に数値や日時に直す */
 type FormValues = {
+  /** 種類。空から始め、選ばずに投稿すると必須のエラーを出す */
+  type: CreatableTaskType | "";
   title: string;
   description: string;
   rewardPoints: string;
@@ -28,6 +39,7 @@ type FormValues = {
 };
 
 const emptyValues: FormValues = {
+  type: "",
   title: "",
   description: "",
   rewardPoints: "",
@@ -48,6 +60,8 @@ function fieldOf(name: keyof FormValues): FieldName {
 
 /** 一緒に扱う入力欄のまとまり。「あり / なし」とその入力欄は、片方だけを空に戻さない */
 const fieldGroups: (keyof FormValues)[][] = [
+  // 種類が変わっても定員・締め切りの入力は隠すだけで消さないので、別のまとまりにする
+  ["type"],
   ["title"],
   ["description"],
   ["rewardPoints"],
@@ -90,14 +104,18 @@ function jstToUtcIso(value: string): string | undefined {
 
 /** 入力欄の値を、API に送る形に直す */
 function toInput(values: FormValues): Record<keyof CreateTaskInput, unknown> {
+  // 成長タスクは常時解放なので、隠れた定員・締め切りの入力が残っていても送らない
+  const limited = values.type !== "growth";
   return {
+    // 未選択は undefined にして、スキーマの必須のエラーにする
+    type: values.type === "" ? undefined : values.type,
     title: values.title,
     description: values.description,
     rewardPoints: toNumber(values.rewardPoints),
     // 予約して公開する機能はないので、作った時点で募集中にする
     status: "open",
-    capacity: values.hasCapacity ? toNumber(values.capacity) : null,
-    closesAt: values.hasClosesAt ? jstToUtcIso(values.closesAt) : null,
+    capacity: limited && values.hasCapacity ? toNumber(values.capacity) : null,
+    closesAt: limited && values.hasClosesAt ? jstToUtcIso(values.closesAt) : null,
   };
 }
 
@@ -113,7 +131,7 @@ function toFieldErrors(issues: readonly { path: readonly unknown[]; message: str
   let hasOther = false;
   for (const issue of issues) {
     const name = issue.path[0];
-    if (typeof name === "string" && name in fieldShape) {
+    if (typeof name === "string" && fieldNames.has(name)) {
       errors[name as FieldName] ??= issue.message;
     } else {
       hasOther = true;
@@ -177,6 +195,94 @@ function Field({
   );
 }
 
+/** 横に並べるラジオボタン。「なし / あり」と種類の選択で同じ見た目にする */
+function RadioOptions<T>({
+  name,
+  options,
+  selected,
+  onSelect,
+  invalid,
+}: {
+  name: string;
+  options: readonly { value: T; label: string }[];
+  /** 選ばれている値。まだ何も選んでいなければ undefined */
+  selected: T | undefined;
+  onSelect: (value: T) => void;
+  invalid?: boolean;
+}) {
+  return (
+    <div className="flex flex-wrap gap-x-6 gap-y-2">
+      {options.map((option) => (
+        <label key={option.label} className="flex items-center gap-2 text-std-16N-170">
+          <input
+            type="radio"
+            name={name}
+            checked={selected === option.value}
+            onChange={() => onSelect(option.value)}
+            aria-invalid={invalid || undefined}
+            className={`size-6 accent-key-900 ${focusRing}`}
+          />
+          {option.label}
+        </label>
+      ))}
+    </div>
+  );
+}
+
+const enabledOptions = [
+  { value: false, label: "なし" },
+  { value: true, label: "あり" },
+] as const;
+
+const typeOptions = CREATABLE_TASK_TYPES.map((value) => ({
+  value,
+  label: TASK_TYPE_LABELS[value],
+}));
+
+/** 種類を選ぶ枠。必須で、成長タスクを選んだときは定員・締め切りがない理由を添える */
+function TypeField({
+  id,
+  value,
+  error,
+  onSelect,
+}: {
+  id: string;
+  value: FormValues["type"];
+  error?: string;
+  onSelect: (value: CreatableTaskType) => void;
+}) {
+  const hint = value === "growth";
+  return (
+    // 補足とエラーはまとまり全体に結び付け、ラジオボタンに移ったときにも読み上げられるようにする
+    <fieldset
+      className="flex w-full flex-col gap-2"
+      aria-describedby={describedBy(id, hint, error)["aria-describedby"]}
+    >
+      <legend className="text-std-16B-170 text-solid-gray-900">
+        種類
+        <RequirementMark required />
+      </legend>
+      <RadioOptions
+        name={`${id}-type`}
+        options={typeOptions}
+        selected={value === "" ? undefined : value}
+        onSelect={onSelect}
+        invalid={Boolean(error)}
+      />
+      {hint && (
+        <p id={`${id}-hint`} className="text-std-16N-170 text-solid-gray-600">
+          成長タスクは常時解放なので、定員と締め切りはありません
+        </p>
+      )}
+      {error && (
+        <p id={`${id}-error`} className="text-std-16N-170 text-error-1">
+          ＊{error}
+        </p>
+      )}
+    </fieldset>
+  );
+}
+
 /** 「なし / あり」を選び、「あり」のときだけ入力欄を出す枠 */
 function OptionalField({
   id,
@@ -201,20 +307,12 @@ function OptionalField({
         {label}
         <RequirementMark />
       </legend>
-      <div className="flex flex-wrap gap-x-6 gap-y-2">
-        {[false, true].map((value) => (
-          <label key={String(value)} className="flex items-center gap-2 text-std-16N-170">
-            <input
-              type="radio"
-              name={`${id}-enabled`}
-              checked={enabled === value}
-              onChange={() => onToggle(value)}
-              className={`size-6 accent-key-900 ${focusRing}`}
-            />
-            {value ? "あり" : "なし"}
-          </label>
-        ))}
-      </div>
+      <RadioOptions<boolean>
+        name={`${id}-enabled`}
+        options={enabledOptions}
+        selected={enabled}
+        onSelect={onToggle}
+      />
       {enabled && (
         <>
           <p id={`${id}-hint`} className="text-std-16N-170 text-solid-gray-600">
@@ -258,6 +356,12 @@ export function AdminTaskNewPage() {
     setErrors((prev) => ({ ...prev, [fieldOf(name)]: undefined }));
   }
 
+  function selectType(type: CreatableTaskType) {
+    update("type", type);
+    // 隠れる・現れる定員と締め切りの欄に、前のエラーを残さない
+    setErrors((prev) => ({ ...prev, capacity: undefined, closesAt: undefined }));
+  }
+
   function goBack() {
     // URL を直接開いたときは戻る先がないので、ホームへ移る
     if (location.key === "default") navigate("/");
@@ -273,10 +377,12 @@ export function AdminTaskNewPage() {
     if (!parsed.success) {
       const { errors: fieldErrors, hasOther } = toFieldErrors(parsed.error.issues);
       // 「あり」なのに空欄（または入力の途中）のときは、何をすればよいかが伝わる文にする
-      if (values.hasCapacity && values.capacity === "") {
+      // 成長タスクでは欄を隠しているので、隠れた欄にエラーを残さない
+      const limited = values.type !== "growth";
+      if (limited && values.hasCapacity && values.capacity === "") {
         fieldErrors.capacity = "定員を整数で入力してください";
       }
-      if (values.hasClosesAt && values.closesAt === "") {
+      if (limited && values.hasClosesAt && values.closesAt === "") {
         fieldErrors.closesAt = "締め切りの日付と時刻を入力してください";
       }
       setErrors(fieldErrors);
@@ -347,6 +453,9 @@ export function AdminTaskNewPage() {
       )}
 
       <form noValidate onSubmit={onSubmit} className="flex w-full flex-col gap-6">
+        {/* 種類によって出す欄が変わるので、いちばん上に置く */}
+        <TypeField id={f("type")} value={values.type} error={errors.type} onSelect={selectType} />
+
         <Field id={f("title")} label="タイトル" required hint="50文字以内" error={errors.title}>
           <input
             id={f("title")}
@@ -379,48 +488,52 @@ export function AdminTaskNewPage() {
           />
         </Field>
 
-        <OptionalField
-          id={f("closesAt")}
-          label="締め切り日時"
-          hint="日本時間で入力してください"
-          error={errors.closesAt}
-          enabled={values.hasClosesAt}
-          onToggle={(enabled) => update("hasClosesAt", enabled)}
-        >
-          <input
-            id={f("closesAt")}
-            aria-label="締め切り日時"
-            type="datetime-local"
-            max="9999-12-31T23:59"
-            value={values.closesAt}
-            onChange={(e) => update("closesAt", e.target.value)}
-            className={`${inputClass} max-w-72 ${borderFor(errors.closesAt)}`}
-            {...describedBy(f("closesAt"), true, errors.closesAt)}
-          />
-        </OptionalField>
+        {values.type !== "growth" && (
+          <>
+            <OptionalField
+              id={f("closesAt")}
+              label="締め切り日時"
+              hint="日本時間で入力してください"
+              error={errors.closesAt}
+              enabled={values.hasClosesAt}
+              onToggle={(enabled) => update("hasClosesAt", enabled)}
+            >
+              <input
+                id={f("closesAt")}
+                aria-label="締め切り日時"
+                type="datetime-local"
+                max="9999-12-31T23:59"
+                value={values.closesAt}
+                onChange={(e) => update("closesAt", e.target.value)}
+                className={`${inputClass} max-w-72 ${borderFor(errors.closesAt)}`}
+                {...describedBy(f("closesAt"), true, errors.closesAt)}
+              />
+            </OptionalField>
 
-        <OptionalField
-          id={f("capacity")}
-          label="定員"
-          hint="1〜500 の整数"
-          error={errors.capacity}
-          enabled={values.hasCapacity}
-          onToggle={(enabled) => update("hasCapacity", enabled)}
-        >
-          <input
-            id={f("capacity")}
-            aria-label="定員"
-            type="number"
-            inputMode="numeric"
-            min={1}
-            max={500}
-            step={1}
-            value={values.capacity}
-            onChange={(e) => update("capacity", e.target.value)}
-            className={`${inputClass} max-w-48 ${borderFor(errors.capacity)}`}
-            {...describedBy(f("capacity"), true, errors.capacity)}
-          />
-        </OptionalField>
+            <OptionalField
+              id={f("capacity")}
+              label="定員"
+              hint="1〜500 の整数"
+              error={errors.capacity}
+              enabled={values.hasCapacity}
+              onToggle={(enabled) => update("hasCapacity", enabled)}
+            >
+              <input
+                id={f("capacity")}
+                aria-label="定員"
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={500}
+                step={1}
+                value={values.capacity}
+                onChange={(e) => update("capacity", e.target.value)}
+                className={`${inputClass} max-w-48 ${borderFor(errors.capacity)}`}
+                {...describedBy(f("capacity"), true, errors.capacity)}
+              />
+            </OptionalField>
+          </>
+        )}
 
         <Field
           id={f("description")}

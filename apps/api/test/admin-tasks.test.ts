@@ -1,6 +1,20 @@
 import type { Task } from "@app/shared";
+import { env } from "cloudflare:workers";
+import { eq } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/d1";
 import { describe, expect, test } from "vitest";
-import { loginAsAdmin, loginAsMember, request, send, sendJson } from "./helpers";
+import {
+  insertGrant,
+  insertProgress,
+  insertReversal,
+  loginAsAdmin,
+  loginAsMember,
+  request,
+  send,
+  sendJson,
+} from "./helpers";
+import { progress } from "../src/db/schema";
+import { isForeignKeyError } from "../src/tasks/admin-routes";
 
 // 運営用のタスク API（/api/admin/tasks）の作成・編集・削除
 
@@ -11,7 +25,11 @@ const validInput = {
   status: "open",
   capacity: 3,
   closesAt: "2026-12-31T09:00:00.000Z",
+  type: "contribution",
 };
+
+/** 成長タスクの入力。常時解放なので定員と締め切りは null */
+const growthInput = { ...validInput, type: "growth", capacity: null, closesAt: null };
 
 /** 運営としてタスクを 1 件作り、その中身を返す */
 async function createTask(cookie: string, input: Record<string, unknown> = validInput) {
@@ -57,6 +75,42 @@ describe("POST /api/admin/tasks（作成）", () => {
     expect(body.issues.map((issue) => issue.path[0])).toEqual(["title"]);
   });
 
+  test("成長タスクを作ると、type が保存されて応答に入る", async () => {
+    const { cookie } = await loginAsAdmin();
+    const task = await createTask(cookie, growthInput);
+    expect(task).toMatchObject({ type: "growth", capacity: null, closesAt: null });
+
+    const row = await env.DB.prepare("SELECT type FROM tasks WHERE id = ?")
+      .bind(task.id)
+      .first<{ type: string }>();
+    expect(row?.type).toBe("growth");
+  });
+
+  test.each([
+    ["real（作成画面では選べない）", { type: "real" }],
+    ["不正な値", { type: "event" }],
+    ["未指定", { type: undefined }],
+  ])("type が %s なら 400", async (_, override) => {
+    const { cookie } = await loginAsAdmin();
+    const res = await sendJson("POST", "/api/admin/tasks", { ...validInput, ...override }, cookie);
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { error: string; issues: { path: string[] }[] };
+    expect(body.error).toBe("invalid_input");
+    expect(body.issues.map((issue) => issue.path[0])).toEqual(["type"]);
+  });
+
+  test.each([
+    ["定員", { capacity: 3 }, "capacity"],
+    ["締め切り", { closesAt: "2026-12-31T09:00:00.000Z" }, "closesAt"],
+  ])("成長タスクに%sを付けると 400 で、どの項目かが返る", async (_, override, path) => {
+    const { cookie } = await loginAsAdmin();
+    const res = await sendJson("POST", "/api/admin/tasks", { ...growthInput, ...override }, cookie);
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { error: string; issues: { path: string[] }[] };
+    expect(body.error).toBe("invalid_input");
+    expect(body.issues.map((issue) => issue.path[0])).toEqual([path]);
+  });
+
   test("JSON として読めない本文は 400", async () => {
     const { cookie } = await loginAsAdmin();
     const res = await request("/api/admin/tasks", {
@@ -79,7 +133,9 @@ describe("POST /api/admin/tasks（作成）", () => {
 });
 
 describe("PATCH /api/admin/tasks/:taskId（編集）", () => {
-  const edited = { ...validInput, title: "部室の大掃除", capacity: null, closesAt: null };
+  // 編集では種類を送らない
+  const { type: _type, ...editable } = validInput;
+  const edited = { ...editable, title: "部室の大掃除", capacity: null, closesAt: null };
 
   test("未ログインは 401", async () => {
     const { cookie } = await loginAsAdmin();
@@ -125,6 +181,68 @@ describe("PATCH /api/admin/tasks/:taskId（編集）", () => {
     const after = await send("GET", `/api/tasks/${task.id}`, cookie);
     expect(await after.json()).toMatchObject({ title: validInput.title, rewardPoints: 100 });
   });
+
+  test("type を送ると 400 で、種類は変わらない", async () => {
+    const { cookie } = await loginAsAdmin();
+    const task = await createTask(cookie);
+    const res = await sendJson(
+      "PATCH",
+      `/api/admin/tasks/${task.id}`,
+      { ...edited, type: "growth" },
+      cookie,
+    );
+    expect(res.status).toBe(400);
+    // 知らない項目のエラーは、項目ではなく本文全体（path が空）に付き、keys に名前が入る
+    const body = (await res.json()) as { error: string; issues: { keys?: string[] }[] };
+    expect(body.error).toBe("invalid_input");
+    expect(body.issues).toContainEqual(expect.objectContaining({ keys: ["type"] }));
+
+    const after = await send("GET", `/api/tasks/${task.id}`, cookie);
+    expect(await after.json()).toMatchObject({ type: "contribution", title: validInput.title });
+  });
+
+  test.each([
+    ["定員", { capacity: 3 }, ["capacity"]],
+    ["締め切り", { closesAt: "2026-12-31T09:00:00.000Z" }, ["closesAt"]],
+    [
+      "定員と締め切り",
+      { capacity: 3, closesAt: "2026-12-31T09:00:00.000Z" },
+      ["capacity", "closesAt"],
+    ],
+  ])("成長タスクに%sを入れると 400 で、タスクは変わらない", async (_, override, paths) => {
+    const { cookie } = await loginAsAdmin();
+    const task = await createTask(cookie, growthInput);
+    const res = await sendJson(
+      "PATCH",
+      `/api/admin/tasks/${task.id}`,
+      { ...edited, ...override },
+      cookie,
+    );
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { error: string; issues: { path: string[] }[] };
+    expect(body.error).toBe("invalid_input");
+    expect(body.issues.map((issue) => issue.path[0])).toEqual(paths);
+
+    const after = await send("GET", `/api/tasks/${task.id}`, cookie);
+    expect(await after.json()).toMatchObject({ title: validInput.title, capacity: null });
+  });
+
+  test("成長タスクも、定員・締め切りなしなら編集でき、種類はそのまま", async () => {
+    const { cookie } = await loginAsAdmin();
+    const task = await createTask(cookie, growthInput);
+    const res = await sendJson("PATCH", `/api/admin/tasks/${task.id}`, edited, cookie);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ...edited, type: "growth" });
+  });
+
+  test("貢献タスクには、これまでどおり定員と締め切りを入れられる", async () => {
+    const { cookie } = await loginAsAdmin();
+    const task = await createTask(cookie, { ...validInput, capacity: null, closesAt: null });
+    const withLimits = { ...edited, capacity: 5, closesAt: "2027-01-31T09:00:00.000Z" };
+    const res = await sendJson("PATCH", `/api/admin/tasks/${task.id}`, withLimits, cookie);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ...withLimits, type: "contribution" });
+  });
 });
 
 describe("DELETE /api/admin/tasks/:taskId（削除）", () => {
@@ -158,5 +276,95 @@ describe("DELETE /api/admin/tasks/:taskId（削除）", () => {
     const { cookie } = await loginAsAdmin();
     const res = await send("DELETE", `/api/admin/tasks/${missingId}`, cookie);
     expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ ok: false, error: "not_found" });
+  });
+
+  test("進捗があっても台帳に記録がなければ 204 で、進捗も一緒に消える", async () => {
+    const admin = await loginAsAdmin();
+    const member = await loginAsMember();
+    const other = await loginAsMember();
+    const task = await createTask(admin.cookie);
+    await insertProgress(task.id, member.user.id, "submitted");
+    await insertProgress(task.id, other.user.id, "released");
+
+    const res = await send("DELETE", `/api/admin/tasks/${task.id}`, admin.cookie);
+    expect(res.status).toBe(204);
+    expect(await countRows(task.id)).toEqual({ tasks: 0, progress: 0 });
+  });
+
+  test("台帳に記録があれば 409 で、タスクも進捗も残る", async () => {
+    const admin = await loginAsAdmin();
+    const member = await loginAsMember();
+    const other = await loginAsMember();
+    const task = await createTask(admin.cookie);
+    const granted = await insertProgress(task.id, member.user.id, "completed");
+    await insertGrant(granted);
+    // 記録のない進捗も、記録のある進捗と一緒に残る（一部だけ消さない）
+    await insertProgress(task.id, other.user.id);
+
+    const res = await send("DELETE", `/api/admin/tasks/${task.id}`, admin.cookie);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ ok: false, error: "has_point_entries" });
+    expect(await countRows(task.id)).toEqual({ tasks: 1, progress: 2 });
+  });
+
+  test("付与を取り消して合計 0 点でも、記録があるので 409", async () => {
+    const admin = await loginAsAdmin();
+    const member = await loginAsMember();
+    const task = await createTask(admin.cookie);
+    const reverted = await insertProgress(task.id, member.user.id, "submitted");
+    await insertReversal(await insertGrant(reverted));
+
+    const res = await send("DELETE", `/api/admin/tasks/${task.id}`, admin.cookie);
+    expect(res.status).toBe(409);
+    expect(await countRows(task.id)).toEqual({ tasks: 1, progress: 1 });
+  });
+
+  test("ほかのタスクの台帳の記録は、削除を止めない", async () => {
+    const admin = await loginAsAdmin();
+    const member = await loginAsMember();
+    const task = await createTask(admin.cookie);
+    const otherTask = await createTask(admin.cookie);
+    await insertProgress(task.id, member.user.id);
+    await insertGrant(await insertProgress(otherTask.id, member.user.id, "completed"));
+
+    const res = await send("DELETE", `/api/admin/tasks/${task.id}`, admin.cookie);
+    expect(res.status).toBe(204);
+    expect(await countRows(task.id)).toEqual({ tasks: 0, progress: 0 });
+    expect(await countRows(otherTask.id)).toEqual({ tasks: 1, progress: 1 });
   });
 });
+
+// 削除の条件は SQL に入っているので、API からは外部キー違反を起こせない。
+// そこで、判定の関数に本物の D1 のエラー（drizzle の batch 経由）を渡して確かめる
+describe("isForeignKeyError", () => {
+  test("drizzle の batch で外部キーに止められたエラーを見分ける", async () => {
+    const admin = await loginAsAdmin();
+    const member = await loginAsMember();
+    const task = await createTask(admin.cookie);
+    const granted = await insertProgress(task.id, member.user.id, "completed");
+    await insertGrant(granted);
+
+    const db = drizzle(env.DB);
+    const error = await db.batch([db.delete(progress).where(eq(progress.id, granted.id))]).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(Error);
+    expect(isForeignKeyError(error)).toBe(true);
+  });
+
+  test("ほかのエラーは外部キー違反として扱わない", () => {
+    expect(isForeignKeyError(new Error("CHECK constraint failed: tasks_title_length"))).toBe(false);
+    expect(isForeignKeyError("FOREIGN KEY constraint failed")).toBe(false);
+  });
+});
+
+/** そのタスクの行と、そのタスクの進捗の行が DB にいくつ残っているか */
+async function countRows(taskId: string) {
+  return env.DB.prepare(
+    "SELECT (SELECT count(*) FROM tasks WHERE id = ?1) AS tasks, (SELECT count(*) FROM progress WHERE task_id = ?1) AS progress",
+  )
+    .bind(taskId)
+    .first<{ tasks: number; progress: number }>();
+}

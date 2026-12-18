@@ -83,7 +83,7 @@ export const tasks = sqliteTable(
     closesAt: text("closes_at"),
     /**
      * タスクの種類。作成後は変えない。
-     * 既定値は、種類を足す前からある行と、まだ type を渡さない作成 API のために contribution にしている
+     * 既定値の contribution は、種類を足す前からある行のため。作成 API は必ず type を指定する
      */
     type: text("type", { enum: TASK_TYPES }).notNull().default("contribution"),
   },

@@ -17,6 +17,7 @@ async function createTask(title: string) {
       status: "open",
       capacity: null,
       closesAt: null,
+      type: "growth",
     },
     cookie,
   );
@@ -60,5 +61,19 @@ describe("GET /api/tasks/:taskId（詳細）", () => {
     const { cookie } = await loginAsMember();
     const res = await send("GET", "/api/tasks/00000000-0000-4000-8000-000000000000", cookie);
     expect(res.status).toBe(404);
+  });
+});
+
+describe("種類（type）", () => {
+  test("一覧と詳細の応答に type が入る", async () => {
+    const task = await createTask("種類を見るタスク");
+    expect(task.type).toBe("growth");
+    const { cookie } = await loginAsMember();
+
+    const list = (await (await send("GET", "/api/tasks", cookie)).json()) as TaskList;
+    expect(list.find((t) => t.id === task.id)?.type).toBe("growth");
+
+    const detail = (await (await send("GET", `/api/tasks/${task.id}`, cookie)).json()) as Task;
+    expect(detail.type).toBe("growth");
   });
 });
