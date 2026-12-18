@@ -1,0 +1,450 @@
+import { type CreateTaskInput, createTaskSchema } from "@app/shared";
+import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
+import { useLocation, useNavigate } from "react-router";
+import { client } from "../api";
+import { Button, focusRing } from "../components/Button";
+import { Notice } from "../components/Notice";
+import { PageTitle } from "../components/PageTitle";
+
+// 運営がタスクを新しく作るページ（/admin/tasks/new）。
+// 入力の決まりは API と同じ createTaskSchema で先に確かめ、API が返したエラーも同じ形で項目の下に出す。
+
+/** 画面に入力欄がある項目。status は欄がなく、いつも "open" を送る */
+type FieldName = Exclude<keyof CreateTaskInput, "status">;
+const fieldShape = createTaskSchema.omit({ status: true }).shape;
+
+/** 入力欄の中身。input の値はすべて文字列なので、送る直前に数値や日時に直す */
+type FormValues = {
+  title: string;
+  description: string;
+  rewardPoints: string;
+  /** 定員の「あり / なし」。「なし」なら capacity の中身に関係なく null を送る */
+  hasCapacity: boolean;
+  capacity: string;
+  /** 締め切りの「あり / なし」。「なし」なら closesAt の中身に関係なく null を送る */
+  hasClosesAt: boolean;
+  /** <input type="datetime-local"> の値（日本時間。例: 2026-12-31T18:00） */
+  closesAt: string;
+};
+
+const emptyValues: FormValues = {
+  title: "",
+  description: "",
+  rewardPoints: "",
+  hasCapacity: false,
+  capacity: "",
+  hasClosesAt: false,
+  closesAt: "",
+};
+
+type FieldErrors = Partial<Record<FieldName, string>>;
+
+/** 入力欄の中身の名前から、エラーを出す項目の名前を引く（「あり / なし」は、その入力欄のエラーとして扱う） */
+function fieldOf(name: keyof FormValues): FieldName {
+  if (name === "hasCapacity") return "capacity";
+  if (name === "hasClosesAt") return "closesAt";
+  return name;
+}
+
+/** 一緒に扱う入力欄のまとまり。「あり / なし」とその入力欄は、片方だけを空に戻さない */
+const fieldGroups: (keyof FormValues)[][] = [
+  ["title"],
+  ["description"],
+  ["rewardPoints"],
+  ["hasCapacity", "capacity"],
+  ["hasClosesAt", "closesAt"],
+];
+
+/**
+ * 送信に成功したあとのフォーム。送った時点から変わっていないまとまりだけを空に戻し、
+ * 応答を待つあいだに書き換えられたまとまりは残す。
+ * （送信済みの内容がフォームに丸ごと残ると、もう一度「投稿」を押したときに同じタスクができるため）
+ */
+function clearSent(current: FormValues, sent: FormValues): FormValues {
+  const next = { ...current };
+  for (const group of fieldGroups) {
+    if (group.every((key) => current[key] === sent[key])) {
+      for (const key of group) Object.assign(next, { [key]: emptyValues[key] });
+    }
+  }
+  return next;
+}
+
+type Submit =
+  | { status: "idle" }
+  | { status: "loading" }
+  | { status: "ok"; title: string }
+  | { status: "error"; message: string };
+
+/** 空欄は undefined、それ以外は数値にする。どちらもおかしな値ならスキーマのエラーになる */
+function toNumber(value: string): number | undefined {
+  const trimmed = value.trim();
+  return trimmed === "" ? undefined : Number(trimmed);
+}
+
+/** 日本時間の入力値を、UTC のミリ秒付き ISO 8601 にする。端末のタイムゾーンには左右されない */
+function jstToUtcIso(value: string): string | undefined {
+  const date = new Date(`${value}+09:00`);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+}
+
+/** 入力欄の値を、API に送る形に直す */
+function toInput(values: FormValues): Record<keyof CreateTaskInput, unknown> {
+  return {
+    title: values.title,
+    description: values.description,
+    rewardPoints: toNumber(values.rewardPoints),
+    // 予約して公開する機能はないので、作った時点で募集中にする
+    status: "open",
+    capacity: values.hasCapacity ? toNumber(values.capacity) : null,
+    closesAt: values.hasClosesAt ? jstToUtcIso(values.closesAt) : null,
+  };
+}
+
+/**
+ * zod のエラー一覧から、項目ごとに最初の 1 つを取り出す。
+ * 画面のどの欄にも結び付かないエラーがあれば hasOther が true になる（利用者には直しようがない）
+ */
+function toFieldErrors(issues: readonly { path: readonly unknown[]; message: string }[]): {
+  errors: FieldErrors;
+  hasOther: boolean;
+} {
+  const errors: FieldErrors = {};
+  let hasOther = false;
+  for (const issue of issues) {
+    const name = issue.path[0];
+    if (typeof name === "string" && name in fieldShape) {
+      errors[name as FieldName] ??= issue.message;
+    } else {
+      hasOther = true;
+    }
+  }
+  return { errors, hasOther };
+}
+
+const INVALID_INPUT_MESSAGE = "入力内容を確認してください";
+const FAILED_MESSAGE = "処理に失敗しました。もう一度お試しください";
+
+const inputClass = `w-full rounded-8 border bg-white px-4 py-3 text-std-16N-170 text-solid-gray-800 ${focusRing}`;
+
+function borderFor(error: string | undefined) {
+  return error ? "border-error-1" : "border-solid-gray-600 hover:border-black";
+}
+
+/** 項目名の横に付ける「※必須 / 任意」の印 */
+function RequirementMark({ required = false }: { required?: boolean }) {
+  return (
+    <span className={`ml-2 text-oln-14B-100 ${required ? "text-error-1" : "text-solid-gray-600"}`}>
+      {required ? "※必須" : "任意"}
+    </span>
+  );
+}
+
+/** ラベル・補足・エラーをまとめた入力欄の枠 */
+function Field({
+  id,
+  label,
+  required,
+  hint,
+  error,
+  children,
+}: {
+  id: string;
+  label: string;
+  required?: boolean;
+  hint?: string;
+  error?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex w-full flex-col gap-2">
+      <label htmlFor={id} className="text-std-16B-170 text-solid-gray-900">
+        {label}
+        <RequirementMark required={required} />
+      </label>
+      {hint && (
+        <p id={`${id}-hint`} className="text-std-16N-170 text-solid-gray-600">
+          {hint}
+        </p>
+      )}
+      {children}
+      {error && (
+        <p id={`${id}-error`} className="text-std-16N-170 text-error-1">
+          ＊{error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** 「なし / あり」を選び、「あり」のときだけ入力欄を出す枠 */
+function OptionalField({
+  id,
+  label,
+  hint,
+  error,
+  enabled,
+  onToggle,
+  children,
+}: {
+  id: string;
+  label: string;
+  hint: string;
+  error?: string;
+  enabled: boolean;
+  onToggle: (enabled: boolean) => void;
+  children: ReactNode;
+}) {
+  return (
+    <fieldset className="flex w-full flex-col gap-2">
+      <legend className="text-std-16B-170 text-solid-gray-900">
+        {label}
+        <RequirementMark />
+      </legend>
+      <div className="flex flex-wrap gap-x-6 gap-y-2">
+        {[false, true].map((value) => (
+          <label key={String(value)} className="flex items-center gap-2 text-std-16N-170">
+            <input
+              type="radio"
+              name={`${id}-enabled`}
+              checked={enabled === value}
+              onChange={() => onToggle(value)}
+              className={`size-6 accent-key-900 ${focusRing}`}
+            />
+            {value ? "あり" : "なし"}
+          </label>
+        ))}
+      </div>
+      {enabled && (
+        <>
+          <p id={`${id}-hint`} className="text-std-16N-170 text-solid-gray-600">
+            {hint}
+          </p>
+          {children}
+          {error && (
+            <p id={`${id}-error`} className="text-std-16N-170 text-error-1">
+              ＊{error}
+            </p>
+          )}
+        </>
+      )}
+    </fieldset>
+  );
+}
+
+/** 入力欄に付ける aria 属性。補足とエラーを読み上げソフトにも伝える */
+function describedBy(id: string, hint: boolean, error: string | undefined) {
+  const ids = [hint && `${id}-hint`, error && `${id}-error`].filter(Boolean).join(" ");
+  return { "aria-describedby": ids || undefined, "aria-invalid": error ? true : undefined };
+}
+
+export function AdminTaskNewPage() {
+  const id = useId();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [values, setValues] = useState<FormValues>(emptyValues);
+  const [errors, setErrors] = useState<FieldErrors>({});
+  const [submit, setSubmit] = useState<Submit>({ status: "idle" });
+
+  // 結果の表示はフォームより上にあるので、出たら見える位置まで戻す
+  useEffect(() => {
+    if (submit.status === "ok" || submit.status === "error")
+      window.scrollTo({ top: 0, behavior: "smooth" });
+  }, [submit]);
+
+  function update<K extends keyof FormValues>(name: K, value: FormValues[K]) {
+    setValues((prev) => ({ ...prev, [name]: value }));
+    // 直しはじめた項目のエラーは消す
+    setErrors((prev) => ({ ...prev, [fieldOf(name)]: undefined }));
+  }
+
+  function goBack() {
+    // URL を直接開いたときは戻る先がないので、ホームへ移る
+    if (location.key === "default") navigate("/");
+    else navigate(-1);
+  }
+
+  async function onSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    // 送信中にもう一度押されても、重ねて作らない
+    if (submit.status === "loading") return;
+
+    const parsed = createTaskSchema.safeParse(toInput(values));
+    if (!parsed.success) {
+      const { errors: fieldErrors, hasOther } = toFieldErrors(parsed.error.issues);
+      // 「あり」なのに空欄（または入力の途中）のときは、何をすればよいかが伝わる文にする
+      if (values.hasCapacity && values.capacity === "") {
+        fieldErrors.capacity = "定員を整数で入力してください";
+      }
+      if (values.hasClosesAt && values.closesAt === "") {
+        fieldErrors.closesAt = "締め切りの日付と時刻を入力してください";
+      }
+      setErrors(fieldErrors);
+      setSubmit({ status: "error", message: hasOther ? FAILED_MESSAGE : INVALID_INPUT_MESSAGE });
+      return;
+    }
+
+    // 送った時点の入力。応答を待つあいだに書き換えられたかどうかを見るために控える
+    const sent = values;
+    setErrors({});
+    setSubmit({ status: "loading" });
+    try {
+      const res = await client.api.admin.tasks.$post({ json: parsed.data });
+      if (res.status === 201) {
+        const task = await res.json();
+        setValues((current) => clearSent(current, sent));
+        setSubmit({ status: "ok", title: task.title });
+        return;
+      }
+      if (res.status === 400) {
+        const body = await res.json();
+        if (!("issues" in body)) throw new Error("API が 400 を返しました（issues なし）");
+        const { errors: fieldErrors, hasOther } = toFieldErrors(body.issues);
+        if (hasOther) console.error("入力欄に結び付かないエラーが返りました", body.issues);
+        setErrors(fieldErrors);
+        setSubmit({ status: "error", message: hasOther ? FAILED_MESSAGE : INVALID_INPUT_MESSAGE });
+        return;
+      }
+      // 権限チェック（requireAdmin）が返す 403 は、ルートの型に出てこないので、number に広げて見る
+      const status: number = res.status;
+      if (status === 401) {
+        setSubmit({ status: "error", message: "ログインしてください" });
+        return;
+      }
+      if (status === 403) {
+        setSubmit({ status: "error", message: "この操作は運営のみ利用できます" });
+        return;
+      }
+      throw new Error(`API が ${status} を返しました`);
+    } catch (e) {
+      // 利用者には決まった文だけを見せ、詳しい原因は開発者ツールに残す
+      console.error("タスクの作成に失敗しました", e);
+      setSubmit({ status: "error", message: FAILED_MESSAGE });
+    }
+  }
+
+  const f = (name: FieldName) => `${id}-${name}`;
+
+  return (
+    <>
+      <div>
+        <Button variant="outline" size="sm" onClick={goBack}>
+          戻る
+        </Button>
+      </div>
+
+      <PageTitle title="タスクを作成">メンバーが取り組むタスクを新しく作ります。</PageTitle>
+
+      {submit.status === "ok" && (
+        <Notice kind="success" title="タスクを作成しました">
+          「{submit.title}」を作成しました。続けて別のタスクを作ることもできます。
+        </Notice>
+      )}
+      {submit.status === "error" && (
+        <Notice kind="error" title="タスクを作成できませんでした">
+          {submit.message}
+        </Notice>
+      )}
+
+      <form noValidate onSubmit={onSubmit} className="flex w-full flex-col gap-6">
+        <Field id={f("title")} label="タイトル" required hint="50文字以内" error={errors.title}>
+          <input
+            id={f("title")}
+            type="text"
+            value={values.title}
+            onChange={(e) => update("title", e.target.value)}
+            className={`${inputClass} ${borderFor(errors.title)}`}
+            {...describedBy(f("title"), true, errors.title)}
+          />
+        </Field>
+
+        <Field
+          id={f("rewardPoints")}
+          label="ポイント"
+          required
+          hint="1〜10000 の整数"
+          error={errors.rewardPoints}
+        >
+          <input
+            id={f("rewardPoints")}
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={10000}
+            step={1}
+            value={values.rewardPoints}
+            onChange={(e) => update("rewardPoints", e.target.value)}
+            className={`${inputClass} max-w-48 ${borderFor(errors.rewardPoints)}`}
+            {...describedBy(f("rewardPoints"), true, errors.rewardPoints)}
+          />
+        </Field>
+
+        <OptionalField
+          id={f("closesAt")}
+          label="締め切り日時"
+          hint="日本時間で入力してください"
+          error={errors.closesAt}
+          enabled={values.hasClosesAt}
+          onToggle={(enabled) => update("hasClosesAt", enabled)}
+        >
+          <input
+            id={f("closesAt")}
+            aria-label="締め切り日時"
+            type="datetime-local"
+            max="9999-12-31T23:59"
+            value={values.closesAt}
+            onChange={(e) => update("closesAt", e.target.value)}
+            className={`${inputClass} max-w-72 ${borderFor(errors.closesAt)}`}
+            {...describedBy(f("closesAt"), true, errors.closesAt)}
+          />
+        </OptionalField>
+
+        <OptionalField
+          id={f("capacity")}
+          label="定員"
+          hint="1〜500 の整数"
+          error={errors.capacity}
+          enabled={values.hasCapacity}
+          onToggle={(enabled) => update("hasCapacity", enabled)}
+        >
+          <input
+            id={f("capacity")}
+            aria-label="定員"
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={500}
+            step={1}
+            value={values.capacity}
+            onChange={(e) => update("capacity", e.target.value)}
+            className={`${inputClass} max-w-48 ${borderFor(errors.capacity)}`}
+            {...describedBy(f("capacity"), true, errors.capacity)}
+          />
+        </OptionalField>
+
+        <Field
+          id={f("description")}
+          label="説明"
+          required
+          hint="3000文字以内"
+          error={errors.description}
+        >
+          <textarea
+            id={f("description")}
+            rows={6}
+            value={values.description}
+            onChange={(e) => update("description", e.target.value)}
+            className={`${inputClass} ${borderFor(errors.description)}`}
+            {...describedBy(f("description"), true, errors.description)}
+          />
+        </Field>
+
+        <div className="flex justify-end">
+          <Button type="submit" aria-disabled={submit.status === "loading"}>
+            {submit.status === "loading" ? "投稿中…" : "投稿"}
+          </Button>
+        </div>
+      </form>
+    </>
+  );
+}
