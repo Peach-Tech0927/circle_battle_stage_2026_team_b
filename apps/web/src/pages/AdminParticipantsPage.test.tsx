@@ -9,6 +9,9 @@ import { AdminParticipantsPage } from "./AdminParticipantsPage";
 
 // タスクごとの参加者の画面。fetch を差し替え、URL とメソッドで応答を決める
 
+/** 画面は URL の ID が UUID の形でなければ API を呼ばないので、UUID の形にする */
+const TASK_ID = "00000000-0000-4000-8000-0000000000c1";
+
 const me = {
   id: "admin-1",
   githubUsername: "admin",
@@ -39,7 +42,7 @@ let calls: string[];
 let handler: (path: string, method: string) => Response | Promise<Response>;
 
 function defaultHandler(path: string, method: string) {
-  if (method === "GET" && path === "/api/admin/tasks/task-1/participants") {
+  if (method === "GET" && path === `/api/admin/tasks/${TASK_ID}/participants`) {
     return server
       ? Response.json(server)
       : Response.json({ ok: false, error: "not_found" }, { status: 404 });
@@ -52,7 +55,7 @@ beforeEach(() => {
   handler = defaultHandler;
   server = {
     task: {
-      id: "task-1",
+      id: TASK_ID,
       title: "紹介文を書く",
       type: "contribution",
       rewardPoints: 25,
@@ -81,9 +84,9 @@ function WhenLoggedIn({ children }: { children: ReactNode }) {
   return me ? children : null;
 }
 
-function renderPage() {
+function renderPage(taskId = TASK_ID) {
   render(
-    <MemoryRouter initialEntries={["/admin/tasks/task-1/participants"]}>
+    <MemoryRouter initialEntries={[`/admin/tasks/${taskId}/participants`]}>
       <AuthProvider>
         <WhenLoggedIn>
           <Routes>
@@ -191,4 +194,10 @@ test("募集の状態は、満員・締め切りも反映してメンバーの�
   expect(await recruitmentOf(["capacity_reached"])).toBe("満員");
   expect(await recruitmentOf(["deadline_passed"])).toBe("募集終了");
   expect(await recruitmentOf(["deadline_passed", "capacity_reached"])).toBe("募集終了");
+});
+
+test("URL の ID が ID の形でなければ、API を呼ばずに「見つかりません」を出す", async () => {
+  renderPage("..%2F..%2Fsubmissions");
+  expect(await screen.findByRole("heading", { level: 1, name: /見つかりません/ })).toBeTruthy();
+  expect(calls).toEqual([]);
 });

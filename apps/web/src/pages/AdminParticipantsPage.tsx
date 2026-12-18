@@ -14,6 +14,7 @@ import { Card } from "../components/Card";
 import { Notice } from "../components/Notice";
 import { PageTitle } from "../components/PageTitle";
 import { displayName } from "../format";
+import { isId } from "../ids";
 import {
   ActionButton,
   ActionResult,
@@ -48,6 +49,8 @@ async function fetchParticipants(taskId: string): Promise<AdminParticipantsRespo
 
 export function AdminParticipantsPage() {
   const { taskId = "" } = useParams();
+  // ID の形でなければ、そのタスクはない。API のパスを差し替えられないよう、呼ばずに「見つかりません」を出す
+  if (!isId(taskId)) return <NotFoundPage />;
   // 別のタスクへ移ったときに前のタスクの一覧や結果を残さないよう、タスクごとに作り直す
   return <Participants key={taskId} taskId={taskId} />;
 }

@@ -11,6 +11,7 @@ import { Notice } from "../components/Notice";
 import { PageTitle } from "../components/PageTitle";
 import { TextLink } from "../components/TextLink";
 import { formatPoints } from "../format";
+import { isId } from "../ids";
 import {
   closesAtLabel,
   type ConflictBody,
@@ -129,8 +130,32 @@ async function fetchDetail(taskId: string): Promise<Load> {
 
 export function TaskDetailPage() {
   const { taskId = "" } = useParams();
+  // ID の形でなければ、そのタスクはない。API のパスを差し替えられないよう、呼ばずに「見つかりません」を出す
+  if (!isId(taskId)) return <TaskNotFound />;
   // タスクが変わったら中身を作り直し、前のタスクの表示・結果・確認・実行中の状態を持ち越さない
   return <TaskDetail key={taskId} taskId={taskId} />;
+}
+
+/** 一覧へ戻るボタン。タスク詳細のどの表示（読み込み中・見つからない・失敗）でも先頭に出す */
+function BackToTasks() {
+  return (
+    <div>
+      <ButtonLink to="/tasks" variant="outline" size="sm">
+        タスク一覧へ戻る
+      </ButtonLink>
+    </div>
+  );
+}
+
+function TaskNotFound() {
+  return (
+    <>
+      <BackToTasks />
+      <PageTitle title="タスクが見つかりません">
+        削除されたか、URL が間違っている可能性があります。
+      </PageTitle>
+    </>
+  );
 }
 
 function TaskDetail({ taskId }: { taskId: string }) {
@@ -186,7 +211,9 @@ function TaskDetail({ taskId }: { taskId: string }) {
   }, [reload]);
 
   async function run(action: Action) {
-    if (runningRef.current) return;
+    // 操作のボタンは読み込めたあとにしか出ない。送り先は URL の値ではなく、API が返したタスクの ID にする
+    if (runningRef.current || load.state !== "ready") return;
+    const targetId = load.task.id;
     runningRef.current = true;
     setRunning(action);
     setResult(null);
@@ -195,13 +222,12 @@ function TaskDetail({ taskId }: { taskId: string }) {
     const failed = texts.failed;
     try {
       const alive = aliveRef.current;
-      const res = await callAction(action, taskId);
+      const res = await callAction(action, targetId);
       // 応答を待つあいだに画面を離れていたら、何もしない
       if (!alive.current) return;
       if (res.ok) {
         // 成長タスクは「挑戦する」なので、結果の言葉もそろえる
-        const growthJoin =
-          action === "join" && load.state === "ready" && load.task.type === "growth";
+        const growthJoin = action === "join" && load.task.type === "growth";
         setResult({
           kind: "success",
           title: growthJoin ? "挑戦を始めました" : texts.done,
@@ -249,13 +275,7 @@ function TaskDetail({ taskId }: { taskId: string }) {
     }
   }
 
-  const back = (
-    <div>
-      <ButtonLink to="/tasks" variant="outline" size="sm">
-        タスク一覧へ戻る
-      </ButtonLink>
-    </div>
-  );
+  const back = <BackToTasks />;
 
   if (load.state === "loading") {
     return (
@@ -265,16 +285,7 @@ function TaskDetail({ taskId }: { taskId: string }) {
       </>
     );
   }
-  if (load.state === "not_found") {
-    return (
-      <>
-        {back}
-        <PageTitle title="タスクが見つかりません">
-          削除されたか、URL が間違っている可能性があります。
-        </PageTitle>
-      </>
-    );
-  }
+  if (load.state === "not_found") return <TaskNotFound />;
   if (load.state === "error") {
     return (
       <>

@@ -3,10 +3,16 @@ import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { callsTo, deferred, me, mockApi, publicUser, renderApp } from "../../test/fake-api";
+import { callsOf } from "../../test/tasks";
+
+/** テストで使うユーザーの ID。画面は URL の ID が UUID の形でなければ API を呼ばないので、UUID の形にする */
+const U1 = "00000000-0000-4000-8000-0000000000b1";
+const U2 = "00000000-0000-4000-8000-0000000000b2";
+const NOBODY = "00000000-0000-4000-8000-0000000000b9";
 
 function profile(fields: Partial<UserProfileResponse> = {}): UserProfileResponse {
   return {
-    user: { ...publicUser("u1", "あおい"), avatarUrl: "https://example.com/a.png" },
+    user: { ...publicUser(U1, "あおい"), avatarUrl: "https://example.com/a.png" },
     totalPoints: 120,
     weekPoints: 20,
     totalRank: 2,
@@ -22,13 +28,13 @@ function profile(fields: Partial<UserProfileResponse> = {}): UserProfileResponse
 }
 
 test("名前・アイコン・GitHub のユーザー名・ポイントと順位・獲得履歴を出す", async () => {
-  mockApi({ "GET /api/users/u1": () => Response.json(profile()) });
-  renderApp("/users/u1");
+  mockApi({ [`GET /api/users/${U1}`]: () => Response.json(profile()) });
+  renderApp(`/users/${U1}`);
 
   expect(
     await screen.findByRole("heading", { name: "あおい さんのページ", level: 1 }),
   ).toBeTruthy();
-  expect(screen.getByText("@u1-gh")).toBeTruthy();
+  expect(screen.getByText(`@${U1}-gh`)).toBeTruthy();
   expect(document.querySelector('img[src="https://example.com/a.png"]')).not.toBeNull();
   expect(screen.getByText("累計", { selector: "dt" }).nextElementSibling?.textContent).toBe(
     "120pt順位: 2位",
@@ -46,10 +52,10 @@ test("名前・アイコン・GitHub のユーザー名・ポイントと順位�
 
 test("いないユーザーなら「見つかりません」を出す", async () => {
   mockApi({
-    "GET /api/users/nobody": () =>
+    [`GET /api/users/${NOBODY}`]: () =>
       Response.json({ ok: false, error: "not_found" }, { status: 404 }),
   });
-  renderApp("/users/nobody");
+  renderApp(`/users/${NOBODY}`);
 
   expect(await screen.findByRole("heading", { name: "ユーザーが見つかりません" })).toBeTruthy();
   expect(screen.getByRole("link", { name: "ランキングへ戻る" }).getAttribute("href")).toBe(
@@ -57,9 +63,22 @@ test("いないユーザーなら「見つかりません」を出す", async ()
   );
 });
 
+test.each([
+  ["パスを差し替える値", "..%2F..%2Fadmin%2Fsubmissions"],
+  ["「..」", ".."],
+  ["ID の形でない値", "nobody"],
+])("URL の ID が %s なら、API を呼ばずに「見つかりません」を出す", async (_, userId) => {
+  const fetchMock = mockApi({});
+  renderApp(`/users/${userId}`);
+
+  expect(await screen.findByRole("heading", { name: "ユーザーが見つかりません" })).toBeTruthy();
+  // ログイン状態の確認のほかは、何も呼んでいない
+  expect(callsOf(fetchMock)).toEqual([]);
+});
+
 test("自分の ID のときは、マイページへの案内を出す", async () => {
   mockApi({
-    "GET /api/users/user-me": () =>
+    [`GET /api/users/${me.id}`]: () =>
       Response.json(
         profile({ user: publicUser(me.id, me.name), history: { items: [], nextCursor: null } }),
       ),
@@ -75,9 +94,9 @@ test("自分の ID のときは、マイページへの案内を出す", async (
 
 test("履歴の「もっと見る」は、そのユーザーの history に nextCursor を渡す", async () => {
   const fetchMock = mockApi({
-    "GET /api/users/u1": () =>
+    [`GET /api/users/${U1}`]: () =>
       Response.json(profile({ history: { ...profile().history, nextCursor: "cursor-1" } })),
-    "GET /api/users/u1/history": () =>
+    [`GET /api/users/${U1}/history`]: () =>
       Response.json({
         items: [
           { id: "e0", taskTitle: "写真を撮る", points: 5, createdAt: "2026-12-18T09:30:00.000Z" },
@@ -85,27 +104,27 @@ test("履歴の「もっと見る」は、そのユーザーの history に next
         nextCursor: null,
       }),
   });
-  renderApp("/users/u1");
+  renderApp(`/users/${U1}`);
 
   await userEvent.click(await screen.findByRole("button", { name: "もっと見る" }));
   expect(await screen.findByText("『写真を撮る』をクリア")).toBeTruthy();
   expect(
-    callsTo(fetchMock, "/api/users/u1/history").map((url) => url.searchParams.get("cursor")),
+    callsTo(fetchMock, `/api/users/${U1}/history`).map((url) => url.searchParams.get("cursor")),
   ).toEqual(["cursor-1"]);
 });
 
 test("別のユーザーへ移ったあとに、前のユーザーの応答が遅れて届いても混ざらない", async () => {
   const first = deferred<Response>();
   mockApi({
-    "GET /api/users/u1": () => first.promise,
-    "GET /api/users/u2": () =>
+    [`GET /api/users/${U1}`]: () => first.promise,
+    [`GET /api/users/${U2}`]: () =>
       Response.json(
-        profile({ user: publicUser("u2", "ぼたん"), history: { items: [], nextCursor: null } }),
+        profile({ user: publicUser(U2, "ぼたん"), history: { items: [], nextCursor: null } }),
       ),
   });
-  const { navigate } = renderApp("/users/u1");
+  const { navigate } = renderApp(`/users/${U1}`);
 
-  navigate("/users/u2");
+  navigate(`/users/${U2}`);
   expect(
     await screen.findByRole("heading", { name: "ぼたん さんのページ", level: 1 }),
   ).toBeTruthy();
@@ -120,13 +139,13 @@ test("前のユーザーの「もっと見る」の応答が、移ったあと�
   const errors = vi.spyOn(console, "error");
   const more = deferred<Response>();
   mockApi({
-    "GET /api/users/u1": () =>
+    [`GET /api/users/${U1}`]: () =>
       Response.json(profile({ history: { ...profile().history, nextCursor: "cursor-1" } })),
-    "GET /api/users/u1/history": () => more.promise,
-    "GET /api/users/u2": () =>
+    [`GET /api/users/${U1}/history`]: () => more.promise,
+    [`GET /api/users/${U2}`]: () =>
       Response.json(
         profile({
-          user: publicUser("u2", "ぼたん"),
+          user: publicUser(U2, "ぼたん"),
           history: {
             items: [
               {
@@ -141,10 +160,10 @@ test("前のユーザーの「もっと見る」の応答が、移ったあと�
         }),
       ),
   });
-  const { navigate } = renderApp("/users/u1");
+  const { navigate } = renderApp(`/users/${U1}`);
 
   await userEvent.click(await screen.findByRole("button", { name: "もっと見る" }));
-  navigate("/users/u2");
+  navigate(`/users/${U2}`);
   expect(await screen.findByText("『写真を撮る』をクリア")).toBeTruthy();
 
   more.resolve(
