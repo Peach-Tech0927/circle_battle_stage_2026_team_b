@@ -131,6 +131,7 @@ describe("memberTaskDetailSchema", () => {
     capacity: null,
     closesAt: null,
     type: "contribution",
+    submissionMethod: "discord",
     participantCount: 0,
     recruitmentStatus: "open",
     closedReasons: [],
@@ -139,11 +140,11 @@ describe("memberTaskDetailSchema", () => {
 
   test("adminRelease は必須で、null か { releasedAt, note } を受け取る", () => {
     expect(memberTaskDetailSchema.safeParse(task).success).toBe(false);
-    expect(memberTaskDetailSchema.parse({ ...task, adminRelease: null }).adminRelease).toBeNull();
+    const withRelease = (adminRelease: unknown) =>
+      memberTaskDetailSchema.parse({ ...task, adminRelease, submission: null }).adminRelease;
+    expect(withRelease(null)).toBeNull();
     const release = { releasedAt: "2026-12-19T00:00:00.000Z", note: "理由" };
-    expect(memberTaskDetailSchema.parse({ ...task, adminRelease: release }).adminRelease).toEqual(
-      release,
-    );
+    expect(withRelease(release)).toEqual(release);
   });
 
   test("一覧と共通の memberTaskSchema には adminRelease がない（parse すると落ちる）", () => {

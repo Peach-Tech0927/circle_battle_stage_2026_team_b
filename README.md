@@ -165,6 +165,7 @@ URL は `https://discord.com/api/webhooks/（ID）/（トークン）` の形で
 | `/notifications/:id`                | 運営が書いたお知らせの詳細（運営には編集・削除）       | ログインした人（運営も含む）                             |
 | `/admin`                            | 運営画面のホーム                                       | 運営の人                                                 |
 | `/admin/submissions`                | 承認待ちの一覧と最近の承認（承認・非承認・取り消し）   | 運営の人                                                 |
+| `/admin/submissions/:progressId`    | サイトで提出された内容（承認・非承認）                 | 運営の人                                                 |
 | `/admin/tasks`                      | 運営用のタスク一覧（参加者の画面への入口）             | 運営の人                                                 |
 | `/admin/tasks/:taskId/participants` | タスクごとの参加者（承認・非承認・取り消し）           | 運営の人                                                 |
 | `/admin/tasks/new`                  | タスクの作成                                           | 運営の人                                                 |
@@ -339,16 +340,17 @@ Workers の Rate Limiting バインディングで、短いあいだに同じ人
 
 運営が判定の依頼（承認待ち）を承認・非承認し、間違えた承認を取り消すための API です。URL は `/api/admin/` 以下で、運営以外は断られます（未ログインは 401、メンバーは 403）。応答の形は `packages/shared/src/index.ts` の `adminSubmissionsResponseSchema` などにあり、ルートは `apps/api/src/tasks/admin-approval-routes.ts` にあります。
 
-| URL                                              | すること                                                                                                            |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/admin/submissions`                     | 承認待ちの参加を、判定の依頼が古い順に 200 件まで返す（誰が・どのタスク・いつ参加・いつ依頼）                       |
-| `GET /api/admin/recent-grants`                   | 最近の承認（取り消されていない付与）を新しい順に 20 件。取り消しに使う付与の行の ID を含む                          |
-| `GET /api/admin/tasks/:taskId/participants`      | タスクの参加者（参加中・承認待ち・完了）を参加した順に 200 人までと、募集の状態の理由。完了には付与の行の ID と点数 |
-| `POST /api/admin/progress/:progressId/approve`   | 承認。承認待ちだけを完了にし、台帳にその時点の配点で付与の行を足す                                                  |
-| `POST /api/admin/progress/:progressId/reject`    | 非承認。参加中・承認待ちを外れ（`released`、理由は `admin`）にする。台帳には触らない。本文 `{ reason }` は任意      |
-| `POST /api/admin/point-entries/:entryId/reverse` | 承認の取り消し。指定した付与の行の符号を反転した行を足し、進捗を承認待ちに戻す                                      |
+| URL                                              | すること                                                                                                                                   |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /api/admin/submissions`                     | 承認待ちの参加を、判定の依頼が古い順に 200 件まで返す（誰が・どのタスク・いつ参加・いつ依頼）                                              |
+| `GET /api/admin/recent-grants`                   | 最近の承認（取り消されていない付与）を新しい順に 20 件。取り消しに使う付与の行の ID を含む                                                 |
+| `GET /api/admin/tasks/:taskId/participants`      | タスクの参加者（参加中・承認待ち・完了）を参加した順に 200 人までと、募集の状態の理由。完了には付与の行の ID と点数                        |
+| `GET /api/admin/progress/:progressId/submission` | 提出物の詳細（進捗・提出した人・タスク・提出物・付与）。提出物は承認待ち・完了のときだけ返す                                               |
+| `POST /api/admin/progress/:progressId/approve`   | 承認。承認待ちだけを完了にし、台帳にその時点の配点で付与の行を足す。サイトで提出するタスクは本文 `{ submissionRevision }` で読んだ版を送る |
+| `POST /api/admin/progress/:progressId/reject`    | 非承認。参加中・承認待ちを外れ（`released`、理由は `admin`）にする。台帳には触らない。本文 `{ reason }` は任意                             |
+| `POST /api/admin/point-entries/:entryId/reverse` | 承認の取り消し。指定した付与の行の符号を反転した行を足し、進捗を承認待ちに戻す                                                             |
 
-- 断るときは `{ ok: false, error }` を返します。`error` は、対象がない `not_found`（404）、自分の分の `own_progress`（403）、状態が変わっていた `invalid_state`（409）、同じ人・同じタスクに有効な付与がある `already_granted`（409）、取り消し済みの `already_reversed`（409）、付与ではない行を指定した `not_reversible`（409）です。
+- 断るときは `{ ok: false, error }` を返します。`error` は、対象がない `not_found`（404）、自分の分の `own_progress`（403）、状態が変わっていた `invalid_state`（409）、同じ人・同じタスクに有効な付与がある `already_granted`（409）、取り消し済みの `already_reversed`（409）、付与ではない行を指定した `not_reversible`（409）、承認のときに提出物の版が送った版と違う `submission_changed`（409）です。
 - 運営は、自分の分を承認・非承認・取り消しできません。
 - 非承認の本文 `{ "reason"?: string | null }` は、外されたメンバーに見せる理由です（#65。`adminRejectBodySchema`）。本文なし・`{}`・空や空白だけは理由なしとして通ります。前後の空白を除いて 200 文字まで、改行は使えます。200 文字を超える・使えない文字がある・`reason` が文字列でも `null` でもない・オブジェクトでない本文は 400 `invalid_input`、JSON として読めない本文は 400 `invalid_json`、JSON でない Content-Type で本文を送ると 415 です。理由は状態と同じ 1 つの条件付き UPDATE で `progress.released_note` に書くので、承認や辞退に先を越されて 409 になったときは残りません。あとから変えられません。
 - 承認と取り消しは、「条件付きで台帳に行を足す → 足せたときだけ進捗を変える」を 1 回の `batch()` で行います。2 人が同時に押しても、台帳に入るのは 1 行だけで、もう 1 人には 409 が返ります。
@@ -397,6 +399,7 @@ Workers の Rate Limiting バインディングで、短いあいだに同じ人
 | 詳細                   | `GET /api/tasks/:taskId`                             | —                                  | タスク 1 件と、運営に外された知らせ `adminRelease`    |
 | やります / 挑戦する    | `POST /api/tasks/:taskId/participation`              | 未参加（外れたあとも可）で、募集中 | 201。自分の進捗（`in_progress`）                      |
 | 判定をお願いする       | `POST /api/tasks/:taskId/participation/submission`   | 参加中                             | 自分の進捗（`submitted`）                             |
+| 提出した内容を直す     | `PUT /api/tasks/:taskId/participation/submission`    | 承認待ち（サイトで提出するタスク） | 提出物（`revision` が 1 増える）                      |
 | 判定の依頼を取り下げる | `DELETE /api/tasks/:taskId/participation/submission` | 承認待ち                           | 自分の進捗（`in_progress`）                           |
 | 辞退する               | `DELETE /api/tasks/:taskId/participation`            | 参加中・承認待ち                   | 自分の進捗（`released`・本人）                        |
 
@@ -404,6 +407,7 @@ Workers の Rate Limiting バインディングで、短いあいだに同じ人
 - 詳細だけは `memberTaskDetailSchema` の形で、`adminRelease`（`{ releasedAt, note }` か `null`）を足して返します。自分のそのタスクでの直近の参加が運営に外されたもの（非承認・参加から外す・メンバーの無効化）で、外されてから 720 時間（30 日）以内のときだけ入ります。参加し直すと消え、そのあと自分で辞退しても戻りません。`note` は運営が書いた理由（なければ `null`）で、本人以外には返しません（一覧・`/api/users/:userId`・運営の API にも出しません）。
 - タスクを作るのは運営だけなので、一覧・詳細は作成者（`createdBy`）を返しません。返すと誰が運営か分かってしまうためです（#28 の 6 節）。作成者は運営向けの作成・編集 API（`taskSchema`）だけが返します。
 - 参加などの操作の応答は自分の進捗（`myProgressSchema`）だけです。画面は、成功したら詳細を読み直して参加人数や募集の状態を更新します。
+- 成長タスクの提出のしかた `submissionMethod` は `discord`（既定）か `site`（作成後は変えない）。`site` の判定依頼は本文 `{ body }`（Markdown、3000 文字まで）が必須で、`discord` では本文を送れません（400）。提出物は辞退・非承認・メンバーの無効化・タスクの削除で消え、取り下げ・承認の取り消しでは残ります。詳細の `submission` は自分の外れていない進捗の提出物（なければ `null`）です。
 - 募集中かどうかは、一覧・詳細も参加の API も、運営の参加者の API（`closedReasons`）も `closedReasonsOf`（`apps/api/src/tasks/recruitment.ts`）で決めます。参加の SQL の条件（`participation.ts`）と食い違わないことは `apps/api/test/member-tasks.test.ts` で確かめています。片方を変えたら、もう片方も合わせます。
 - 募集終了・締め切り・満員で止まるのは新しい参加だけです。参加済みの人の判定依頼・取り下げ・辞退は続けられます。
 - 判定依頼が成功すると（取り下げてから依頼し直したときも）、運営向けの Discord チャンネルに通知を送ります（「Discord 通知の設定」）。ただし同じ人・同じタスクでは 10 分に 1 回までです（運営が非承認にした・承認を取り消したあとの出し直しは、10 分以内でも送ります）。409 で状態が変わらなかったときは送りません。

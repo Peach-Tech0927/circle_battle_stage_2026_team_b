@@ -124,7 +124,8 @@ export const adminTaskRoutes = new Hono<AppEnv>()
     }
   })
 
-  // タスクの削除。台帳に 1 行でも記録があれば消さない（取り消し済みで合計 0 点でも同じ）
+  // タスクの削除。台帳に 1 行でも記録があれば消さない（取り消し済みで合計 0 点でも同じ）。
+  // 提出物（#75）は、進捗の削除で一緒に消える（submissions.progress_id の ON DELETE CASCADE）
   .delete("/:taskId", async (c) => {
     const taskId = c.req.param("taskId");
     const db = drizzle(c.env.DB);

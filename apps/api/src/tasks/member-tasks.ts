@@ -26,6 +26,7 @@ const memberTaskColumns = {
   capacity: tasks.capacity,
   closesAt: tasks.closesAt,
   type: tasks.type,
+  submissionMethod: tasks.submissionMethod,
 };
 
 /**

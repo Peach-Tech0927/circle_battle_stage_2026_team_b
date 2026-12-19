@@ -494,7 +494,13 @@ describe("GET /api/admin/submissions（承認待ちの一覧）", () => {
         name: "アリス",
         avatarUrl: "https://example.com/a.png",
       },
-      task: { id: task.id, title: "写真を撮る", type: "growth", rewardPoints: 25 },
+      task: {
+        id: task.id,
+        title: "写真を撮る",
+        type: "growth",
+        rewardPoints: 25,
+        submissionMethod: "discord",
+      },
       joinedAt: "2026-12-01T00:00:00.000Z",
       submittedAt: "2026-12-10T00:00:00.000Z",
     });
@@ -546,6 +552,7 @@ describe("GET /api/admin/tasks/:taskId/participants（タスクの参加者）",
       title: "紹介文を書く",
       type: "growth",
       rewardPoints: 40,
+      submissionMethod: "discord",
       status: "open",
       closedReasons: [],
     });
@@ -558,6 +565,7 @@ describe("GET /api/admin/tasks/:taskId/participants（タスクの参加者）",
       user: { id: a!.user.id, githubUsername: a!.user.githubUsername },
       joinedAt: "2026-12-01T00:00:00.000Z",
       grant: null,
+      hasSubmission: false,
     });
     expect(body.participants[1]?.grant).toBeNull();
     expect(body.participants[2]?.grant).toEqual({

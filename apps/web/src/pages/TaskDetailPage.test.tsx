@@ -614,3 +614,198 @@ describe("運営に取り消された参加の知らせ（#65）", () => {
     expect(screen.queryByText("運営がこの参加を取り消しました")).toBeNull();
   });
 });
+
+describe("サイトで提出するタスク（#75）", () => {
+  const siteTask = (overrides: Partial<MemberTaskDetail> = {}) =>
+    taskDetail({ type: "growth", submissionMethod: "site", ...overrides });
+  const saved = (body: string, revision = 1) => ({
+    body,
+    revision,
+    createdAt: "2026-12-03T00:00:00.000Z",
+    updatedAt: "2026-12-03T00:00:00.000Z",
+  });
+  const field = () => screen.getByRole("textbox", { name: /提出する内容/ });
+  /** 送った本文（JSON）。送った順に */
+  const bodiesOf = (fetchMock: ReturnType<typeof mockApiInOrder>, method: string) =>
+    fetchMock.mock.calls
+      .filter(
+        ([input, init]) =>
+          String(input).endsWith("/participation/submission") && init?.method === method,
+      )
+      .map(([, init]) => JSON.parse(String(init?.body)));
+
+  test("タスクの情報に「提出のしかた」を出す（成長タスクだけ）", async () => {
+    await openWith(siteTask());
+    expect(document.body.textContent).toContain("提出のしかたサイトで提出");
+  });
+
+  test("Discord で提出する成長タスクは「Discord で提出」と出し、入力欄は出さない", async () => {
+    await openWith(taskDetail({ type: "growth", myProgress: inProgress }));
+    expect(document.body.textContent).toContain("提出のしかたDiscord で提出");
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  test("貢献タスクには「提出のしかた」を出さない", async () => {
+    await openWith(taskDetail());
+    expect(document.body.textContent).not.toContain("提出のしかた");
+  });
+
+  test("参加中: 入力欄・使える書式・残りの文字数を出し、残っている内容を初期値にする", async () => {
+    await openWith(siteTask({ myProgress: inProgress, submission: saved("前に書いた内容") }));
+    expect(field()).toHaveProperty("value", "前に書いた内容");
+    const described = describedText(field());
+    expect(described).toContain("使える書式");
+    expect(described).toContain(`残り${3000 - "前に書いた内容".length}文字`);
+    expect(button("判定をお願いする")).not.toBeNull();
+    expect(button("辞退する")).not.toBeNull();
+  });
+
+  test("空のまま「判定をお願いする」を押すと、送らずに入力欄にエラーを付けてフォーカスを移す。直し始めたら消す", async () => {
+    const fetchMock = await openWith(siteTask({ myProgress: inProgress }));
+    await userEvent.click(button("判定をお願いする")!);
+    expect(screen.getByText("＊提出する内容を入力してください")).toBeTruthy();
+    expect(field().getAttribute("aria-invalid")).toBe("true");
+    expect(document.activeElement).toBe(field());
+    expect(callsOf(fetchMock)).toEqual([`GET /api/tasks/${T1}`]);
+    await userEvent.type(field(), "a");
+    expect(screen.queryByText("＊提出する内容を入力してください")).toBeNull();
+  });
+
+  test("書いて「判定をお願いする」を押すと、整えた内容を送って読み直す", async () => {
+    const fetchMock = await openWith(siteTask({ myProgress: inProgress }), {
+      [`POST /api/tasks/${T1}/participation/submission`]: [
+        () => Response.json(myProgress("submitted")),
+      ],
+      [`GET /api/tasks/${T1}`]: [
+        ok(siteTask({ myProgress: myProgress("submitted"), submission: saved("# 成果") })),
+      ],
+    });
+    await userEvent.type(field(), "  # 成果  ");
+    await userEvent.click(button("判定をお願いする")!);
+    await findResult("判定をお願いしました");
+    expect(bodiesOf(fetchMock, "POST")).toEqual([{ body: "# 成果" }]);
+    expect(await screen.findByRole("heading", { level: 3, name: "成果" })).toBeTruthy();
+  });
+
+  test("承認待ち: 提出した内容を Markdown で出し、「内容を直す」「判定の依頼を取り下げる」「辞退する」を出す", async () => {
+    await openWith(
+      siteTask({ myProgress: myProgress("submitted"), submission: saved("- **やった**") }),
+    );
+    const card = myCard();
+    expect(card.textContent).toContain("運営の確認を待っています。");
+    expect(within(card).getByRole("heading", { level: 3, name: "提出した内容" })).toBeTruthy();
+    expect(within(card).getByText("やった").tagName).toBe("STRONG");
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(button("内容を直す")).not.toBeNull();
+    expect(button("判定の依頼を取り下げる")).not.toBeNull();
+    expect(button("辞退する")).not.toBeNull();
+  });
+
+  test("「内容を直す」で入力欄に今の内容を出してフォーカスを移し、「やめる」で戻ると「内容を直す」にフォーカスを戻す", async () => {
+    await openWith(siteTask({ myProgress: myProgress("submitted"), submission: saved("最初") }));
+    await userEvent.click(button("内容を直す")!);
+    expect(field()).toHaveProperty("value", "最初");
+    expect(document.activeElement).toBe(field());
+    expect(button("直した内容を保存する")).not.toBeNull();
+    expect(button("判定の依頼を取り下げる")).toBeNull();
+    expect(button("辞退する")).toBeNull();
+
+    await userEvent.type(field(), "（書きかけ）");
+    await userEvent.click(button("やめる")!);
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(document.activeElement).toBe(button("内容を直す"));
+    // やめたら書きかけは捨て、もう一度開くと今の内容から始める
+    await userEvent.click(button("内容を直す")!);
+    expect(field()).toHaveProperty("value", "最初");
+  });
+
+  test("直した内容を保存すると PUT で送り、結果を出して読み直す", async () => {
+    const fetchMock = await openWith(
+      siteTask({ myProgress: myProgress("submitted"), submission: saved("最初") }),
+      {
+        [`PUT /api/tasks/${T1}/participation/submission`]: [
+          () => Response.json(saved("直した", 2)),
+        ],
+        [`GET /api/tasks/${T1}`]: [
+          ok(siteTask({ myProgress: myProgress("submitted"), submission: saved("直した", 2) })),
+        ],
+      },
+    );
+    await userEvent.click(button("内容を直す")!);
+    await userEvent.clear(field());
+    await userEvent.type(field(), "直した");
+    await userEvent.click(button("直した内容を保存する")!);
+    await findResult("提出した内容を直しました");
+    expect(bodiesOf(fetchMock, "PUT")).toEqual([{ body: "直した" }]);
+    expect(await within(myCard()).findByText("直した")).toBeTruthy();
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  test("直している途中に運営が承認していたら（409）、理由を出して最新の状態を出す", async () => {
+    await openWith(siteTask({ myProgress: myProgress("submitted"), submission: saved("最初") }), {
+      [`PUT /api/tasks/${T1}/participation/submission`]: [fail("invalid_transition", 409)],
+      [`GET /api/tasks/${T1}`]: [
+        ok(siteTask({ myProgress: myProgress("completed"), submission: saved("最初") })),
+      ],
+    });
+    await userEvent.click(button("内容を直す")!);
+    await userEvent.type(field(), "追記");
+    await userEvent.click(button("直した内容を保存する")!);
+    await findResult("提出した内容を直せませんでした");
+    expect(
+      await within(myCard()).findByText("運営に承認されました。お疲れさまでした。"),
+    ).toBeTruthy();
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  test("完了: 承認されたことと、提出した内容を出す", async () => {
+    await openWith(siteTask({ myProgress: myProgress("completed"), submission: saved("成果") }));
+    const card = myCard();
+    expect(card.textContent).toContain("運営に承認されました。お疲れさまでした。");
+    expect(within(card).getByText("成果")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /内容を直す|辞退する/ })).toBeNull();
+  });
+
+  test("辞退の確認に「提出した内容は消えます」を添える（提出物があるとき）", async () => {
+    await openWith(siteTask({ myProgress: myProgress("submitted"), submission: saved("成果") }));
+    await userEvent.click(button("辞退する")!);
+    expect(screen.getByRole("group", { name: "このタスクを辞退しますか？" }).textContent).toContain(
+      "提出した内容は消えます。",
+    );
+  });
+
+  test("提出物がない参加中の辞退の確認には、消える旨を出さない", async () => {
+    await openWith(siteTask({ myProgress: inProgress }));
+    await userEvent.click(button("辞退する")!);
+    expect(
+      screen.getByRole("group", { name: "このタスクを辞退しますか？" }).textContent,
+    ).not.toContain("提出した内容は消えます。");
+  });
+
+  test("参加したら、サイトで書いて出すことを案内する", async () => {
+    await openWith(siteTask(), {
+      [`POST /api/tasks/${T1}/participation`]: [() => Response.json(inProgress, { status: 201 })],
+      [`GET /api/tasks/${T1}`]: [ok(siteTask({ myProgress: inProgress }))],
+    });
+    await userEvent.click(button("挑戦する")!);
+    const result = await findResult("挑戦を始めました");
+    expect(describedText(result)).toBe(
+      "取り組んだ成果を書いたら、「判定をお願いする」を押してください。",
+    );
+  });
+});
+
+test("Discord で提出するタスクの判定の依頼は、本文 {} で送る", async () => {
+  const fetchMock = await openWith(taskDetail({ myProgress: inProgress }), {
+    [`POST /api/tasks/${T1}/participation/submission`]: [
+      () => Response.json(myProgress("submitted")),
+    ],
+    [`GET /api/tasks/${T1}`]: [ok(taskDetail({ myProgress: myProgress("submitted") }))],
+  });
+  await userEvent.click(button("判定をお願いする")!);
+  await findResult("判定をお願いしました");
+  const [, init] = fetchMock.mock.calls.find(([input]) =>
+    String(input).endsWith("/participation/submission"),
+  )!;
+  expect(JSON.parse(String(init?.body))).toEqual({});
+});

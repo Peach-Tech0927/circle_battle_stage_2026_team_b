@@ -11,7 +11,13 @@ import {
 // 運営の承認まわりの応答の形
 
 const user = { id: "u1", githubUsername: "momo", name: null, avatarUrl: null };
-const task = { id: "t1", title: "部室の掃除", type: "growth", rewardPoints: 10 } as const;
+const task = {
+  id: "t1",
+  title: "部室の掃除",
+  type: "growth",
+  rewardPoints: 10,
+  submissionMethod: "discord",
+} as const;
 const entry = {
   id: "e1",
   userId: "u1",
@@ -56,6 +62,7 @@ describe("adminParticipantsResponseSchema", () => {
     joinedAt: "2026-12-18T00:00:00.000Z",
     updatedAt: "2026-12-19T00:00:00.000Z",
     grant: { entryId: "e1", points: 10, createdAt: "2026-12-19T00:00:00.000Z" },
+    hasSubmission: false,
   };
   const parse = (override: Record<string, unknown>) =>
     adminParticipantsResponseSchema.safeParse({

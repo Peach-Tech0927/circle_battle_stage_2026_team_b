@@ -14,6 +14,7 @@ import {
   POINT_ENTRY_REASONS,
   PROGRESS_RELEASED_REASONS,
   PROGRESS_STATUSES,
+  SUBMISSION_METHODS,
   TASK_STATUSES,
   TASK_TYPES,
 } from "@app/shared";
@@ -90,6 +91,13 @@ export const tasks = sqliteTable(
      * 既定値の contribution は、種類を足す前からある行のため。作成 API は必ず type を指定する
      */
     type: text("type", { enum: TASK_TYPES }).notNull().default("contribution"),
+    /**
+     * 提出と判定の方式（#75）。作成後は変えない。成長タスクだけが discord 以外を持てる。
+     * 既定値の discord は、方式を足す前からある行のため。ADD COLUMN で足した（0011）ので、最後の列に置く
+     */
+    submissionMethod: text("submission_method", { enum: SUBMISSION_METHODS })
+      .notNull()
+      .default("discord"),
   },
   (table) => [
     check("tasks_title_length", sql`length(${table.title}) between 1 and 50`),
@@ -104,6 +112,15 @@ export const tasks = sqliteTable(
       sql`${table.capacity} is null or (typeof(${table.capacity}) = 'integer' and ${table.capacity} between 1 and 500)`,
     ),
     check("tasks_type_values", sql`${table.type} in (${sqlStringList(TASK_TYPES)})`),
+    // quiz は作成 API がまだ受け付けないが、CHECK には先に入れておく（あとから CHECK を変えると tasks の作り直しになるため）
+    check(
+      "tasks_submission_method_values",
+      sql`${table.submissionMethod} in (${sqlStringList(SUBMISSION_METHODS)})`,
+    ),
+    check(
+      "tasks_submission_method_growth",
+      sql`${table.type} = 'growth' or ${table.submissionMethod} = 'discord'`,
+    ),
     // 成長タスクは常時解放なので、定員と締め切りを持たせない
     check(
       "tasks_growth_unlimited",
@@ -182,6 +199,35 @@ export const progress = sqliteTable(
     check(
       "progress_released_reason",
       sql`(${table.status} = 'released' and ${table.releasedReason} is not null and ${table.releasedReason} in (${sqlStringList(PROGRESS_RELEASED_REASONS)})) or (${table.status} != 'released' and ${table.releasedReason} is null)`,
+    ),
+  ],
+);
+
+/**
+ * サイトで提出した内容（#75）。参加（progress）1 行につき多くても 1 つ。
+ * 本人の取り下げ・承認・承認の取り消しでは残し、辞退・非承認・無効化で外すときは同じ batch で消す。
+ * タスクの削除で進捗が消えたら、一緒に消える（cascade）
+ */
+export const submissions = sqliteTable(
+  "submissions",
+  {
+    progressId: text("progress_id")
+      .primaryKey()
+      .references(() => progress.id, { onDelete: "cascade" }),
+    /** Markdown のテキスト。上限の 3000 は @app/shared の SUBMISSION_BODY_MAX と同じ */
+    body: text("body").notNull(),
+    /** 内容を書くたびに 1 増やす版。運営の承認で「見ていた版」と比べる */
+    revision: integer("revision").notNull().default(1),
+    /** 最初に出した日時（ISO 8601, UTC、ミリ秒付き）。出し直しでも変えない */
+    createdAt: text("created_at").notNull(),
+    /** 最後に内容を書いた日時 */
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    check("submissions_body_length", sql`length(${table.body}) between 1 and 3000`),
+    check(
+      "submissions_revision_positive",
+      sql`typeof(${table.revision}) = 'integer' and ${table.revision} >= 1`,
     ),
   ],
 );
@@ -337,5 +383,6 @@ export const notificationReads = sqliteTable(
 export type UserRow = typeof users.$inferSelect;
 export type TaskRow = typeof tasks.$inferSelect;
 export type ProgressRow = typeof progress.$inferSelect;
+export type SubmissionRow = typeof submissions.$inferSelect;
 export type PointEntryRow = typeof pointEntries.$inferSelect;
 export type NotificationRow = typeof notifications.$inferSelect;

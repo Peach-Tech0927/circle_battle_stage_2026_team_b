@@ -1,7 +1,10 @@
 import {
+  CREATABLE_SUBMISSION_METHODS,
   CREATABLE_TASK_TYPES,
+  type CreatableSubmissionMethod,
   type CreatableTaskType,
   type CreateTaskInput,
+  SUBMISSION_METHOD_LABELS,
   TASK_DESCRIPTION_MAX,
   TASK_TITLE_MAX,
   TASK_TYPE_LABELS,
@@ -42,6 +45,8 @@ const fieldNames = new Set<string>(
 type FormValues = {
   /** 種類。空から始め、選ばずに投稿すると必須のエラーを出す */
   type: CreatableTaskType | "";
+  /** 提出のしかた（#75）。成長タスクのときだけ欄を出す。ほかの種類では、選んでいた値に関係なく discord を送る */
+  submissionMethod: CreatableSubmissionMethod;
   title: string;
   description: string;
   rewardPoints: string;
@@ -56,6 +61,7 @@ type FormValues = {
 
 const emptyValues: FormValues = {
   type: "",
+  submissionMethod: "discord",
   title: "",
   description: "",
   rewardPoints: "",
@@ -76,8 +82,9 @@ function fieldOf(name: keyof FormValues): FieldName {
 
 /** 一緒に扱う入力欄のまとまり。「あり / なし」とその入力欄は、片方だけを空に戻さない */
 const fieldGroups: (keyof FormValues)[][] = [
-  // 種類が変わっても定員・締め切りの入力は隠すだけで消さないので、別のまとまりにする
-  ["type"],
+  // 種類が変わっても定員・締め切りの入力は隠すだけで消さないので、別のまとまりにする。
+  // 提出のしかたは種類と一緒に空に戻す（種類が空に戻ったあとに、隠れた方式だけが残らないように）
+  ["type", "submissionMethod"],
   ["title"],
   ["description"],
   ["rewardPoints"],
@@ -110,6 +117,7 @@ type TaskSubmit = Submit<FieldName, { title: string; taskId: string }>;
 /** 画面での項目の並び順。エラーの要約もこの順に並べる */
 const fieldOrder: FieldName[] = [
   "type",
+  "submissionMethod",
   "title",
   "rewardPoints",
   "closesAt",
@@ -158,6 +166,8 @@ function toInput(values: FormValues): Record<keyof CreateTaskInput, unknown> {
   return {
     // 未選択は undefined にして、スキーマの必須のエラーにする
     type: values.type === "" ? undefined : values.type,
+    // 種類を成長タスクから変えたときに、隠れた方式の選択が残っていても送らない
+    submissionMethod: values.type === "growth" ? values.submissionMethod : "discord",
     title: values.title,
     description: values.description,
     rewardPoints: toInteger(values.rewardPoints),
@@ -261,6 +271,58 @@ function TypeField({
   );
 }
 
+const submissionMethodOptions = CREATABLE_SUBMISSION_METHODS.map((value) => ({
+  value,
+  label: SUBMISSION_METHOD_LABELS[value],
+}));
+
+/** 選んだ提出のしかたの説明 */
+const submissionMethodHints: Record<CreatableSubmissionMethod, string> = {
+  discord: "メンバーは成果を Discord で提出し、「判定をお願いする」を押します。",
+  site: "メンバーはこのサイトで、提出する内容（Markdown のテキスト）を書いて送ります。",
+};
+
+/** 提出のしかたを選ぶ枠（#75）。成長タスクのときだけ出す。作成後は変えられないことを添える */
+function SubmissionMethodField({
+  id,
+  value,
+  error,
+  onSelect,
+}: {
+  id: string;
+  value: CreatableSubmissionMethod;
+  error?: string;
+  onSelect: (value: CreatableSubmissionMethod) => void;
+}) {
+  return (
+    <fieldset
+      className="flex w-full flex-col gap-2"
+      aria-describedby={describedBy(id, true, error)["aria-describedby"]}
+    >
+      <legend className="font-bold text-ink">
+        提出のしかた
+        <RequirementMark required />
+      </legend>
+      <RadioOptions
+        name={`${id}-method`}
+        firstId={id}
+        options={submissionMethodOptions}
+        selected={value}
+        onSelect={onSelect}
+        invalid={Boolean(error)}
+      />
+      <p id={`${id}-hint`} className="text-sm text-ink-muted">
+        {submissionMethodHints[value]}作成後は変えられません。
+      </p>
+      {error && (
+        <p id={`${id}-error`} className="text-sm font-bold text-red-700">
+          ＊{error}
+        </p>
+      )}
+    </fieldset>
+  );
+}
+
 /** 「なし / あり」を選び、「あり」のときだけ入力欄を出す枠 */
 function OptionalField({
   id,
@@ -341,8 +403,13 @@ export function AdminTaskNewPage() {
 
   function selectType(type: CreatableTaskType) {
     update("type", type);
-    // 隠れる・現れる定員と締め切りの欄に、前のエラーを残さない
-    setErrors((prev) => ({ ...prev, capacity: undefined, closesAt: undefined }));
+    // 隠れる・現れる定員と締め切り・提出のしかたの欄に、前のエラーを残さない
+    setErrors((prev) => ({
+      ...prev,
+      capacity: undefined,
+      closesAt: undefined,
+      submissionMethod: undefined,
+    }));
   }
 
   function leave() {
@@ -498,6 +565,15 @@ export function AdminTaskNewPage() {
       >
         {/* 種類によって出す欄が変わるので、いちばん上に置く */}
         <TypeField id={f("type")} value={values.type} error={errors.type} onSelect={selectType} />
+
+        {values.type === "growth" && (
+          <SubmissionMethodField
+            id={f("submissionMethod")}
+            value={values.submissionMethod}
+            error={errors.submissionMethod}
+            onSelect={(method) => update("submissionMethod", method)}
+          />
+        )}
 
         <Field
           id={f("title")}

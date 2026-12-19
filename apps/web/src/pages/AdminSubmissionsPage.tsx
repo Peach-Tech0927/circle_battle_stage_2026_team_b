@@ -25,6 +25,7 @@ import {
 } from "./adminApproval";
 
 // 運営の承認画面（/admin/submissions）。承認待ちの一覧から承認・非承認し、最近の承認を取り消せる。
+// サイトで提出するタスク（#75）の行は、内容を読んでから判定するため、ボタンの代わりに提出物の詳細の画面へのリンクを出す。
 
 type Lists = {
   submissions: AdminSubmission[];
@@ -82,7 +83,7 @@ export function AdminSubmissionsPage() {
     <>
       <PageTitle title="承認待ち">
         メンバーから判定の依頼が届いた参加の一覧です。Discord
-        で提出物を確認してから、承認か非承認を選びます。
+        で提出物を確認してから、承認か非承認を選びます。サイトで提出された分は「提出物を見る」から判定します。
       </PageTitle>
 
       <ActionResult result={result} />
@@ -151,6 +152,7 @@ type RowProps<T> = {
 
 function SubmissionRow({ item, mine, actions }: RowProps<AdminSubmission>) {
   const label = `${displayName(item.user)} さんの「${item.task.title}」`;
+  const site = item.task.submissionMethod === "site";
   return (
     <li className="flex flex-col gap-3 rounded-2xl bg-sand-50 p-4">
       <UserLink user={item.user} />
@@ -168,11 +170,20 @@ function SubmissionRow({ item, mine, actions }: RowProps<AdminSubmission>) {
         <dt className="font-bold text-ink-muted">依頼の日時</dt>
         <dd>{formatDateTime(item.submittedAt)}</dd>
       </dl>
+      {/* 自分の分の提出物も読める（承認はできない） */}
+      {site && (
+        <p>
+          <TextLink to={`/admin/submissions/${encodeURIComponent(item.progressId)}`}>
+            提出物を見る
+            <span className="sr-only">（{label}）</span>
+          </TextLink>
+        </p>
+      )}
       {mine ? (
         <p className="text-sm text-ink-muted">
           自分の分は承認できません。ほかの運営に依頼してください。
         </p>
-      ) : (
+      ) : site ? null : (
         <>
           <div className="flex flex-wrap gap-4">
             <ActionButton

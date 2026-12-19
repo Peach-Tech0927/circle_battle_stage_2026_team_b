@@ -2,10 +2,21 @@ import {
   type AdminRelease,
   type MemberTask,
   type MemberTaskDetail,
+  SUBMISSION_BODY_MAX,
+  SUBMISSION_METHOD_LABELS,
   TASK_TYPE_LABELS,
   memberTaskDetailSchema,
+  submissionBodySchema,
 } from "@app/shared";
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { useParams } from "react-router";
 import { client, failureOf, type LoadFailure, RATE_LIMITED_MESSAGE, responseError } from "../api";
 import { useMe } from "../auth";
@@ -14,10 +25,14 @@ import { Badge } from "../components/Badge";
 import { Button, ButtonLink } from "../components/Button";
 import { Card } from "../components/Card";
 import { ConfirmAction } from "../components/ConfirmAction";
+import { Field, describedBy } from "../components/FormField";
+import { borderFor, inputClass } from "../components/formStyles";
 import { LoadError, Loading } from "../components/LoadState";
+import { Markdown } from "../components/Markdown";
 import { Notice } from "../components/Notice";
 import { PageTitle } from "../components/PageTitle";
 import { Points } from "../components/Points";
+import { RemainingCount } from "../components/RemainingCount";
 import { TextLink } from "../components/TextLink";
 import { formatMonthDay } from "../format";
 import { isId } from "../ids";
@@ -36,6 +51,7 @@ import {
 // タスク詳細（/tasks/:taskId）。説明・募集の状態と、自分の状態に応じた操作のボタンを出す。
 // 作成者は出さない（作成するのは運営だけなので、誰が運営か分かってしまう。#28 の 6 節）。
 // 運営も同じ画面からメンバーとして参加できる。
+// サイトで提出するタスク（#75）では、「あなたの状態」に提出する内容の入力欄と、提出した内容（Markdown）を出す。
 
 type Load =
   | { state: "loading" }
@@ -43,7 +59,7 @@ type Load =
   | { state: "error"; reason: LoadFailure }
   | { state: "ready"; task: MemberTaskDetail };
 
-type Action = "join" | "submit" | "withdraw" | "leave";
+type Action = "join" | "submit" | "withdraw" | "leave" | "edit";
 
 /** 操作ごとの、結果の見出しと、成功したときに出す文。name は開発者ツールに残すログ用 */
 const actionTexts: Record<Action, { name: string; done: string; failed: string; detail?: string }> =
@@ -66,10 +82,23 @@ const actionTexts: Record<Action, { name: string; done: string; failed: string; 
       failed: "判定の依頼を取り下げられませんでした",
     },
     leave: { name: "辞退", done: "辞退しました", failed: "辞退できませんでした" },
+    edit: {
+      name: "内容の修正",
+      done: "提出した内容を直しました",
+      failed: "提出した内容を直せませんでした",
+      detail: "運営の確認をお待ちください。",
+    },
   };
 
-/** 操作の API を呼ぶ。参加・辞退は /participation、判定依頼・取り下げは /participation/submission */
-function callAction(action: Action, taskId: string) {
+/** サイトで提出するタスクに参加したときの案内（参加の結果の本文） */
+const SITE_JOIN_DETAIL = "取り組んだ成果を書いたら、「判定をお願いする」を押してください。";
+
+/**
+ * 操作の API を呼ぶ。参加・辞退は /participation、判定依頼・取り下げ・内容の修正は /participation/submission。
+ * body はサイトで提出するタスクの、提出する内容（判定依頼と修正）。判定依頼の本文は任意だが、
+ * RPC（hc）の型の上では json が要るので、Discord で提出するタスクでは {} を送る（API は本文なしと同じに扱う）
+ */
+function callAction(action: Action, taskId: string, body: string | undefined) {
   const participation = client.api.tasks[":taskId"].participation;
   const param = { param: { taskId } };
   switch (action) {
@@ -78,10 +107,68 @@ function callAction(action: Action, taskId: string) {
     case "leave":
       return participation.$delete(param);
     case "submit":
-      return participation.submission.$post(param);
+      return participation.submission.$post({ ...param, json: body === undefined ? {} : { body } });
+    case "edit":
+      return participation.submission.$put({ ...param, json: { body: body ?? "" } });
     case "withdraw":
       return participation.submission.$delete(param);
   }
+}
+
+/** 使える書式の説明。remark-gfm を入れていないので、表・打ち消し線・チェックリストは使えない */
+const FORMAT_HINT =
+  "Markdown で書けます。使える書式: 見出し（#）、箇条書き（- か 1.）、強調（**太字**）、引用（>）、コード（`）、区切りの線（---）、リンク（[文字](https://…)）。表と画像は使えません。";
+
+/** 提出する内容の入力欄。サイトで提出するタスクの、参加中と、承認待ちで直しているときに出す */
+function SubmissionField({
+  id,
+  value,
+  error,
+  readOnly,
+  inputRef,
+  onChange,
+}: {
+  id: string;
+  value: string;
+  error?: string;
+  readOnly: boolean;
+  inputRef: RefObject<HTMLTextAreaElement | null>;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <Field
+      id={id}
+      label="提出する内容"
+      required
+      hint={FORMAT_HINT}
+      error={error}
+      count={<RemainingCount id={id} value={value} max={SUBMISSION_BODY_MAX} />}
+    >
+      <textarea
+        id={id}
+        ref={inputRef}
+        rows={8}
+        value={value}
+        // 送信中は readOnly にする（disabled にするとフォーカスが外れる）
+        readOnly={readOnly}
+        onChange={(e) => onChange(e.target.value)}
+        className={`${inputClass} ${borderFor(error)}`}
+        {...describedBy(id, true, error, true)}
+      />
+    </Field>
+  );
+}
+
+/** 提出した内容。カード（h2）の中の小見出しの下に、Markdown として出す */
+function SubmittedContent({ body }: { body: string }) {
+  return (
+    <div className="flex w-full flex-col gap-2">
+      <h3 className="font-bold text-ink">提出した内容</h3>
+      <div className="w-full rounded-2xl bg-sand-50 px-4 py-3">
+        <Markdown>{body}</Markdown>
+      </div>
+    </div>
+  );
 }
 
 /** 詳細の項目 1 つ。小さな札の中に、項目名と値を縦に置く */
@@ -112,6 +199,10 @@ function TaskFacts({ task }: { task: MemberTask }) {
   return (
     <dl className="grid w-full grid-cols-2 gap-2 sm:grid-cols-3">
       <Fact label="種類">{TASK_TYPE_LABELS[task.type]}</Fact>
+      {/* 提出のしかたを選べるのは成長タスクだけなので、成長タスクにだけ出す */}
+      {task.type === "growth" && (
+        <Fact label="提出のしかた">{SUBMISSION_METHOD_LABELS[task.submissionMethod]}</Fact>
+      )}
       <Fact label="ポイント">
         <span className="font-num text-xl font-semibold">
           <Points value={task.rewardPoints} />
@@ -227,6 +318,26 @@ function TaskDetail({ taskId }: { taskId: string }) {
   const [result, setResult] = useState<ActionResultValue | null>(null);
   /** 辞退の確認を出しているか。出しているときは、開いたボタン（やめたらフォーカスを戻す先）を持つ */
   const [confirmingLeave, setConfirmingLeave] = useState<{ opener: HTMLElement } | null>(null);
+  // ---- サイトで提出するタスク（#75）の入力欄 ----
+  const fieldId = useId();
+  /** 入力欄の中身。null なら、サーバーにある提出物（なければ空）をそのまま出す（取り下げたあとの初期値にもなる） */
+  const [draft, setDraft] = useState<string | null>(null);
+  /** 入力欄のエラー（空・長すぎなど）。送る前に API と同じスキーマで確かめる */
+  const [fieldError, setFieldError] = useState<string | undefined>(undefined);
+  /** 承認待ちで「内容を直す」を押し、入力欄を出しているか */
+  const [editing, setEditing] = useState(false);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const editButtonRef = useRef<HTMLButtonElement>(null);
+  /**
+   * 「内容を直す」「やめる」を押すと、押したボタンが消える。描画のあとに、移す先（入力欄か「内容を直す」）へフォーカスを移す
+   */
+  const focusAfterToggle = useRef<"field" | "editButton" | null>(null);
+  useEffect(() => {
+    const target = focusAfterToggle.current;
+    focusAfterToggle.current = null;
+    if (target === "field") inputRef.current?.focus();
+    if (target === "editButton") editButtonRef.current?.focus();
+  }, [editing]);
   /**
    * 詳細の読み込みの世代番号。読み込みを始めるたびに増やし、最後に始めた読み込みの結果だけを表示に使う。
    * 遅れて届いた古い応答で、新しい状態を上書きしないため
@@ -277,6 +388,19 @@ function TaskDetail({ taskId }: { taskId: string }) {
     // 辞退の確認を開いているあいだは、辞退の確定のほかは受け付けない
     if (confirmingLeave !== null && action !== "leave") return;
     const targetId = load.task.id;
+    const site = load.task.submissionMethod === "site";
+    // サイトで提出するタスクの判定依頼と修正は、提出する内容を送る。送る前に API と同じスキーマで確かめる
+    let body: string | undefined;
+    if (site && (action === "submit" || action === "edit")) {
+      const parsed = submissionBodySchema.safeParse(draft ?? load.task.submission?.body ?? "");
+      if (!parsed.success) {
+        setResult(null);
+        setFieldError(parsed.error.issues[0]?.message ?? "提出する内容を確認してください");
+        inputRef.current?.focus();
+        return;
+      }
+      body = parsed.data;
+    }
     runningRef.current = true;
     setRunning(action);
     setResult(null);
@@ -284,7 +408,7 @@ function TaskDetail({ taskId }: { taskId: string }) {
     const failed = texts.failed;
     try {
       const alive = aliveRef.current;
-      const res = await callAction(action, targetId);
+      const res = await callAction(action, targetId, body);
       // 応答を待つあいだに画面を離れていたら、何もしない
       if (!alive.current) return;
       // 辞退は応答が返るまで確認を開いたまま「送信中…」を出していたので、結果が出たら閉じる
@@ -295,8 +419,12 @@ function TaskDetail({ taskId }: { taskId: string }) {
         setResult({
           kind: "success",
           title: growthJoin ? "挑戦を始めました" : texts.done,
-          message: texts.detail,
+          message: action === "join" && site ? SITE_JOIN_DETAIL : texts.detail,
         });
+        // 送った内容はサーバーに入ったので、入力欄は読み直した提出物から出す
+        setDraft(null);
+        setEditing(false);
+        setFieldError(undefined);
         // 応答は自分の進捗だけなので、参加人数や募集の状態も含めて詳細を読み直す。
         // 読み直しが終わるまでは操作を受け付けない（古い表示のまま、もう一度押されないように）
         await reload();
@@ -304,7 +432,22 @@ function TaskDetail({ taskId }: { taskId: string }) {
       }
       // requireUser が返す 401 は、ルートの型に出てこないので、number に広げて見る
       const status: number = res.status;
+      // 提出する内容をサーバーが断った（送る前に確かめているので、ふつうは出ない）。入力欄に結び付けて出す
+      if (status === 400 && body !== undefined) {
+        const error: unknown = await res.json().catch(() => null);
+        const issue =
+          error && typeof error === "object" && "issues" in error && Array.isArray(error.issues)
+            ? (error.issues[0] as { message?: unknown } | undefined)
+            : undefined;
+        setFieldError(
+          typeof issue?.message === "string" ? issue.message : "提出する内容を確認してください",
+        );
+        inputRef.current?.focus();
+        return;
+      }
       if (status === 409) {
+        // 状態が変わっていた（運営が先に承認した など）ので、直している途中の表示はやめ、最新の状態に合わせる
+        setEditing(false);
         const body: ConflictBody = await res.json();
         setResult({
           kind: "error",
@@ -384,6 +527,128 @@ function TaskDetail({ taskId }: { taskId: string }) {
   const { task } = load;
   const my = task.myProgress;
   const busy = running !== null;
+  const site = task.submissionMethod === "site";
+  /** 入力欄に出す内容。直し始める前は、サーバーにある提出物（なければ空） */
+  const fieldValue = draft ?? task.submission?.body ?? "";
+
+  // 確認のあいだも残し（押せない状態にする）、やめたらここへフォーカスを戻す
+  const leaveButton = (
+    <Button
+      variant="text"
+      onClick={(e) => {
+        if (runningRef.current || confirmingLeave) return;
+        setResult(null);
+        setConfirmingLeave({ opener: e.currentTarget });
+      }}
+      aria-disabled={busy || confirmingLeave !== null}
+    >
+      辞退する
+    </Button>
+  );
+
+  const submissionField = (
+    <SubmissionField
+      id={fieldId}
+      value={fieldValue}
+      error={fieldError}
+      readOnly={busy}
+      inputRef={inputRef}
+      onChange={(value) => {
+        setDraft(value);
+        // 直し始めたら、エラーは消す
+        setFieldError(undefined);
+      }}
+    />
+  );
+
+  /**
+   * サイトで提出するタスクの「あなたの状態」の中身（#75）。
+   * 参加中は入力欄と「判定をお願いする」、承認待ちは提出した内容と「内容を直す」「判定の依頼を取り下げる」、
+   * 承認待ちで直しているときは入力欄と「直した内容を保存する」「やめる」、完了は提出した内容
+   */
+  // 部品（<SiteSubmissionStatus />）にすると描画のたびに別の部品として作り直され、入力欄のフォーカスが外れるので、関数として呼ぶ
+  function siteSubmissionStatus() {
+    if (my?.status === "in_progress") {
+      return (
+        <>
+          <p>取り組んだ成果を下の欄に書いて「判定をお願いする」を押すと、運営が確認します。</p>
+          {submissionField}
+          <div className="flex flex-wrap items-center gap-4">
+            <Button onClick={() => run("submit")} aria-disabled={busy || confirmingLeave !== null}>
+              {running === "submit" ? "送信中…" : "判定をお願いする"}
+            </Button>
+            {leaveButton}
+          </div>
+        </>
+      );
+    }
+    if (my?.status === "submitted" && editing) {
+      return (
+        <>
+          {submissionField}
+          <div className="flex flex-wrap items-center gap-4">
+            <Button onClick={() => run("edit")} aria-disabled={busy}>
+              {running === "edit" ? "送信中…" : "直した内容を保存する"}
+            </Button>
+            <Button
+              variant="text"
+              onClick={() => {
+                if (runningRef.current) return;
+                focusAfterToggle.current = "editButton";
+                setEditing(false);
+                setDraft(null);
+                setFieldError(undefined);
+              }}
+              aria-disabled={busy}
+            >
+              やめる
+            </Button>
+          </div>
+        </>
+      );
+    }
+    if (my?.status === "submitted") {
+      return (
+        <>
+          <p>運営の確認を待っています。</p>
+          {task.submission && <SubmittedContent body={task.submission.body} />}
+          <div className="flex flex-wrap items-center gap-4">
+            <Button
+              ref={editButtonRef}
+              variant="outline"
+              onClick={() => {
+                if (runningRef.current || confirmingLeave) return;
+                setResult(null);
+                focusAfterToggle.current = "field";
+                setDraft(task.submission?.body ?? "");
+                setEditing(true);
+              }}
+              aria-disabled={busy || confirmingLeave !== null}
+            >
+              内容を直す
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => run("withdraw")}
+              aria-disabled={busy || confirmingLeave !== null}
+            >
+              {running === "withdraw" ? "送信中…" : "判定の依頼を取り下げる"}
+            </Button>
+            {leaveButton}
+          </div>
+        </>
+      );
+    }
+    if (my?.status === "completed") {
+      return (
+        <>
+          <p>運営に承認されました。お疲れさまでした。</p>
+          {task.submission && <SubmittedContent body={task.submission.body} />}
+        </>
+      );
+    }
+    return null;
+  }
 
   return (
     <>
@@ -430,54 +695,55 @@ function TaskDetail({ taskId }: { taskId: string }) {
             <p>{cannotJoinMessage(task)}</p>
           ))}
 
-        {/* 判定の依頼の前（参加中）だけに出す。承認待ちでは、下の「運営の確認を待っています。」だけにする */}
-        {my?.status === "in_progress" && (
-          <p>
-            取り組んだ成果は Discord
-            で提出してください。提出したら「判定をお願いする」を押すと、運営が確認します。
-          </p>
-        )}
-        {my?.status === "submitted" && <p>運営の確認を待っています。</p>}
-        {my?.status === "completed" && <p>運営に承認されました。お疲れさまでした。</p>}
-
-        {(my?.status === "in_progress" || my?.status === "submitted") && (
-          <div className="flex flex-wrap items-center gap-4">
-            {my.status === "in_progress" ? (
-              <Button
-                onClick={() => run("submit")}
-                aria-disabled={busy || confirmingLeave !== null}
-              >
-                {running === "submit" ? "送信中…" : "判定をお願いする"}
-              </Button>
-            ) : (
-              <Button
-                variant="outline"
-                onClick={() => run("withdraw")}
-                aria-disabled={busy || confirmingLeave !== null}
-              >
-                {running === "withdraw" ? "送信中…" : "判定の依頼を取り下げる"}
-              </Button>
+        {site ? (
+          siteSubmissionStatus()
+        ) : (
+          <>
+            {/* 判定の依頼の前（参加中）だけに出す。承認待ちでは、下の「運営の確認を待っています。」だけにする */}
+            {my?.status === "in_progress" && (
+              <p>
+                取り組んだ成果は Discord
+                で提出してください。提出したら「判定をお願いする」を押すと、運営が確認します。
+              </p>
             )}
-            {/* 確認のあいだも残し（押せない状態にする）、やめたらここへフォーカスを戻す */}
-            <Button
-              variant="text"
-              onClick={(e) => {
-                if (runningRef.current || confirmingLeave) return;
-                setResult(null);
-                setConfirmingLeave({ opener: e.currentTarget });
-              }}
-              aria-disabled={busy || confirmingLeave !== null}
-            >
-              辞退する
-            </Button>
-          </div>
+            {my?.status === "submitted" && <p>運営の確認を待っています。</p>}
+            {my?.status === "completed" && <p>運営に承認されました。お疲れさまでした。</p>}
+
+            {(my?.status === "in_progress" || my?.status === "submitted") && (
+              <div className="flex flex-wrap items-center gap-4">
+                {my.status === "in_progress" ? (
+                  <Button
+                    onClick={() => run("submit")}
+                    aria-disabled={busy || confirmingLeave !== null}
+                  >
+                    {running === "submit" ? "送信中…" : "判定をお願いする"}
+                  </Button>
+                ) : (
+                  <Button
+                    variant="outline"
+                    onClick={() => run("withdraw")}
+                    aria-disabled={busy || confirmingLeave !== null}
+                  >
+                    {running === "withdraw" ? "送信中…" : "判定の依頼を取り下げる"}
+                  </Button>
+                )}
+                {leaveButton}
+              </div>
+            )}
+          </>
         )}
 
         {/* 辞退は戻せないので、もう一度確かめてから送る */}
         {confirmingLeave && (my?.status === "in_progress" || my?.status === "submitted") && (
           <ConfirmAction
             question="このタスクを辞退しますか？"
-            detail={<p>辞退すると参加から外れます。募集中であれば、あとから参加し直せます。</p>}
+            detail={
+              <p>
+                辞退すると参加から外れます。
+                {site && task.submission !== null && "提出した内容は消えます。"}
+                募集中であれば、あとから参加し直せます。
+              </p>
+            }
             confirmLabel="辞退を確定する"
             size="md"
             opener={confirmingLeave.opener}

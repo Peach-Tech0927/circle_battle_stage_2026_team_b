@@ -61,6 +61,33 @@ export const TASK_TYPE_LABELS: Record<TaskType, string> = {
   real: "リアルタスク",
 };
 
+/**
+ * 提出と判定の方式（#75）。discord は Discord で提出して運営が判定、site はサイトで本文を出して運営が判定、
+ * quiz はクイズに答えてサーバーが判定する。成長タスクだけが discord 以外を持てる（DB の CHECK tasks_submission_method_growth）。
+ * 作成後は変えない（type と同じ扱い）。増やすときはここを変更し、pnpm db:generate を実行する
+ */
+export const SUBMISSION_METHODS = ["discord", "site", "quiz"] as const;
+export const submissionMethodSchema = z.enum(SUBMISSION_METHODS);
+export type SubmissionMethod = z.infer<typeof submissionMethodSchema>;
+
+/**
+ * 作成画面・作成 API で選べる方式。quiz は問題の作成と採点ができてから（#75 の PR 3）足す。
+ * DB の CHECK には quiz を先に入れてある（あとから CHECK を変えると tasks の作り直しになるため）
+ */
+export const CREATABLE_SUBMISSION_METHODS = ["discord", "site"] as const;
+export const creatableSubmissionMethodSchema = z.enum(
+  CREATABLE_SUBMISSION_METHODS,
+  "提出のしかたは「Discord で提出」か「サイトで提出」を選んでください",
+);
+export type CreatableSubmissionMethod = z.infer<typeof creatableSubmissionMethodSchema>;
+
+/** 画面に出す方式の名前 */
+export const SUBMISSION_METHOD_LABELS: Record<SubmissionMethod, string> = {
+  discord: "Discord で提出",
+  site: "サイトで提出",
+  quiz: "クイズ",
+};
+
 /** 成長タスクに定員・締め切りを入れようとしたときの、項目ごとのエラー（zod の issue と同じ形） */
 export type GrowthLimitIssue = {
   code: "custom";
@@ -147,6 +174,8 @@ const taskBaseSchema = z.object({
   capacity: z.number().int().nullable(),
   closesAt: z.string().nullable(),
   type: taskTypeSchema,
+  /** 提出と判定の方式（#75）。成長タスクのほかは、いつも discord */
+  submissionMethod: submissionMethodSchema,
 });
 
 export const taskSchema = taskBaseSchema.extend({
@@ -204,12 +233,29 @@ export const adminReleaseSchema = z.object({
 export type AdminRelease = z.infer<typeof adminReleaseSchema>;
 
 /**
- * メンバー向けのタスクの詳細（GET /api/tasks/:taskId）の応答。一覧と共通の memberTaskSchema に adminRelease を足したもの。
+ * サイトで提出した内容（#75）。本人と運営にだけ返す。
+ * revision は内容を書くたびに 1 増える版で、運営の承認は「見ていた版」と比べる（日時ではなく整数なのは、同じミリ秒の 2 回の書き込みも見分けるため）
+ */
+export const submissionSchema = z.object({
+  /** Markdown のテキスト */
+  body: z.string(),
+  revision: z.number().int().min(1),
+  /** 最初に出した日時（ISO 8601, UTC、ミリ秒付き） */
+  createdAt: z.string(),
+  /** 最後に内容を書いた日時 */
+  updatedAt: z.string(),
+});
+export type Submission = z.infer<typeof submissionSchema>;
+
+/**
+ * メンバー向けのタスクの詳細（GET /api/tasks/:taskId）の応答。一覧と共通の memberTaskSchema に adminRelease と submission を足したもの。
  * adminRelease は「その人のそのタスクでの直近の参加が運営に外されたもので、外されてから 30 日以内」のときだけ入り、ほかは null。
- * 一覧（GET /api/tasks）には足さない（理由を返す場所を詳細だけにするため）
+ * submission は、ログイン中の本人の外れていない進捗の提出物（#75）。取り下げて参加中に戻っていても返す（入力欄の初期値に使う）。
+ * どちらも一覧（GET /api/tasks）には足さない（返す場所を詳細だけにするため）
  */
 export const memberTaskDetailSchema = memberTaskSchema.extend({
   adminRelease: adminReleaseSchema.nullable(),
+  submission: submissionSchema.nullable(),
 });
 export type MemberTaskDetail = z.infer<typeof memberTaskDetailSchema>;
 
@@ -408,11 +454,31 @@ const taskFieldsSchema = z.strictObject({
     .nullable(),
 });
 
-/** タスク作成APIで受け取るデータ。種類は作成時にだけ決める */
+/**
+ * タスク作成APIで受け取るデータ。種類と提出のしかた（submissionMethod）は作成時にだけ決める。
+ * 提出のしかたは省くと discord。成長タスクのほかで discord 以外を送ったら断る（DB の CHECK tasks_submission_method_growth と同じ決まり）
+ */
 export const createTaskSchema = taskFieldsSchema
-  .extend({ type: creatableTaskTypeSchema })
+  .extend({
+    type: creatableTaskTypeSchema,
+    submissionMethod: creatableSubmissionMethodSchema.default("discord"),
+  })
   .superRefine((value, ctx) => {
-    if (value.type !== "growth") return;
+    if (value.type !== "growth") {
+      // 選べない値（enum のエラーがすでに出ている）には、同じ項目へエラーを重ねない
+      const method: string = value.submissionMethod;
+      if (
+        method !== "discord" &&
+        (CREATABLE_SUBMISSION_METHODS as readonly string[]).includes(method)
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["submissionMethod"],
+          message: "提出のしかたを選べるのは成長タスクだけです",
+        });
+      }
+      return;
+    }
     for (const issue of growthLimitIssues(value)) ctx.addIssue(issue);
   });
 
@@ -429,6 +495,32 @@ export const updateTaskSchema = taskFieldsSchema
 /** スキーマからTypeScriptの型も作る */
 export type CreateTaskInput = z.infer<typeof createTaskSchema>;
 export type UpdateTaskInput = z.infer<typeof updateTaskSchema>;
+
+// ---- サイトで提出する内容（#75） ----
+
+/** 提出する内容の上限（文字数）。DB の CHECK submissions_body_length（length() between 1 and 3000）と同じ */
+export const SUBMISSION_BODY_MAX = 3000;
+
+/**
+ * 提出する内容（Markdown のテキスト）。文字数の数え方と、空白だけ・見えない文字だけ・使えない文字を断る決まりは、
+ * タスクの説明と同じ（taskText。改行とタブは使える）。画面の「残り◯文字」は taskTextLength で数える
+ */
+export const submissionBodySchema = taskText("提出する内容", SUBMISSION_BODY_MAX, true);
+
+/**
+ * POST /api/tasks/:taskId/participation/submission（判定をお願いする）の本文（任意）。
+ * Discord で提出するタスクは本文なし（か {}）、サイトで提出するタスクは body が必須。どちらかは API がタスクの方式を見て決める
+ */
+export const submitBodySchema = z.strictObject(
+  { body: submissionBodySchema.optional() },
+  "本文は { body } の形で指定してください",
+);
+
+/** PUT /api/tasks/:taskId/participation/submission（承認待ちのあいだに内容を直す）の本文 */
+export const editSubmissionBodySchema = z.strictObject(
+  { body: submissionBodySchema },
+  "本文は { body } の形で指定してください",
+);
 
 // ---- ポイントの台帳を読む API（ランキング・急上昇・タイムライン・マイページ・ユーザーのページ） ----
 
@@ -626,6 +718,8 @@ const adminTaskSummarySchema = z.object({
   type: taskTypeSchema,
   /** いまの配点。承認するとこの点数が付く */
   rewardPoints: z.number().int(),
+  /** 提出と判定の方式（#75）。site なら、承認は提出物の詳細の画面から行う */
+  submissionMethod: submissionMethodSchema,
 });
 
 /** 承認待ち（submitted）の参加 1 件 */
@@ -669,6 +763,8 @@ export const adminParticipantSchema = z.object({
   updatedAt: z.string(),
   /** completed のときだけ、有効な付与の行。ほかの状態では null */
   grant: adminGrantSchema.nullable(),
+  /** サイトで提出した内容（#75）の行があるか。取り下げて参加中に戻った進捗でも、内容が残っていれば true */
+  hasSubmission: z.boolean(),
 });
 
 /**
@@ -710,6 +806,41 @@ const adminPointEntrySchema = z.object({
   taskTitle: z.string(),
   createdAt: z.string(),
 });
+
+/**
+ * POST /api/admin/progress/:progressId/approve の本文（任意。#75）。
+ * submissionRevision は、運営が見ていた提出物の版（submission.revision）。サイトで提出するタスクでは、いまの版と同じでなければ承認しない。
+ * Discord で提出するタスクでは見ないので、本文なし（いままでの呼び出し）で通る
+ */
+export const adminApproveBodySchema = z.strictObject(
+  {
+    submissionRevision: z
+      .number("版は整数で指定してください")
+      .int("版は整数で指定してください")
+      .min(1, "版は1以上で指定してください")
+      .optional(),
+  },
+  "本文は { submissionRevision } の形で指定してください",
+);
+
+/**
+ * GET /api/admin/progress/:progressId/submission の応答（#75）。運営が提出物を確かめて承認・非承認する画面で使う。
+ * submission は、状態が承認待ちか完了のときだけ入る（本人が取り下げて参加中に戻した内容は、運営に見せない）。
+ * grant は、完了のときの有効な付与
+ */
+export const adminSubmissionDetailSchema = z.object({
+  progressId: z.string(),
+  status: progressStatusSchema,
+  /** 参加した日時（progress.created_at） */
+  joinedAt: z.string(),
+  /** 判定を依頼した日時（progress.updated_at。adminSubmissionSchema の submittedAt と同じ値） */
+  submittedAt: z.string(),
+  user: publicUserSchema,
+  task: adminTaskSummarySchema,
+  submission: submissionSchema.nullable(),
+  grant: adminGrantSchema.nullable(),
+});
+export type AdminSubmissionDetail = z.infer<typeof adminSubmissionDetailSchema>;
 
 /** POST /api/admin/progress/:progressId/approve の応答 */
 export const adminApproveResponseSchema = z.object({
@@ -781,6 +912,7 @@ export const adminReverseResponseSchema = z.object({
  *   already_granted  … その人とタスクに、取り消されていない付与がすでにある（409）
  *   already_reversed … その付与はもう取り消されている（409）
  *   not_reversible   … 指定した行はタスク完了の付与ではない（409）
+ *   submission_changed … 運営が見ていたあとに、本人が提出物を直した（409。承認だけ。読み直してから承認し直す）
  */
 export const ADMIN_ACTION_ERRORS = [
   "own_progress",
@@ -788,6 +920,7 @@ export const ADMIN_ACTION_ERRORS = [
   "already_granted",
   "already_reversed",
   "not_reversible",
+  "submission_changed",
 ] as const;
 export type AdminActionError = (typeof ADMIN_ACTION_ERRORS)[number];
 

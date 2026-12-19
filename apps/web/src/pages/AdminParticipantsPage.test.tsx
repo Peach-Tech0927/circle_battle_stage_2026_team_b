@@ -37,6 +37,7 @@ const participant = (
     status === "completed"
       ? { entryId: `entry-${id}`, points: 25, createdAt: "2026-12-03T00:00:00.000Z" }
       : null,
+  hasSubmission: false,
 });
 
 let server: AdminParticipantsResponse | null;
@@ -61,6 +62,7 @@ beforeEach(() => {
       title: "紹介文を書く",
       type: "contribution",
       rewardPoints: 25,
+      submissionMethod: "discord",
       status: "open",
       closedReasons: [],
     },
@@ -320,4 +322,27 @@ test("一覧の読み込みで 401 なら、ログインし直す案内を出す
   expect((await screen.findByRole("alert")).textContent).toContain("ログインの期限が切れました");
   expect(screen.getByRole("button", { name: "ログインし直す" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "もう一度読み込む" })).toBeNull();
+});
+
+test("サイトで提出するタスクは、承認待ち・完了で提出物があれば詳細へのリンクを出し、承認待ちの承認のボタンは出さない（#75）", async () => {
+  server = {
+    ...server!,
+    task: { ...server!.task, type: "growth", submissionMethod: "site" },
+    participants: [
+      // 取り下げて参加中に戻った人。内容は残っているが、運営には見せない
+      { ...participant("p1", "桃 花子", "in_progress"), hasSubmission: true },
+      { ...participant("p2", "梅 次郎", "submitted"), hasSubmission: true },
+      { ...participant("p3", "桜 三郎", "completed"), hasSubmission: true },
+    ],
+  };
+  renderPage();
+  await screen.findByRole("heading", { name: "参加者: 紹介文を書く" });
+
+  const link = (name: string) => within(rowOf(name)).queryByRole("link", { name: /^提出物を見る/ });
+  expect(link("桃 花子")).toBeNull();
+  expect(link("梅 次郎")?.getAttribute("href")).toBe("/admin/submissions/p2");
+  expect(link("桜 三郎")?.getAttribute("href")).toBe("/admin/submissions/p3");
+  // 承認は内容を読める詳細の画面で行う。非承認と、完了の取り消しはここからもできる
+  expect(buttonNames("梅 次郎")).toEqual(["非承認にする"]);
+  expect(buttonNames("桜 三郎")).toEqual(["承認を取り消す"]);
 });

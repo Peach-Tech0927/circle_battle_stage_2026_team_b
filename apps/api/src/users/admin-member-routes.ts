@@ -6,7 +6,7 @@ import {
 import { and, asc, eq, exists, inArray, isNotNull, isNull, ne } from "drizzle-orm";
 import { type DrizzleD1Database, drizzle } from "drizzle-orm/d1";
 import { Hono } from "hono";
-import { progress, sessions, users } from "../db/schema";
+import { progress, sessions, submissions, users } from "../db/schema";
 import type { AppEnv } from "../env";
 
 // 運営のメンバーの管理（/api/admin/members）。誰でも GitHub でログインしてメンバーになれるので、
@@ -56,7 +56,8 @@ export const adminMemberRoutes = new Hono<AppEnv>()
   })
 
   // 無効化。同じ batch で、その人のセッションをすべて消し、参加中・承認待ちの参加を外す（理由は admin）。
-  // 台帳（獲得したポイント）と、完了・外れた参加の記録は残す
+  // 外す参加の提出物（#75）も、外す UPDATE の直前に同じ条件で消す。
+  // 台帳（獲得したポイント）と、完了・外れた参加の記録（完了の提出物も）は残す
   .post("/:userId/disable", async (c) => {
     // requireAdmin を通っているので必ずログイン済み。型の上で null を外すために確かめる
     const admin = c.var.user;
@@ -67,7 +68,7 @@ export const adminMemberRoutes = new Hono<AppEnv>()
 
     try {
       // batch は 1 つのトランザクションで順に流れるので、途中にほかの書き込みは入らない
-      const [disabled, , , [state]] = await db.batch([
+      const [disabled, , , , [state]] = await db.batch([
         // 自分自身とすでに無効な人は、条件で断る
         db
           .update(users)
@@ -77,6 +78,22 @@ export const adminMemberRoutes = new Hono<AppEnv>()
         db
           .delete(sessions)
           .where(and(eq(sessions.userId, userId), isDisabledTarget(db, userId, admin.id))),
+        // isDisabledTarget は users の UPDATE のあとでだけ真になるので、この削除は users の UPDATE より後に置く
+        db.delete(submissions).where(
+          inArray(
+            submissions.progressId,
+            db
+              .select({ id: progress.id })
+              .from(progress)
+              .where(
+                and(
+                  eq(progress.userId, userId),
+                  inArray(progress.status, ["in_progress", "submitted"]),
+                  isDisabledTarget(db, userId, admin.id),
+                ),
+              ),
+          ),
+        ),
         db
           .update(progress)
           .set({ status: "released", releasedReason: "admin", updatedAt: now })

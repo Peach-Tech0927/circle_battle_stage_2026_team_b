@@ -64,6 +64,11 @@ export type ActionTarget = {
   label: string;
   points?: number;
   wording?: "remove";
+  /**
+   * 承認で送る、運営が見ていた提出物の版（#75。サイトで提出するタスクの詳細の画面から承認するとき）。
+   * ほかの承認では省き、本文を空（{}）で送る
+   */
+  submissionRevision?: number;
 };
 
 /** 参加から外す（参加中の人への非承認）か */
@@ -127,6 +132,8 @@ function failureMessage(status: number, error: string | undefined): string {
       return "ほかの運営が先に無効にしています。最新の一覧を読み込み直しました。";
     case "not_disabled":
       return "ほかの運営が先に有効に戻しています。最新の一覧を読み込み直しました。";
+    case "submission_changed":
+      return "メンバーが提出した内容を直しました。最新の内容を読み込み直したので、確かめてから承認してください。";
     case "invalid_input":
       // 非承認の理由は送る前に同じスキーマで確かめているので、ふつうは出ない
       return "メンバーに伝える理由を受け付けられませんでした。理由を見直して、もう一度お試しください。";
@@ -137,11 +144,18 @@ function failureMessage(status: number, error: string | undefined): string {
   return "処理に失敗しました。もう一度お試しください。";
 }
 
-/** 操作の API を呼ぶ。reason は非承認でメンバーに伝える理由（整えたあとの値。なければ null） */
-function callApi(kind: ActionKind, id: string, reason: string | null) {
+/**
+ * 操作の API を呼ぶ。reason は非承認でメンバーに伝える理由（整えたあとの値。なければ null）。
+ * 承認の本文は任意だが、RPC（hc）の型の上では json が要るので、版がなければ {} を送る（API は本文なしと同じに扱う）
+ */
+function callApi(target: ActionTarget, reason: string | null) {
+  const { kind, id, submissionRevision } = target;
   switch (kind) {
     case "approve":
-      return client.api.admin.progress[":progressId"].approve.$post({ param: { progressId: id } });
+      return client.api.admin.progress[":progressId"].approve.$post({
+        param: { progressId: id },
+        json: submissionRevision === undefined ? {} : { submissionRevision },
+      });
     case "reject":
       return client.api.admin.progress[":progressId"].reject.$post({
         param: { progressId: id },
@@ -220,7 +234,7 @@ export function useAdminAction(onDone: (target: ActionTarget, ok: boolean) => vo
     setBusy(true);
     setResult(null);
     try {
-      const res = await callApi(target.kind, target.id, reason);
+      const res = await callApi(target, reason);
       if (res.ok) {
         // 承認で付いた点数は、一覧を読んだ時点ではなく承認した時点の配点なので、応答の値を出す
         const points =
