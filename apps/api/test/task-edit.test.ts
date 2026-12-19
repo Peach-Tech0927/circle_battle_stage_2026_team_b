@@ -72,4 +72,8 @@ describe("nextUpdatedAt", () => {
       expect(nextUpdatedAt(previous, new Date(now))).toBe("2026-12-19T00:00:00.001Z");
     },
   );
+
+  test("前の値が日時として読めなければ、いま", () => {
+    expect(nextUpdatedAt("not-a-date", new Date(previous))).toBe(previous);
+  });
 });

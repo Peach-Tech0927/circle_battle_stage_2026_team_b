@@ -19,7 +19,8 @@ export type TaskEditResult =
  */
 export function nextUpdatedAt(previous: string, now: Date): string {
   const previousTime = Date.parse(previous);
-  return now.getTime() > previousTime
+  // 手で書き換えたなどで日時として読めない値なら、いまにする（1 ミリ秒後を作れず 500 になるのを避ける）
+  return Number.isNaN(previousTime) || now.getTime() > previousTime
     ? now.toISOString()
     : new Date(previousTime + 1).toISOString();
 }
