@@ -1009,21 +1009,35 @@ describe("サイトで提出するタスク（#75）", () => {
       expect(bodiesOf(fetchMock, "POST")).toEqual([{ body: "前の内容", keepImageIds: ["img-1"] }]);
     });
 
-    test("直している途中にほかの画面で直されていたら（409 edit_conflict）、理由を出して最新の状態を出す", async () => {
-      await openWith(
+    test("直している途中にほかの画面で直されていたら（409 edit_conflict）、入力中の内容を残し、最新の内容を出して送り直せる", async () => {
+      const fetchMock = await openWith(
         siteTask({ myProgress: myProgress("submitted"), submission: saved("最初", 1) }),
         {
-          [`PUT /api/tasks/${T1}/participation/submission`]: [fail("edit_conflict", 409)],
+          [`PUT /api/tasks/${T1}/participation/submission`]: [
+            fail("edit_conflict", 409),
+            () => Response.json(myProgress("submitted")),
+          ],
           [`GET /api/tasks/${T1}`]: [
             ok(siteTask({ myProgress: myProgress("submitted"), submission: saved("別の画面", 2) })),
+            ok(siteTask({ myProgress: myProgress("submitted"), submission: saved("書きかけ", 3) })),
           ],
         },
       );
       await userEvent.click(button("内容を直す")!);
+      const field = within(myCard()).getByRole("textbox") as HTMLTextAreaElement;
+      await userEvent.clear(field);
+      await userEvent.type(field, "書きかけ");
       await userEvent.click(button("直した内容を保存する")!);
       const result = await findResult("提出した内容を直せませんでした");
       expect(describedText(result)).toContain("ほかの画面で、提出した内容が変わっていました。");
+      expect(describedText(result)).toContain("入力中の内容と選んだ画像は残しています");
+      // いま保存されている内容を出し、入力欄は書きかけのまま
       expect(await within(myCard()).findByText("別の画面")).toBeTruthy();
+      expect((within(myCard()).getByRole("textbox") as HTMLTextAreaElement).value).toBe("書きかけ");
+      // 送り直すと、読み直した版（2）で送る
+      await userEvent.click(button("直した内容を保存する")!);
+      await findResult("提出した内容を直しました");
+      expect(bodiesOf(fetchMock, "PUT").at(-1)).toMatchObject({ body: "書きかけ", revision: "2" });
     });
   });
 });
