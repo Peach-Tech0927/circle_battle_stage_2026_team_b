@@ -1,8 +1,9 @@
 import { type MeResponse, safeNextPath, sanitizeProfileName } from "@app/shared";
+import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { type Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
-import { users, type UserRow } from "../db/schema";
+import { notifications, users, type UserRow } from "../db/schema";
 import type { AppEnv } from "../env";
 import { pkceChallenge, randomToken, safeEqual } from "./crypto";
 import { endAllSessions, endSession, isSecure, requireUser, startSession } from "./session";
@@ -137,7 +138,9 @@ async function fetchGitHubUser(
 /**
  * ユーザーを保存する（2 回目以降は GitHub の最新の値で更新する）。保存した行を返す。
  * 表示名は sanitizeProfileName で整えてから保存する（制御文字・双方向制御文字を除き、見えない文字だけなら null）。
- * 無効にした日時（disabled_at）は更新しない。再ログインで無効が解けないようにするため
+ * 無効にした日時（disabled_at）は更新しない。再ログインで無効が解けないようにするため。
+ * 通知の既読の境界（notifications_read_seq）は、初めてのログイン（行を作るとき）だけ、その時点の最大の seq にする。
+ * 入る前に出た全員向けの通知を既読の扱いにするため（#61）。2 回目以降のログイン（上書き）では触らない
  */
 async function upsertUser(c: Context<AppEnv>, github: GitHubUser): Promise<UserRow> {
   const now = new Date().toISOString();
@@ -156,6 +159,7 @@ async function upsertUser(c: Context<AppEnv>, github: GitHubUser): Promise<UserR
       githubId: github.id,
       isAdmin: grantAdmin,
       createdAt: now,
+      notificationsReadSeq: sql`(select coalesce(max(${notifications.seq}), 0) from ${notifications})`,
       ...profile,
     })
     .onConflictDoUpdate({

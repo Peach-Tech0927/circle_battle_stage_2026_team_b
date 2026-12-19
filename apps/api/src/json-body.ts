@@ -1,6 +1,6 @@
 import { validator } from "hono/validator";
 
-// JSON の本文を検証する道具。タスクの作成・編集（tasks/admin-routes.ts の taskJson）と、
+// JSON の本文を検証する道具。タスクの作成・編集（json-input.ts の jsonInput）と、
 // 本文が任意の非承認（tasks/admin-approval-routes.ts）で使う。
 
 /** 400 で返すエラー 1 件。zod の issue のうち、画面が項目ごとのエラーを出すのに使う部分 */
@@ -22,7 +22,7 @@ export function isJsonContentType(contentType: string | undefined): boolean {
   return /^application\/([\w.-]+\+)?json$/.test(mediaType);
 }
 
-/** 検証に失敗したときの応答。taskJson と同じ 400 invalid_input（issues つき） */
+/** 検証に失敗したときの応答。jsonInput と同じ 400 invalid_input（issues つき） */
 type InvalidInput = { ok: false; error: "invalid_input"; issues: InputIssue[] };
 
 /**

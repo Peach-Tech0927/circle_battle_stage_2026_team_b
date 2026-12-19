@@ -4,11 +4,13 @@ import {
   check,
   index,
   integer,
+  primaryKey,
   sqliteTable,
   text,
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import {
+  NOTIFICATION_KINDS,
   POINT_ENTRY_REASONS,
   PROGRESS_RELEASED_REASONS,
   PROGRESS_STATUSES,
@@ -38,6 +40,12 @@ export const users = sqliteTable("users", {
    * 獲得したポイント（台帳）や過去の参加の記録は残す
    */
   disabledAt: text("disabled_at"),
+  /**
+   * この通し番号（notifications.seq）までの通知は既読として扱う（#61）。
+   * 初めてログインしたときに、その時点の最大の seq を入れる（入る前の全員向けの通知は既読の扱い）。
+   * 「すべて既読にする」で、その時点の最大の seq まで進める。応答には出さない
+   */
+  notificationsReadSeq: integer("notifications_read_seq").notNull().default(0),
   /** ISO 8601, UTC */
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
@@ -237,7 +245,91 @@ export const pointEntries = sqliteTable(
   ],
 );
 
+/**
+ * ベルに入る通知（#61）。運営が手で書くお知らせ（announcement）と、自動で作る 5 種類。
+ * 並び・続きのカーソル・既読の境界には、作られた順の通し番号 seq を使う（日時は表示にだけ使う）。
+ * AUTOINCREMENT にするのは、いちばん新しい行を消したあとに同じ番号が使い回され、
+ * 「その番号まで既読」の人に新しい通知が既読に見えるのを防ぐため。
+ * INSERT … SELECT では seq に null を渡す（SQLite が次の番号を振る）。
+ * 列の並びは INSERT … SELECT の select の並びと同じにする（drizzle の決まり。notifications/statements.ts）
+ */
+export const notifications = sqliteTable(
+  "notifications",
+  {
+    seq: integer("seq").primaryKey({ autoIncrement: true }),
+    /** UUID。サーバーで作る。URL と API の ID はこちら */
+    id: text("id").notNull(),
+    kind: text("kind", { enum: NOTIFICATION_KINDS }).notNull(),
+    /** 宛先。全員向けは null */
+    recipientId: text("recipient_id").references(() => users.id, { onDelete: "cascade" }),
+    /** どのタスクの通知か。announcement は null。タスクを消すと通知も消える */
+    taskId: text("task_id").references(() => tasks.id, { onDelete: "cascade" }),
+    /** announcement はお知らせのタイトル。それ以外は、出来事の時点のタスク名の写し */
+    title: text("title").notNull(),
+    /** announcement の本文。ほかは null */
+    body: text("body"),
+    /** task_published は配点、approved は付与した点数、reversed は差し引いた点数（台帳と同じくマイナス）。ほかは null */
+    points: integer("points"),
+    /** 操作した運営。メンバー向けの応答には出さない。その人が削除されたら null */
+    createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
+    /** ISO 8601, UTC（ミリ秒付き）。表示にだけ使う */
+    createdAt: text("created_at").notNull(),
+    /** 作成時は created_at と同じ。お知らせの編集で進める */
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("notifications_id_unique").on(table.id),
+    // 全員向け（recipient_id is null）と本人あての、それぞれの新しい順と未読の件数を範囲読みで取る
+    index("notifications_recipient_seq_idx").on(table.recipientId, table.seq),
+    // タスクの削除の cascade に使う
+    index("notifications_task_id_idx").on(table.taskId),
+    check(
+      "notifications_kind_values",
+      sql`${table.kind} in (${sqlStringList(NOTIFICATION_KINDS)})`,
+    ),
+    // kind ごとの決まり。points の比較は NULL だと CHECK を通ってしまうので、is not null を必ず付ける
+    check(
+      "notifications_kind_fields",
+      sql`(${table.kind} = 'announcement' and ${table.recipientId} is null and ${table.taskId} is null and ${table.body} is not null and ${table.points} is null) or (${table.kind} = 'task_published' and ${table.recipientId} is null and ${table.taskId} is not null and ${table.body} is null and ${table.points} is not null and ${table.points} >= 1) or (${table.kind} = 'approved' and ${table.recipientId} is not null and ${table.taskId} is not null and ${table.body} is null and ${table.points} is not null and ${table.points} >= 1) or (${table.kind} = 'reversed' and ${table.recipientId} is not null and ${table.taskId} is not null and ${table.body} is null and ${table.points} is not null and ${table.points} <= -1) or (${table.kind} in ('rejected', 'removed') and ${table.recipientId} is not null and ${table.taskId} is not null and ${table.body} is null and ${table.points} is null)`,
+    ),
+    check("notifications_title_length", sql`length(${table.title}) between 1 and 50`),
+    check(
+      "notifications_body_length",
+      sql`${table.body} is null or length(${table.body}) between 1 and 3000`,
+    ),
+    check(
+      "notifications_points_integer",
+      sql`${table.points} is null or typeof(${table.points}) = 'integer'`,
+    ),
+  ],
+);
+
+/**
+ * 通知 1 件ごとの、利用者ごとの既読（#61）。
+ * users.notifications_read_seq より後の通知は、ここに行があれば既読
+ */
+export const notificationReads = sqliteTable(
+  "notification_reads",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** notifications.id（UUID のほう）。通知を消すと既読も消える */
+    notificationId: text("notification_id")
+      .notNull()
+      .references(() => notifications.id, { onDelete: "cascade" }),
+    /** 既読にした日時（ISO 8601, UTC、ミリ秒付き） */
+    readAt: text("read_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.notificationId] }),
+    // 通知の削除の cascade に使う
+    index("notification_reads_notification_id_idx").on(table.notificationId),
+  ],
+);
+
 export type UserRow = typeof users.$inferSelect;
 export type TaskRow = typeof tasks.$inferSelect;
 export type ProgressRow = typeof progress.$inferSelect;
 export type PointEntryRow = typeof pointEntries.$inferSelect;
+export type NotificationRow = typeof notifications.$inferSelect;

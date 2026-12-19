@@ -1,0 +1,143 @@
+import { and, eq, inArray, ne, sql } from "drizzle-orm";
+import type { DrizzleD1Database } from "drizzle-orm/d1";
+import { notificationReads, notifications, pointEntries, progress, tasks } from "../db/schema";
+
+// 承認・非承認・取り消し・タスクの作成の batch に差し込む、通知（#61）の INSERT。
+// どれも「元の書き込みが成功したときだけ、同じ batch の中で 1 行入る」形にする。元の書き込みが 0 行なら通知も 0 行。
+// INSERT … SELECT の select の列は、表の定義（db/schema.ts の notifications）と同じ並びにする（drizzle の決まり）。
+// seq には null を渡し、SQLite に次の番号を振らせる。
+
+type Db = DrizzleD1Database;
+
+/**
+ * 承認の通知。承認の batch の「台帳に足す → 完了にする」のあとに置く。
+ * 今回のリクエストで作った付与の行（entryId）があり、その進捗が完了なら、今回の承認が成功している
+ */
+export function approvedNotification(
+  db: Db,
+  { notificationId, entryId, adminId, now }: NotificationInput & { entryId: string },
+) {
+  return db.insert(notifications).select(
+    db
+      .select({
+        seq: sql<null>`null`.as("seq"),
+        id: sql<string>`${notificationId}`.as("id"),
+        kind: sql<"approved">`'approved'`.as("kind"),
+        recipientId: pointEntries.userId,
+        taskId: progress.taskId,
+        // 台帳と同じ、付与した時点のタスク名と点数
+        title: pointEntries.taskTitle,
+        body: sql<null>`null`.as("body"),
+        points: pointEntries.points,
+        createdBy: sql<string>`${adminId}`.as("created_by"),
+        createdAt: sql<string>`${now}`.as("created_at"),
+        updatedAt: sql<string>`${now}`.as("updated_at"),
+      })
+      .from(pointEntries)
+      .innerJoin(progress, eq(progress.id, pointEntries.progressId))
+      .innerJoin(tasks, eq(tasks.id, progress.taskId))
+      .where(and(eq(pointEntries.id, entryId), eq(progress.status, "completed"))),
+  );
+}
+
+/**
+ * 承認の取り消しの通知。取り消しの batch の「取り消しの行を足す → 承認待ちに戻す」のあとに置く。
+ * 今回のリクエストで作った取り消しの行（reversalId）があり、その進捗が承認待ちに戻っていれば、今回の取り消しが成功している。
+ * 点数は取り消しの行と同じ（マイナス）
+ */
+export function reversedNotification(
+  db: Db,
+  { notificationId, reversalId, adminId, now }: NotificationInput & { reversalId: string },
+) {
+  return db.insert(notifications).select(
+    db
+      .select({
+        seq: sql<null>`null`.as("seq"),
+        id: sql<string>`${notificationId}`.as("id"),
+        kind: sql<"reversed">`'reversed'`.as("kind"),
+        recipientId: pointEntries.userId,
+        taskId: progress.taskId,
+        title: pointEntries.taskTitle,
+        body: sql<null>`null`.as("body"),
+        points: pointEntries.points,
+        createdBy: sql<string>`${adminId}`.as("created_by"),
+        createdAt: sql<string>`${now}`.as("created_at"),
+        updatedAt: sql<string>`${now}`.as("updated_at"),
+      })
+      .from(pointEntries)
+      .innerJoin(progress, eq(progress.id, pointEntries.progressId))
+      .where(and(eq(pointEntries.id, reversalId), eq(progress.status, "submitted"))),
+  );
+}
+
+/**
+ * 非承認・参加から外すの通知。外したあとでは前の状態が分からないので、batch の中で外す UPDATE の**前**に置き、
+ * UPDATE と同じ条件（id、参加中か承認待ち、本人が操作者ではない）で作る。
+ * batch は 1 つのトランザクションなので、この INSERT と UPDATE のあいだに別の書き込みは入らず、両方が当たるか両方が当たらない。
+ * 承認待ちからなら rejected、参加中からなら removed。タイトルはその時点のタスク名
+ */
+export function releasedNotification(
+  db: Db,
+  { notificationId, progressId, adminId, now }: NotificationInput & { progressId: string },
+) {
+  return db.insert(notifications).select(
+    db
+      .select({
+        seq: sql<null>`null`.as("seq"),
+        id: sql<string>`${notificationId}`.as("id"),
+        kind: sql<
+          "rejected" | "removed"
+        >`case ${progress.status} when 'submitted' then 'rejected' else 'removed' end`.as("kind"),
+        recipientId: progress.userId,
+        taskId: progress.taskId,
+        title: tasks.title,
+        body: sql<null>`null`.as("body"),
+        points: sql<null>`null`.as("points"),
+        createdBy: sql<string>`${adminId}`.as("created_by"),
+        createdAt: sql<string>`${now}`.as("created_at"),
+        updatedAt: sql<string>`${now}`.as("updated_at"),
+      })
+      .from(progress)
+      .innerJoin(tasks, eq(tasks.id, progress.taskId))
+      .where(releasableProgress(progressId, adminId)),
+  );
+}
+
+/** 非承認で外せる進捗の条件。外す UPDATE と通知の INSERT で同じものを使う */
+export const releasableProgress = (progressId: string, adminId: string) =>
+  and(
+    eq(progress.id, progressId),
+    inArray(progress.status, ["in_progress", "submitted"]),
+    ne(progress.userId, adminId),
+  );
+
+/**
+ * タスクの公開（open で作ったとき）の通知と、作成者の既読の行。タスクの INSERT と同じ batch に、そのあとに置く。
+ * 「自分が作ったタスクの公開」は作成者には最初から既読の扱いにする
+ */
+export function taskPublishedStatements(
+  db: Db,
+  {
+    notificationId,
+    task,
+    adminId,
+    now,
+  }: NotificationInput & { task: { id: string; title: string; rewardPoints: number } },
+) {
+  return [
+    db.insert(notifications).values({
+      id: notificationId,
+      kind: "task_published",
+      taskId: task.id,
+      title: task.title,
+      points: task.rewardPoints,
+      createdBy: adminId,
+      createdAt: now,
+      updatedAt: now,
+    }),
+    db.insert(notificationReads).values({ userId: adminId, notificationId, readAt: now }),
+  ] as const;
+}
+
+/** どの通知でも要る値。通知の ID はリクエストごとに crypto.randomUUID() で作る */
+type NotificationInput = { notificationId: string; adminId: string; now: string };
