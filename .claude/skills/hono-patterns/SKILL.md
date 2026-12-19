@@ -213,4 +213,4 @@ Discord への通知（`apps/api/src/discord/notify.ts`）が見本。外部に�
 5. 失敗は `{ ok: false, error }`、成功は応答スキーマで `parse` してから返す。
 6. `apps/api/test` にテストを足し、`pnpm --filter @app/api test` と `pnpm typecheck` を通す。
 7. 画面から呼ぶなら `client.api.…` で呼び、`param` は 6 節の決まりで渡し、応答をスキーマで `parse` する。
-8. README の API の表（「タスクの参加の流れ」「運営の承認 API」など）に行を足す。
+8. docs/development.md の API の表（「タスクの参加の流れ」「運営の承認 API」など）に行を足す。

@@ -184,6 +184,12 @@ export function selectStanding(db: Db, userId: string, week: WeekRange) {
 // ---- タイムライン・獲得履歴 ----
 
 /**
+ * 台帳の行がどのタスクの分か。progress を左結合して読む（出会いの行と、進捗のない修正では null）。
+ * db.batch に入れても progress や tasks の列と取り違えないよう、別名にする（selectActiveTasks の注意を参照）
+ */
+const entryTaskId = sql<string | null>`${progress.taskId}`.as("entry_task_id");
+
+/**
  * タイムライン。全員の有効な獲得（タスク完了と出会い）を新しい順に 1 ページ分（判定用に 1 件多く読む）。
  * 台帳と users の両方の id を選ぶので、db.batch には入れない（selectActiveTasks の注意を参照）
  */
@@ -194,12 +200,14 @@ export function selectTimeline(db: Db, cursor: Cursor | undefined) {
       user: publicUserColumns,
       // isValidGrant で絞っているので task か encounter だけが入る。応答のスキーマ（GRANT_REASONS）でも確かめる
       reason: pointEntries.reason,
+      taskId: entryTaskId,
       taskTitle: pointEntries.taskTitle,
       points: pointEntries.points,
       createdAt: pointEntries.createdAt,
     })
     .from(pointEntries)
     .innerJoin(users, eq(users.id, pointEntries.userId))
+    .leftJoin(progress, eq(progress.id, pointEntries.progressId))
     .where(and(isValidGrant(db), afterCursor(cursor)))
     .orderBy(...newestFirst)
     .limit(POINT_PAGE_SIZE + 1);
@@ -212,11 +220,13 @@ export function selectPublicHistory(db: Db, userId: string, cursor: Cursor | und
       id: pointEntries.id,
       // isValidGrant で絞っているので task か encounter だけが入る。応答のスキーマ（GRANT_REASONS）でも確かめる
       reason: pointEntries.reason,
+      taskId: entryTaskId,
       taskTitle: pointEntries.taskTitle,
       points: pointEntries.points,
       createdAt: pointEntries.createdAt,
     })
     .from(pointEntries)
+    .leftJoin(progress, eq(progress.id, pointEntries.progressId))
     .where(and(eq(pointEntries.userId, userId), isValidGrant(db), afterCursor(cursor)))
     .orderBy(...newestFirst)
     .limit(POINT_PAGE_SIZE + 1);
@@ -233,6 +243,7 @@ export function selectMyHistory(db: Db, userId: string, cursor: Cursor | undefin
     .select({
       id: pointEntries.id,
       reason: pointEntries.reason,
+      taskId: entryTaskId,
       taskTitle: pointEntries.taskTitle,
       points: pointEntries.points,
       createdAt: pointEntries.createdAt,
@@ -245,6 +256,7 @@ export function selectMyHistory(db: Db, userId: string, cursor: Cursor | undefin
       ),
     })
     .from(pointEntries)
+    .leftJoin(progress, eq(progress.id, pointEntries.progressId))
     .where(and(eq(pointEntries.userId, userId), afterCursor(cursor)))
     .orderBy(...newestFirst)
     .limit(POINT_PAGE_SIZE + 1);

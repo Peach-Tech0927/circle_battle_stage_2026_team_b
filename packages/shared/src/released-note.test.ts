@@ -3,6 +3,7 @@ import {
   ADMIN_RELEASED_TASKS_LIMIT,
   RELEASED_NOTE_MAX,
   adminRejectBodySchema,
+  adminReturnBodySchema,
   memberTaskDetailSchema,
   memberTaskSchema,
   mySummaryResponseSchema,
@@ -119,6 +120,29 @@ describe("adminRejectBodySchema", () => {
   });
 });
 
+describe("adminReturnBodySchema（差し戻しの本文。#78）", () => {
+  const messages = (body: unknown) => {
+    const result = adminReturnBodySchema.safeParse(body);
+    return result.success ? undefined : result.error.issues.map((issue) => issue.message);
+  };
+
+  test("理由は必須。空・空白だけは「入力してください」、null と省略も断る", () => {
+    for (const reason of ["", " \n\t　 "]) {
+      expect(messages({ reason })).toEqual(["直してほしい点を入力してください"]);
+    }
+    expect(messages({ reason: null })).toEqual(["理由は文字列で指定してください"]);
+    expect(adminReturnBodySchema.safeParse({}).success).toBe(false);
+  });
+
+  test("整え方と上限は、非承認の理由と同じ", () => {
+    expect(adminReturnBodySchema.parse({ reason: "  日時を\r\n大きく " }).reason).toBe(
+      "日時を\n大きく",
+    );
+    expect(messages({ reason: "あ".repeat(200) })).toBeUndefined();
+    expect(messages({ reason: "あ".repeat(201) })).toEqual(["理由は200文字以内にしてください"]);
+  });
+});
+
 describe("memberTaskDetailSchema", () => {
   const task = {
     id: "t1",
@@ -139,18 +163,56 @@ describe("memberTaskDetailSchema", () => {
   } as const;
 
   test("adminRelease は必須で、null か { releasedAt, note } を受け取る", () => {
-    expect(memberTaskDetailSchema.safeParse(task).success).toBe(false);
-    const withRelease = (adminRelease: unknown) =>
-      memberTaskDetailSchema.parse({
-        ...task,
-        adminRelease,
-        submission: null,
-        quiz: null,
-        ownQuiz: false,
-      }).adminRelease;
-    expect(withRelease(null)).toBeNull();
+    const base = {
+      ...task,
+      adminReturn: null,
+      approvalReversedAt: null,
+      submission: null,
+      quiz: null,
+      ownQuiz: false,
+    };
+    expect(memberTaskDetailSchema.safeParse(base).success).toBe(false);
+    expect(memberTaskDetailSchema.parse({ ...base, adminRelease: null }).adminRelease).toBeNull();
     const release = { releasedAt: "2026-12-19T00:00:00.000Z", note: "理由" };
-    expect(withRelease(release)).toEqual(release);
+    expect(memberTaskDetailSchema.parse({ ...base, adminRelease: release }).adminRelease).toEqual(
+      release,
+    );
+  });
+
+  test("adminReturn は必須で、null か { returnedAt, note } を受け取る。理由のない差し戻しは断る", () => {
+    const base = {
+      ...task,
+      adminRelease: null,
+      approvalReversedAt: null,
+      submission: null,
+      quiz: null,
+      ownQuiz: false,
+    };
+    expect(memberTaskDetailSchema.safeParse(base).success).toBe(false);
+    expect(memberTaskDetailSchema.parse({ ...base, adminReturn: null }).adminReturn).toBeNull();
+    const returned = { returnedAt: "2026-12-19T00:00:00.000Z", note: "日時を大きく" };
+    expect(memberTaskDetailSchema.parse({ ...base, adminReturn: returned }).adminReturn).toEqual(
+      returned,
+    );
+    expect(
+      memberTaskDetailSchema.safeParse({ ...base, adminReturn: { ...returned, note: null } })
+        .success,
+    ).toBe(false);
+  });
+
+  test("approvalReversedAt は必須で、null か日時を受け取る", () => {
+    const base = {
+      ...task,
+      adminRelease: null,
+      adminReturn: null,
+      submission: null,
+      quiz: null,
+      ownQuiz: false,
+    };
+    expect(memberTaskDetailSchema.safeParse(base).success).toBe(false);
+    for (const approvalReversedAt of [null, "2026-12-19T00:00:00.000Z"]) {
+      expect(memberTaskDetailSchema.safeParse({ ...base, approvalReversedAt }).success).toBe(true);
+    }
   });
 
   test("一覧と共通の memberTaskSchema には adminRelease がない（parse すると落ちる）", () => {

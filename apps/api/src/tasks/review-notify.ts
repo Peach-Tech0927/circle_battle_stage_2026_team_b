@@ -6,7 +6,7 @@ import { progress } from "../db/schema";
 // 判定の依頼の運営向け Discord 通知の間引き（#44）。同じ人・同じタスクについて、REVIEW_NOTIFY_INTERVAL_MS に 1 回まで送る。
 // 判定の依頼と取り下げを繰り返して、運営のチャンネルに通知が大量に届かないようにする。
 // メンバー向けの通知（承認されたとき）は間引かない。
-// 運営が非承認にした・承認を取り消したときは、間引きの記録を消す（resetReviewNotification）。
+// 運営が差し戻した・非承認にした・承認を取り消したときは、間引きの記録を消す（resetReviewNotification）。
 
 /** 同じ人・同じタスクの判定の依頼の通知を、もう一度送れるようになるまでの長さ（10 分） */
 export const REVIEW_NOTIFY_INTERVAL_MS = 10 * 60 * 1000;
@@ -43,7 +43,7 @@ export async function claimReviewNotification(
 }
 
 /**
- * 同じ人・同じタスクの全部の progress 行の submit_notified_at を NULL に戻す文。運営の非承認・承認の取り消しの batch に入れる。
+ * 同じ人・同じタスクの全部の progress 行の submit_notified_at を NULL に戻す文。運営の差し戻し・非承認・承認の取り消しの batch に入れる。
  * 運営に戻されたあとの出し直しは、本人の取り下げ → 再依頼とは違って運営が知るべきなので、10 分以内でも通知させるため。
  * owner は、その操作で実際に変わった行の (task_id, user_id) を 1 行返すサブクエリ。何も変わっていなければ 0 行なので、どの行も更新しない。
  * updated_at は変えない（その操作がもともと変える行の updated_at は、操作の文のほうで変わる）。

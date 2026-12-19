@@ -9,10 +9,12 @@ import { type DeviceRow, devices } from "../db/schema";
 import { recordEncounter } from "../encounters/record";
 import type { AppEnv } from "../env";
 import { jsonInput } from "../json-input";
+import { deviceRateLimit } from "../rate-limit";
 
 // 名札デバイスが使う API（/api/device）。運営用でもログイン必須でもない、別の入口。
 // 認証は Authorization: Bearer <鍵>。Cookie を使わないので CSRF の対象にならない
 // （sameOriginOnly は Origin ヘッダーが付いていて違うときだけ断る作りで、デバイスは Origin を付けないので通る）。
+// レート制限は 2 段。鍵を確かめる前の IP ごとの枠は index.ts で、鍵を確かめたあとのデバイスごとの枠はここで掛ける（src/rate-limit.ts）。
 
 /** デバイスの API の Env。鍵で確かめたデバイスを c.var.device に入れる（ほかのルートには広げない） */
 export type DeviceEnv = {
@@ -62,6 +64,8 @@ export const requireDevice = createMiddleware<DeviceEnv>(async (c, next) => {
 export const deviceRoutes = new Hono<DeviceEnv>()
   // 鍵の確認を本文の上限・検証より先に置き、鍵が無いリクエストは本文の中身にかかわらず 401 にする
   .use(requireDevice)
+  // 鍵を確かめたデバイスごとに数える。本文を読む前に断る
+  .use(deviceRateLimit)
 
   // 「会った」の記録。記録だけで、ポイントは運営が付与したときに付く
   .post("/encounters", jsonBodyLimit, jsonInput(deviceEncounterInputSchema), async (c) => {

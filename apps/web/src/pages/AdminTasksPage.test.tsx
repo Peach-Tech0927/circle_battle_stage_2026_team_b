@@ -13,7 +13,7 @@ const admin = { ...me, isAdmin: true };
 /** GET /api/tasks の応答。truncated は、上限で切ったかどうか */
 const taskList = (items: MemberTask[], truncated = false) => Response.json({ items, truncated });
 
-test("タスクを API の順に並べ、種類・募集・参加人数・配点・締め切りと、参加者の画面への入口を出す", async () => {
+test("募集中のタスクを先に並べ、種類・募集・参加人数・配点・締め切りと、参加者の画面への入口を出す", async () => {
   mockApi({
     "GET /api/auth/me": () => Response.json({ user: admin }),
     "GET /api/tasks": () =>
@@ -39,12 +39,12 @@ test("タスクを API の順に並べ、種類・募集・参加人数・配点
   );
   const list = await screen.findByRole("list", { name: "タスクの一覧" });
   const rows = within(list).getAllByRole("listitem");
-  // 並びは API の順のまま（種類で分けない）
+  // API は満員のタスクを先に返したが、募集中を先に出す（種類では分けない）
   expect(rows).toHaveLength(2);
-  expect(rows[0]!.textContent).toMatch(/^イベントの写真種類/);
-  expect(rows[1]!.textContent).toMatch(/^README を書く種類/);
+  expect(rows[0]!.textContent).toMatch(/^README を書く種類/);
+  expect(rows[1]!.textContent).toMatch(/^イベントの写真種類/);
 
-  const photo = rows[0]!;
+  const photo = rows[1]!;
   expect(photo.textContent).toContain("種類貢献タスク");
   expect(photo.textContent).toContain("募集満員");
   expect(photo.textContent).toContain("参加人数5 / 5 人");
@@ -57,11 +57,14 @@ test("タスクを API の順に並べ、種類・募集・参加人数・配点
       .getByRole("link", { name: "参加者を見る（イベントの写真）" })
       .getAttribute("href"),
   ).toBe(`/admin/tasks/${T2}/participants`);
+  expect(
+    within(photo).getByRole("link", { name: "編集（イベントの写真）" }).getAttribute("href"),
+  ).toBe(`/admin/tasks/${T2}/edit`);
   // メンバー用の「あなたの状態」は出さない
   expect(within(photo).queryByText("未参加")).toBeNull();
 
   // 成長タスクは締め切りを出さない
-  const growth = rows[1]!;
+  const growth = rows[0]!;
   expect(growth.textContent).toContain("種類成長タスク");
   expect(growth.textContent).not.toContain("締め切り");
   expect(

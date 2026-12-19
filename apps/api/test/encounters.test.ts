@@ -7,12 +7,18 @@ import {
   encounterGrantsResponseSchema,
   myHistoryResponseSchema,
   mySummaryResponseSchema,
+  notificationListResponseSchema,
   rankingResponseSchema,
+  unreadCountResponseSchema,
   timelineResponseSchema,
   userProfileResponseSchema,
 } from "@app/shared";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { MARK_GRANTED_SQL, insertGrantSql } from "../src/encounters/grant";
+import {
+  INSERT_GRANT_NOTIFICATIONS_SQL,
+  MARK_GRANTED_SQL,
+  insertGrantSql,
+} from "../src/encounters/grant";
 import { PENDING_COUNT_SQL } from "../src/encounters/queries";
 import {
   all,
@@ -80,6 +86,24 @@ const sumOf = async (userId: string) =>
       userId,
     )
   )[0]?.s ?? 0;
+
+/** その人あての、出会いの付与の通知 */
+const grantNotificationsOf = (userId: string) =>
+  all<{
+    id: string;
+    kind: string;
+    recipient_id: string;
+    task_id: string | null;
+    title: string;
+    body: string | null;
+    points: number | null;
+    created_by: string | null;
+    created_at: string;
+    updated_at: string;
+  }>(
+    "SELECT * FROM notifications WHERE recipient_id = ? AND kind = 'encounter_granted' ORDER BY seq",
+    userId,
+  );
 
 describe("GET /api/admin/encounters（一覧）", () => {
   test("未ログインは 401、メンバーは 403", async () => {
@@ -651,6 +675,163 @@ describe("GET /api/me/encounter-grants（お祝い）", () => {
   });
 });
 
+describe("付与の通知（ベル）", () => {
+  const unreadCount = async (cookie: string) =>
+    unreadCountResponseSchema.parse(
+      await (await send("GET", "/api/notifications/unread-count", cookie)).json(),
+    ).count;
+
+  test("付与した出会い 1 件につき、2 人それぞれへ 1 件ずつ作る。タイトルは付与した時点の相手の表示名、点数は付与した点数", async () => {
+    const a = await login({ name: "もも" });
+    const b = await loginAsMember();
+    const id = await insertEncounterRow(a.user.id, b.user.id);
+    expect(await unreadCount(a.cookie)).toBe(0);
+    expect(await grant()).toBe(1);
+
+    const [ofA] = await grantNotificationsOf(a.user.id);
+    const [ofB] = await grantNotificationsOf(b.user.id);
+    expect(ofA).toMatchObject({
+      kind: "encounter_granted",
+      recipient_id: a.user.id,
+      task_id: null,
+      title: b.user.githubUsername,
+      body: null,
+      points: ENCOUNTER_POINTS,
+      created_by: admin.user.id,
+    });
+    expect(ofB).toMatchObject({ title: "もも", points: ENCOUNTER_POINTS, task_id: null });
+    // ほかの通知と同じ UUID の形。作った時刻は台帳の付与の行と同じ（ボタンを押した時刻）
+    expect(ofA?.id).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
+    expect(ofA?.id).not.toBe(ofB?.id);
+    const [entry] = await entriesOf(id);
+    expect(ofA?.created_at).toBe(entry?.created_at);
+    expect(ofA?.updated_at).toBe(entry?.created_at);
+
+    // ベルの未読の件数が増え、一覧に出る（タスクには結び付かない）
+    expect(await unreadCount(a.cookie)).toBe(1);
+    const list = notificationListResponseSchema.parse(
+      await (await send("GET", "/api/notifications", a.cookie)).json(),
+    );
+    expect(list.items[0]).toEqual({
+      id: ofA?.id,
+      kind: "encounter_granted",
+      title: b.user.githubUsername,
+      points: ENCOUNTER_POINTS,
+      taskId: null,
+      createdAt: entry?.created_at,
+      read: false,
+    });
+    // 既読にできる
+    expect((await post(`/api/notifications/${ofA?.id}/read`, a.cookie)).status).toBe(200);
+    expect(await unreadCount(a.cookie)).toBe(0);
+
+    // あとで相手が名前を変えても、通知のタイトルは変わらない
+    await run("UPDATE users SET name = 'りんご' WHERE id = ?", a.user.id);
+    expect((await grantNotificationsOf(b.user.id))[0]?.title).toBe("もも");
+  });
+
+  test("2 回押しても、同時に 2 回押しても、通知は 1 回分だけ", async () => {
+    const a = await loginAsMember();
+    const b = await loginAsMember();
+    await insertEncounterRow(a.user.id, b.user.id);
+    expect((await Promise.all([grant(), grant()])).sort()).toEqual([0, 1]);
+    expect(await grant()).toBe(0);
+    expect(await grantNotificationsOf(a.user.id)).toHaveLength(1);
+    expect(await grantNotificationsOf(b.user.id)).toHaveLength(1);
+  });
+
+  test("同じ人と何件会っていても、出会いの件数分を作る", async () => {
+    const a = await loginAsMember();
+    const b = await login({ name: "もも" });
+    const c = await login({ name: "すもも" });
+    await insertEncounterRow(a.user.id, b.user.id, { metOn: "2026-01-01" });
+    await insertEncounterRow(a.user.id, b.user.id);
+    await insertEncounterRow(a.user.id, c.user.id);
+    expect(await grant()).toBe(3);
+    expect((await grantNotificationsOf(a.user.id)).map((n) => n.title).sort()).toEqual(
+      ["すもも", "もも", "もも"].sort(),
+    );
+    expect(await grantNotificationsOf(b.user.id)).toHaveLength(2);
+    expect(await grantNotificationsOf(c.user.id)).toHaveLength(1);
+  });
+
+  test("無効化されたメンバーにも作る", async () => {
+    const a = await loginAsMember();
+    const b = await loginAsMember();
+    await insertEncounterRow(a.user.id, b.user.id);
+    await run("UPDATE users SET disabled_at = ? WHERE id = ?", new Date().toISOString(), b.user.id);
+    expect(await grant()).toBe(1);
+    expect(await grantNotificationsOf(b.user.id)).toHaveLength(1);
+  });
+
+  test("表示名が空白だけならタイトルは GitHub のユーザー名。50 文字を超える名前は 49 文字と「…」に切り、付与は止まらない", async () => {
+    const a = await login({ name: "   " });
+    const long = "あ".repeat(60);
+    const b = await login({ name: long });
+    const fifty = await login({ name: "い".repeat(50) });
+    await insertEncounterRow(a.user.id, b.user.id);
+    await insertEncounterRow(a.user.id, fifty.user.id);
+    expect(await grant()).toBe(2);
+    expect((await grantNotificationsOf(b.user.id))[0]?.title).toBe(a.user.githubUsername);
+    expect((await grantNotificationsOf(a.user.id)).map((n) => n.title).sort()).toEqual(
+      [`${"あ".repeat(49)}…`, "い".repeat(50)].sort(),
+    );
+  });
+
+  test("取り消しでは通知を作らず、出した付与の通知は残る", async () => {
+    const a = await loginAsMember();
+    const b = await loginAsMember();
+    const id = await insertEncounterRow(a.user.id, b.user.id);
+    await grant();
+    const before = await all(
+      "SELECT * FROM notifications WHERE recipient_id IN (?, ?) ORDER BY seq",
+      a.user.id,
+      b.user.id,
+    );
+    expect(before).toHaveLength(2);
+    expect((await cancel(id)).status).toBe(200);
+    expect(
+      await all(
+        "SELECT * FROM notifications WHERE recipient_id IN (?, ?) ORDER BY seq",
+        a.user.id,
+        b.user.id,
+      ),
+    ).toEqual(before);
+  });
+
+  test("取り消してから付与しても、通知は作らない", async () => {
+    const a = await loginAsMember();
+    const b = await loginAsMember();
+    const id = await insertEncounterRow(a.user.id, b.user.id);
+    await cancel(id);
+    expect(await grant()).toBe(0);
+    expect(await grantNotificationsOf(a.user.id)).toEqual([]);
+  });
+
+  test("付与が 500 で失敗したら、通知も作らない（同じ batch）", async () => {
+    const a = await loginAsMember();
+    const b = await loginAsMember();
+    const id = await insertEncounterRow(a.user.id, b.user.id);
+    await run(
+      `INSERT INTO point_entries (id, user_id, points, reason, encounter_id, task_title, dedupe_key, created_at)
+       VALUES (?, ?, 10, 'encounter', ?, 'x', ?, ?)`,
+      crypto.randomUUID(),
+      a.user.id,
+      id,
+      `encounter:${id}:${a.user.id}`,
+      new Date().toISOString(),
+    );
+    const res = await post("/api/admin/encounters/grant", admin.cookie);
+    expect(res.status).toBe(500);
+    expect(await grantNotificationsOf(a.user.id)).toEqual([]);
+    expect(await grantNotificationsOf(b.user.id)).toEqual([]);
+    await run("DELETE FROM point_entries WHERE encounter_id = ?", id);
+    await cancel(id);
+  });
+});
+
 describe("部分索引 encounters_pending_idx", () => {
   /** EXPLAIN QUERY PLAN の detail を 1 つの文字列にする */
   const plan = async (sql: string, ...params: unknown[]) =>
@@ -662,7 +843,7 @@ describe("部分索引 encounters_pending_idx", () => {
       .map((r) => r.detail)
       .join(" / ");
 
-  test("未付与の件数・付与の 2 つの INSERT・付与の印の UPDATE が使う", async () => {
+  test("未付与の件数・付与の 2 つの INSERT・通知の INSERT・付与の印の UPDATE が使う", async () => {
     const now = new Date().toISOString();
     expect(await plan(PENDING_COUNT_SQL)).toContain("encounters_pending_idx");
     expect(await plan(insertGrantSql("low"), 10, admin.user.id, now)).toContain(
@@ -672,5 +853,8 @@ describe("部分索引 encounters_pending_idx", () => {
       "encounters_pending_idx",
     );
     expect(await plan(MARK_GRANTED_SQL, now, admin.user.id)).toContain("encounters_pending_idx");
+    expect(await plan(INSERT_GRANT_NOTIFICATIONS_SQL, admin.user.id, now)).toContain(
+      "encounters_pending_idx",
+    );
   });
 });

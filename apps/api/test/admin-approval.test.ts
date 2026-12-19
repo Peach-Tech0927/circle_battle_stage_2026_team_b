@@ -550,12 +550,15 @@ describe("GET /api/admin/tasks/:taskId/participants（タスクの参加者）",
     expect(body.task).toEqual({
       id: task.id,
       title: "紹介文を書く",
+      description: task.description,
       type: "growth",
       rewardPoints: 40,
       submissionMethod: "discord",
       status: "open",
       closedReasons: [],
     });
+    // 外れた人は、参加者とは別の配列で返す（中身は admin-approval-info.test.ts で確かめる）
+    expect(body.released.map((item) => item.progressId)).toEqual([left.id]);
     expect(body.participants.map((p) => [p.progressId, p.status])).toEqual([
       [doing.id, "in_progress"],
       [waiting.id, "submitted"],

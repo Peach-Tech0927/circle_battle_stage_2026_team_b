@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
+  NOTIFICATION_KINDS,
   announcementInputSchema,
   notificationCursorSchema,
   notificationItemSchema,
@@ -107,6 +108,21 @@ describe("応答のスキーマ", () => {
     expect(Object.keys(parsed).sort()).toEqual(
       ["createdAt", "id", "kind", "points", "read", "taskId", "title"].sort(),
     );
+  });
+
+  test("出会いの付与（encounter_granted）は、タスクに結び付かない（taskId が null）1 件として通り、知らない種類は断る", () => {
+    expect(NOTIFICATION_KINDS).toContain("encounter_granted");
+    const item = {
+      id: "n2",
+      kind: "encounter_granted",
+      title: "もも",
+      points: 10,
+      taskId: null,
+      createdAt: "2026-12-19T00:00:00.000Z",
+      read: false,
+    };
+    expect(notificationItemSchema.parse(item)).toEqual(item);
+    expect(notificationItemSchema.safeParse({ ...item, kind: "encounter" }).success).toBe(false);
   });
 
   test("未読の件数は 0〜100", () => {

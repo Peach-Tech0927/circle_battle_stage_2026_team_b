@@ -26,6 +26,8 @@ description: "apps/web（React 19 + react-router + Tailwind v4 + index.css の�
 | タスクの状態の言葉                                         | `recruitmentLabel`、`myStatusLabel`、`conflictMessage`、`isSubdued` など                      | `apps/web/src/taskDisplay.ts`                                           |
 | フォームの入力欄の枠・エラー・送信の結果                   | `Field`、`describedBy`、`toFieldErrors`、`SubmitResult`                                       | `apps/web/src/components/FormField.tsx`、`SubmitResult.tsx`             |
 | お知らせの未読の件数・既読にする                           | `useUnreadCount`（`count`・`markRead`・`markAllRead`・`isMarked`）                            | `apps/web/src/unreadCount.tsx`                                          |
+| 承認待ちの件数（運営のナビとホーム）                       | `usePendingSubmissions`（`count`・`refresh`）。`useAdminAction` は操作のあとに取り直す        | `apps/web/src/pendingSubmissions.tsx`                                   |
+| リンクの右上の件数の丸                                     | `CountBadge`（読み上げないので、件数はリンクの `aria-label` で伝える）                        | `apps/web/src/components/CountBadge.tsx`                                |
 | 押すと消えるボタンのあとのフォーカス                       | `focusPageTitle`（いまのページの h1 へ移す）                                                  | `apps/web/src/components/PageTitle.tsx`                                 |
 | ボタン・リンク                                             | `Button`、`ButtonLink`、`ButtonAnchor`、`TextLink`、`focusRing`                               | `apps/web/src/components/Button.tsx`、`TextLink.tsx`                    |
 | 枠・結果表示・見出し                                       | `Card`、`Notice`、`PageTitle`、`Badge`                                                        | `apps/web/src/components/`                                              |
@@ -33,7 +35,7 @@ description: "apps/web（React 19 + react-router + Tailwind v4 + index.css の�
 | ログイン中の人                                             | `useMe`（ログイン必須のページ）、`useAuth`                                                    | `apps/web/src/auth.tsx`                                                 |
 | 画面と API で共有する型・zod スキーマ・ラベル              | `createTaskSchema`、`TASK_TYPE_LABELS` など                                                   | `packages/shared/src/index.ts`                                          |
 
-部品が足りないときは、README の「見た目の作り方」の色・形の決まりに沿って `apps/web/src/components/` に足す。使えない理由があって既存のものを使わないときは、その理由をユーザーに伝える。
+部品が足りないときは、docs/development.md の「見た目の作り方」の色・形の決まりに沿って `apps/web/src/components/` に足す。使えない理由があって既存のものを使わないときは、その理由をユーザーに伝える。
 
 ### 手本にしないもの
 
@@ -53,7 +55,7 @@ description: "apps/web（React 19 + react-router + Tailwind v4 + index.css の�
 - **派生値は state にしない**。表示用の文字列や絞り込んだ一覧は、描画のたびに計算する（`TasksPage` は種類ごとに `filter` している）。state と props を `useEffect` で同期させると、一瞬古い値が出たり描画が二重になったりする。
 - **共有・戻るで再現したい表示条件は URL のクエリに持つ**。`RankingPage` は期間を `?period=total` に持ち、`useSearchParams` で読んでいる。知らない値は既定値に倒す（`periodFrom`）。タブ・絞り込み・並び順・ページ番号を足すときも同じ形にする。
 - **フォームの入力値は文字列のまま持ち、送る直前に変換する**（`AdminTaskNewPage` の `FormValues` と `toInput`）。数値の欄を `number` の state にすると、入力途中の値や空欄を表せない。
-- アプリ全体で要るのは、ログイン状態（`auth.tsx` の `AuthProvider`）と、お知らせの未読の件数（`unreadCount.tsx` の `UnreadCountProvider`。ヘッダーのベルとお知らせの一覧・詳細で共有し、ページを移っても捨てないため `App` の中で 1 つだけ持つ）の 2 つで、どちらも Context にある。それ以外の Context やグローバルな状態の仕組みは足さない。
+- アプリ全体で要るのは、ログイン状態（`auth.tsx` の `AuthProvider`）と、承認待ちの件数（`pendingSubmissions.tsx`。運営の画面のナビとホームで共有する）と、お知らせの未読の件数（`unreadCount.tsx` の `UnreadCountProvider`。ヘッダーのベルとお知らせの一覧・詳細で共有し、ページを移っても捨てないため `App` の中で 1 つだけ持つ）の 3 つで、どれも Context にある。それ以外の Context やグローバルな状態の仕組みは足さない。
 
 ## データの読み込み
 
@@ -94,17 +96,17 @@ description: "apps/web（React 19 + react-router + Tailwind v4 + index.css の�
 - **押すと読み込み中に替わって消えるボタン**（「もう一度読み込む」など）は、押したら先に `focusPageTitle()` でページの h1 へフォーカスを移す（`LoadError` は中でそうしている）。読み込み中と結果のあいだで h1 を作り直さない（`TaskDetailPage` は読み込み中・失敗・見つからないでも同じ位置に `PageTitle` を置いている）。
 - **401 はログインし直す案内にする**。読み込みなら `LoadError` に `reason="unauthorized"`、操作なら `ActionResult` に `{ kind: "unauthorized" }` を渡すと、共通の `SessionExpired`（「ログインし直す」）が出る。「ログインしてください」の一文だけで終わらせない。
 - **利用者には決まった文だけを見せ、例外の中身は `console.error` に残す**。`e.message` や「API が 500 を返しました」を画面に出さない。
-- 運営の承認系の操作を足すときは `adminApproval.tsx` の `useAdminAction`・`ActionButton`・`RowConfirm` を使う。`ActionButton` は、行ごとに同じ名前のボタンが並んでも区別できるよう、読み上げ用に相手（「桃 花子 さんの『写真を撮る』」）を添えている。
+- 運営の承認系の操作を足すときは `adminApproval.tsx` の `useAdminAction`・`ActionButton`・`RowConfirm` を使う。`ActionButton` は、行ごとに同じ名前のボタンが並んでも区別できるよう、読み上げ用に相手（「桃 花子 さんの『写真を撮る』」）を添えている。確認を挟まない操作で処理中の文言を出すときは `sendingLabel` を渡す。`useAdminAction` は、`onDone` が返した Promise が終わるまで次の操作を受け付けないので、`useLatestLoad` の `reload()` をそのまま返す（`AdminSubmissionsPage` は、成功した行を先に一覧から外して続けて承認できるようにするため、あえて返していない）。
 - **確認の表示は `components/ConfirmAction.tsx` を使う。画面ごとに作らない。** 問いかけ（`question`）・補足（`detail`。元に戻せるか、戻すにはどうするかを書く）・確定ボタンの名前（`confirmLabel`。「辞退を確定する」のように操作名にする）・取り消せない操作なら確定ボタンを赤くする `danger`・やめるボタンの名前（`cancelLabel`、既定は「やめる」）・確認を開いたボタン（`opener`）・応答待ち（`busy`）を渡す。この部品が次を引き受けているので、使う側で同じことを書かない。
   - 開いたら問いかけの文にフォーカスを移す（確定ボタンには移さない）
   - `role="group"` で問いかけを名前にし、`role="status"` の中には置かない
   - Esc か「やめる」でやめ、`opener` へフォーカスを戻す
   - `busy` のあいだは確定ボタンを「送信中…」にし、やめられないようにする
-- 使う側の決まり: `opener` は確認のあいだも画面に残す（消すとフォーカスの戻り先がなくなる）。確定したら応答が返るまで確認を開いたまま `busy` にし、結果が出たら閉じて `ActionResult` に結果を出す。二重送信は ref で止める（`ConfirmAction` は止めない）。確認を開いているあいだに、ほかの操作を受け付けるかも決める（`TaskDetailPage` は辞退の確認中に判定依頼・取り下げを受け付けない）。手本は `TaskDetailPage` の辞退、`AdminTaskNewPage` の「戻る」、`adminApproval.tsx` の `RowConfirm`。
+- 使う側の決まり: `opener` は確認のあいだも画面に残す（消すとフォーカスの戻り先がなくなる）。確定したら応答が返るまで確認を開いたまま `busy` にし、結果が出たら閉じて `ActionResult` に結果を出す。二重送信は ref で止める（`ConfirmAction` は止めない）。確認を開いているあいだに、ほかの操作を受け付けるかも決める（`TaskDetailPage` は辞退の確認中に判定依頼・取り下げを受け付けない）。手本は `TaskDetailPage` の辞退、`LeaveGuard`、`adminApproval.tsx` の `RowConfirm`。
 
 ## フォーム
 
-`apps/web/src/pages/AdminTaskNewPage.tsx` が手本で、お知らせの作成・編集（`AdminNotificationFormPage.tsx`）も同じ部品を使っている。入力欄の枠の `Field`・`RequirementMark`、aria 属性の `describedBy`、エラーの割り当ての `toFieldErrors`、`scrollBehavior` と、要約の文（`INVALID_INPUT_MESSAGE`・`FAILED_MESSAGE`）は `components/FormField.tsx`、送信の結果の `SubmitResult`（見出しと成功の本文を受け取る）と状態の型 `Submit` は `components/SubmitResult.tsx` に切り出してある。次のフォームもこれを使い、コピーして増やさない。`RadioOptions`・`toInteger` はまだ `AdminTaskNewPage.tsx` の中だけにあるので、使うときは同じように切り出す。「残り◯文字」の `RemainingCount`（`components/RemainingCount.tsx`）と入力欄の見た目の `inputClass`・`borderFor`（`components/formStyles.ts`）は、非承認の理由の入力欄（`adminApproval.tsx` の `RejectConfirm`）と共有するために切り出してある。
+`apps/web/src/pages/AdminTaskNewPage.tsx` が手本で、お知らせの作成・編集（`AdminNotificationFormPage.tsx`）も同じ部品を使っている。入力欄の枠の `Field`・`RequirementMark`、aria 属性の `describedBy`、エラーの割り当ての `toFieldErrors`、`scrollBehavior` と、要約の文（`INVALID_INPUT_MESSAGE`・`FAILED_MESSAGE`）は `components/FormField.tsx`、送信の結果の `SubmitResult`（見出しと成功の本文を受け取る）と状態の型 `Submit` は `components/SubmitResult.tsx` に切り出してある。次のフォームもこれを使い、コピーして増やさない。`RadioOptions`・`toInteger` はまだ `AdminTaskNewPage.tsx` の中だけにあるので、使うときは同じように切り出す。「残り◯文字」の `RemainingCount`（`components/RemainingCount.tsx`）と入力欄の見た目の `inputClass`・`borderFor`（`components/formStyles.ts`）は、非承認の理由の入力欄（`adminApproval.tsx` の `ReasonConfirm`）と共有するために切り出してある。
 
 `SubmitResult` と `ActionResult` の使い分け: ボタン 1 つで行う操作の結果は `ActionResult`。フォームの送信の結果は `SubmitResult` の形（成功なら作ったものへのリンク、失敗なら項目ごとのエラーへのリンクを並べた要約、401 なら `SessionExpired` に、ログインし直すと入力が消えることを添える。出たらフォーカスを移し、フォームの上にあるのでページの先頭までスクロールする）。囲みの作り（`role="group"`、見出しを名前・本文を説明、中は live にしない）は `ActionResult` と同じ。
 
@@ -112,8 +114,10 @@ description: "apps/web（React 19 + react-router + Tailwind v4 + index.css の�
 - 整数の欄は `type="text"` + `inputMode="numeric"` にし、`toInteger` で直す（全角数字を半角に、数字だけの文字列のときだけ数値）。文字数の上限がある欄には「残り◯文字」を `taskTextLength` で出し、`aria-describedby` に含める（`RemainingCount`）。
 - **API が 400 で返す `issues` を、同じ関数で項目のエラーに割り当てる**。どの欄にも結び付かないエラーは、直しようがないので「処理に失敗しました」側に倒し、中身は `console.error` に残す。
 - 直し始めた項目のエラーは消す。隠れた欄にエラーを残さない。
-- 成功したら、送った時点から変わっていない欄だけを空に戻す（`clearSent`）。送った内容が残ったままだと、もう一度押して同じものを作ってしまう。
-- 入力の途中で「戻る」を押したら、`ConfirmAction` で消えてよいかを確かめる（`isDirty`、`goBack`）。`alert` / `confirm` は使わない。
+- 成功したら、送った時点から変わっていない欄だけを空に戻す（`settleSent`。編集では、空の代わりに保存された内容にする）。作成で送った内容が残ったままだと、もう一度押して同じものを作ってしまう。
+- 作成と編集は 1 つのフォームで共用する（`AdminTaskNewPage.tsx` の `TaskForm`、`AdminNotificationFormPage.tsx`）。変わったかどうかは、保存されている内容（`baseline`）と入力欄の値を比べて決める。部分更新の API には、変えた項目だけを送る（`changedInput`）。
+- 入力の途中でほかのページへ移ろうとしたら（フォームの「戻る」・ナビのリンク・ブラウザの「戻る」）、消えてよいかを確かめる。フォームに `<LeaveGuard dirty={…} />`（`components/LeaveGuard.tsx`）を 1 つ置くだけでよい。送信に成功して自分で移るときは、`allowRef` を `true` にしてから移る。`alert` / `confirm` は使わない。再読み込みとタブを閉じる操作、ログアウトは止めない。
+- `LeaveGuard` は `useBlocker` を使うので、`createBrowserRouter`（`routes.tsx`）の形のルーターでしか動かない。フォームを直接出すテストでは、`MemoryRouter` ではなく `createMemoryRouter` と `RouterProvider` を使う（`renderApp` はそうしている）。
 - `<form noValidate onSubmit>` にして、ブラウザの検証の吹き出しではなく、自前のエラー表示に揃える。
 - エラー時のフォーカス移動とエラーの要約、ラベルの関連付けは `a11y-checks` を見る。
 

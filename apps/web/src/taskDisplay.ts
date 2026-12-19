@@ -40,6 +40,21 @@ export function isSubdued(task: Pick<MemberTask, "recruitmentStatus" | "myProgre
   return task.myProgress === null || task.myProgress.status === "completed";
 }
 
+/** 一覧の並び。low に当てはまるタスクを後ろに回し、それぞれの中は元の順（API の新しい順）のままにする */
+function moveToEnd(tasks: MemberTask[], low: (task: MemberTask) => boolean): MemberTask[] {
+  return [...tasks.filter((task) => !low(task)), ...tasks.filter(low)];
+}
+
+/**
+ * メンバーの一覧の並び。控えめに出すタスク（isSubdued。満員・募集終了）を後ろに回す。
+ * 自分が取り組んでいるタスクは、満員になっても前に残る（定員 1 のタスクに参加した直後に、自分の行が下へ沈まないように）
+ */
+export const sortForMember = (tasks: MemberTask[]) => moveToEnd(tasks, isSubdued);
+
+/** 運営の一覧の並び。募集していないタスク（満員・募集終了）を後ろに回す */
+export const sortForAdmin = (tasks: MemberTask[]) =>
+  moveToEnd(tasks, (task) => task.recruitmentStatus !== "open");
+
 /** 進捗の状態の名前 */
 const progressStatusLabels: Record<ProgressStatus, string> = {
   in_progress: "参加中",

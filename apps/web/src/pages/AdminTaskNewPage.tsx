@@ -5,18 +5,23 @@ import {
   type CreatableTaskType,
   type CreateTaskInput,
   SUBMISSION_METHOD_LABELS,
+  type MemberTaskDetail,
   TASK_DESCRIPTION_MAX,
   TASK_TITLE_MAX,
   TASK_TYPE_LABELS,
+  type Task,
+  type UpdateTaskInput,
   closesAtPastIssues,
   createTaskSchema,
+  memberTaskDetailSchema,
+  taskSchema,
 } from "@app/shared";
-import { type FormEvent, type MouseEvent, type ReactNode, useId, useState } from "react";
-import { useLocation, useNavigate } from "react-router";
-import { client, RATE_LIMITED_MESSAGE } from "../api";
-import { Button, focusRing } from "../components/Button";
+import { type FormEvent, type ReactNode, useCallback, useId, useRef, useState } from "react";
+import { useLocation, useNavigate, useParams } from "react-router";
+import { client, RATE_LIMITED_MESSAGE, responseError } from "../api";
+import { Button, ButtonLink, focusRing } from "../components/Button";
 import { borderFor, inputClass } from "../components/formStyles";
-import { ConfirmAction } from "../components/ConfirmAction";
+import { LeaveGuard } from "../components/LeaveGuard";
 import {
   FAILED_MESSAGE,
   Field,
@@ -26,6 +31,7 @@ import {
   scrollBehavior,
   toFieldErrors,
 } from "../components/FormField";
+import { LoadError, Loading } from "../components/LoadState";
 import { PageTitle } from "../components/PageTitle";
 import {
   type QuizErrors,
@@ -39,9 +45,13 @@ import {
 import { RemainingCount } from "../components/RemainingCount";
 import { type Submit, SubmitResult } from "../components/SubmitResult";
 import { TextLink } from "../components/TextLink";
+import { isId } from "../ids";
+import { useLoad } from "../useLoad";
 
-// 運営がタスクを新しく作るページ（/admin/tasks/new）。
+// 運営がタスクを新しく作るページ（/admin/tasks/new）と、直すページ（/admin/tasks/:taskId/edit、#78）。
 // 入力の決まりは API と同じ createTaskSchema で先に確かめ、API が返したエラーも同じ形で項目の下に出す。
+// 直すときは、変えた項目だけを送る（PATCH は部分更新。開いているあいだにほかの運営が変えた、別の項目を上書きしないため）。
+// 募集の終了・再開と削除は、参加者の画面（AdminParticipantsPage）から行う。
 
 /** 画面に入力欄がある項目。status は欄がなく、いつも "open" を送る */
 type FieldName = Exclude<keyof CreateTaskInput, "status">;
@@ -106,11 +116,11 @@ const fieldGroups: (keyof FormValues)[][] = [
 ];
 
 /**
- * 送信に成功したあとのフォーム。送った時点から変わっていないまとまりだけを空に戻し、
- * 応答を待つあいだに書き換えられたまとまりは残す。
- * （送信済みの内容がフォームに丸ごと残ると、もう一度「投稿」を押したときに同じタスクができるため）
+ * 送信に成功したあとのフォーム。送った時点から変わっていないまとまりだけを settled の値に替え、
+ * 応答を待つあいだに書き換えられたまとまりは残す。settled は、作るときは空、直すときは保存された内容。
+ * （作るときに送信済みの内容がフォームに丸ごと残ると、もう一度「投稿」を押したときに同じタスクができるため）
  */
-function clearSent(current: FormValues, sent: FormValues): FormValues {
+function settleSent(current: FormValues, sent: FormValues, settled: FormValues): FormValues {
   const next = { ...current };
   // 成長タスクとして送ったときは定員・締め切りを null で送っており、入力欄の値は送っていないので残す
   const unsent: (keyof FormValues)[] =
@@ -118,13 +128,13 @@ function clearSent(current: FormValues, sent: FormValues): FormValues {
   for (const group of fieldGroups) {
     if (group.some((key) => unsent.includes(key))) continue;
     if (group.every((key) => current[key] === sent[key])) {
-      for (const key of group) Object.assign(next, { [key]: emptyValues[key] });
+      for (const key of group) Object.assign(next, { [key]: settled[key] });
     }
   }
   return next;
 }
 
-/** 送信の状態。成功したら、作ったタスクの名前と ID を持つ */
+/** 送信の状態。成功したら、作った（直した）タスクの名前と ID を持つ */
 type TaskSubmit = Submit<FieldName, { title: string; taskId: string }>;
 
 /** 画面での項目の並び順。エラーの要約もこの順に並べる */
@@ -173,6 +183,53 @@ function minClosesAtValue(now: number): string {
   return new Date(nextMinute + JST_OFFSET_MS).toISOString().slice(0, 16);
 }
 
+/** UTC の日時を、datetime-local に入れる日本時間の値（分まで）にする。jstToUtcIso の逆 */
+function utcIsoToJst(value: string): string {
+  return new Date(Date.parse(value) + JST_OFFSET_MS).toISOString().slice(0, 16);
+}
+
+/** 保存されているタスクを、入力欄の値にする */
+function valuesOf(
+  task: Pick<Task, "type" | "title" | "description" | "rewardPoints" | "capacity" | "closesAt">,
+): FormValues {
+  return {
+    // 種類は編集できず、送りもしない。定員・締め切りの欄を出すかどうか（成長タスクか）だけに使う
+    type: task.type === "growth" ? "growth" : "contribution",
+    title: task.title,
+    description: task.description,
+    rewardPoints: String(task.rewardPoints),
+    hasCapacity: task.capacity !== null,
+    capacity: task.capacity === null ? "" : String(task.capacity),
+    hasClosesAt: task.closesAt !== null,
+    closesAt: task.closesAt === null ? "" : utcIsoToJst(task.closesAt),
+    // 提出のしかたは編集できず、送りもしない（表示は読み込んだタスクの値を出す）。クイズの問題は、別の画面（/admin/tasks/:taskId/quiz）で編集する。
+    // 入力の確認（作成と同じスキーマ）で引っかからないよう、ここでは既定の値にしておく
+    submissionMethod: "discord",
+    quizQuestions: [emptyQuestion()],
+  };
+}
+
+/**
+ * 編集で送る本文。保存した内容（baseline）から変わった項目だけを、確かめて整えた値（parsed）から取り出す。
+ * 比べるのは入力欄の値にする。欄は分までなので、秒まである締め切りを API の値で比べると、触っていなくても変わったことになるため
+ */
+function changedInput(
+  values: FormValues,
+  baseline: FormValues,
+  parsed: CreateTaskInput,
+): UpdateTaskInput {
+  const changes: UpdateTaskInput = {};
+  if (values.title !== baseline.title) changes.title = parsed.title;
+  if (values.description !== baseline.description) changes.description = parsed.description;
+  if (values.rewardPoints !== baseline.rewardPoints) changes.rewardPoints = parsed.rewardPoints;
+  // 「なし」のときは、隠れた欄に残った入力を比べない
+  const capacityOf = (v: FormValues) => (v.hasCapacity ? v.capacity : null);
+  const closesAtOf = (v: FormValues) => (v.hasClosesAt ? v.closesAt : null);
+  if (capacityOf(values) !== capacityOf(baseline)) changes.capacity = parsed.capacity;
+  if (closesAtOf(values) !== closesAtOf(baseline)) changes.closesAt = parsed.closesAt;
+  return changes;
+}
+
 /** 入力欄の値を、API に送る形に直す */
 function toInput(values: FormValues): Record<keyof CreateTaskInput, unknown> {
   // 成長タスクは常時解放なので、隠れた定員・締め切りの入力が残っていても送らない
@@ -187,7 +244,7 @@ function toInput(values: FormValues): Record<keyof CreateTaskInput, unknown> {
     title: values.title,
     description: values.description,
     rewardPoints: toInteger(values.rewardPoints),
-    // 予約して公開する機能はないので、作った時点で募集中にする
+    // 予約して公開する機能はないので、作った時点で募集中にする（編集では送らない）
     status: "open",
     capacity: limited && values.hasCapacity ? toInteger(values.capacity) : null,
     closesAt: limited && values.hasClosesAt ? jstToUtcIso(values.closesAt) : null,
@@ -388,24 +445,95 @@ function OptionalField({
   );
 }
 
-/** 入力欄に何か入っているか。「戻る」で消える前に確かめるかどうかに使う */
-function isDirty(values: FormValues): boolean {
-  return (Object.keys(emptyValues) as (keyof FormValues)[]).some(
-    (key) => values[key] !== emptyValues[key],
+/** 保存していない入力があるか。ほかのページへ移って消える前に確かめるかどうかに使う */
+function isDirty(values: FormValues, baseline: FormValues): boolean {
+  return (Object.keys(baseline) as (keyof FormValues)[]).some(
+    (key) => values[key] !== baseline[key],
   );
 }
 
+const participantsPath = (taskId: string) =>
+  `/admin/tasks/${encodeURIComponent(taskId)}/participants`;
+
 export function AdminTaskNewPage() {
+  return <TaskForm mode={{ kind: "new" }} />;
+}
+
+export function AdminTaskEditPage() {
+  const { taskId = "" } = useParams();
+  // ID の形でなければ、そのタスクはない。API のパスを差し替えられないよう、呼ばずに「見つかりません」を出す
+  if (!isId(taskId)) return <TaskNotFound />;
+  // 別のタスクの編集へ移ったら、読み込みも入力も最初からやり直す
+  return <EditTask key={taskId} taskId={taskId} />;
+}
+
+function TaskNotFound() {
+  return (
+    <>
+      <PageTitle title="タスクが見つかりません">
+        削除されたか、URL が間違っている可能性があります。
+      </PageTitle>
+      <div>
+        <ButtonLink to="/admin/tasks" variant="outline">
+          タスクの一覧へ戻る
+        </ButtonLink>
+      </div>
+    </>
+  );
+}
+
+type LoadedTask = { found: true; task: MemberTaskDetail } | { found: false };
+
+/** 直す前に、いまの内容を読み込む。運営向けの詳細の API はないので、メンバー向けの詳細を使う */
+function EditTask({ taskId }: { taskId: string }) {
+  const loadTask = useCallback(async (): Promise<LoadedTask> => {
+    const res = await client.api.tasks[":taskId"].$get({ param: { taskId } });
+    if (res.ok) return { found: true, task: memberTaskDetailSchema.parse(await res.json()) };
+    const status: number = res.status;
+    if (status === 404) return { found: false };
+    throw responseError(status);
+  }, [taskId]);
+  const { state, retry } = useLoad(loadTask);
+
+  if (state.status === "loading") {
+    return (
+      <>
+        <PageTitle title="タスクを編集" />
+        <Loading />
+      </>
+    );
+  }
+  if (state.status === "error") {
+    return (
+      <>
+        <PageTitle title="タスクを編集" />
+        <LoadError title="タスクを読み込めませんでした" reason={state.reason} onRetry={retry} />
+      </>
+    );
+  }
+  if (!state.data.found) return <TaskNotFound />;
+  return <TaskForm mode={{ kind: "edit", task: state.data.task }} />;
+}
+
+/** 作るか、直すか。直すときは、読み込んだタスクを持つ */
+type Mode = { kind: "new" } | { kind: "edit"; task: MemberTaskDetail };
+
+function TaskForm({ mode }: { mode: Mode }) {
   const id = useId();
   const navigate = useNavigate();
   const location = useLocation();
-  const [values, setValues] = useState<FormValues>(emptyValues);
+  const editing = mode.kind === "edit";
+  /** 変わったかどうかを決める基準。作るときは空、直すときは保存されている内容 */
+  const [baseline, setBaseline] = useState<FormValues>(() =>
+    mode.kind === "edit" ? valuesOf(mode.task) : emptyValues,
+  );
+  const [values, setValues] = useState<FormValues>(baseline);
   const [errors, setErrors] = useState<FieldErrors>({});
   /** クイズの問題（#75）の、項目ごとのエラー。errors.quiz は要約に出す 1 件で、入力欄の下にはこちらを出す */
   const [quizErrors, setQuizErrors] = useState<QuizErrors>({});
   const [submit, setSubmit] = useState<TaskSubmit>({ status: "idle" });
-  /** 入力の途中で「戻る」を押し、確認を出しているところ。押した「戻る」（やめたらフォーカスを戻す先）を持つ */
-  const [confirmingBack, setConfirmingBack] = useState<{ opener: HTMLElement } | null>(null);
+  /** 送信中か。state は次の描画まで変わらないので、同じ描画のうちに 2 回押されても止められるよう ref で持つ */
+  const submittingRef = useRef(false);
   /**
    * 締め切り日時の欄の min。いまの時刻で決まり、描画中には時刻を読めないので、
    * 「あり」を選んだときと欄にフォーカスしたときに決め直す
@@ -450,15 +578,10 @@ export function AdminTaskNewPage() {
   }
 
   function leave() {
-    // URL を直接開いたときは戻る先がないので、運営画面のホームへ移る
-    if (location.key === "default") navigate("/admin");
+    // URL を直接開いたときは戻る先がないので、作るときは運営画面のホーム、直すときはそのタスクの参加者の画面へ移る
+    if (location.key === "default")
+      navigate(mode.kind === "edit" ? participantsPath(mode.task.id) : "/admin");
     else navigate(-1);
-  }
-
-  function goBack(e: MouseEvent<HTMLButtonElement>) {
-    // 入力の途中なら、消えてしまう前に確かめる
-    if (isDirty(values)) setConfirmingBack({ opener: e.currentTarget });
-    else leave();
   }
 
   /** エラーの要約のリンクから、その項目の入力欄（種類は最初の選択肢）へフォーカスを移す */
@@ -493,13 +616,14 @@ export function AdminTaskNewPage() {
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    // 送信中にもう一度押されても、重ねて作らない
-    if (submit.status === "loading") return;
+    // 送信中にもう一度押されても、重ねて送らない
+    if (submittingRef.current) return;
 
     const input = toInput(values);
     const parsed = createTaskSchema.safeParse(input);
-    // 締め切りがいまより後かは、いまの時刻で決まるのでスキーマとは別に確かめる（API も同じ関数で確かめる）
-    const pastIssues = closesAtPastIssues(input, new Date());
+    // 締め切りがいまより後かは、いまの時刻で決まるのでスキーマとは別に確かめる（API も同じ関数で確かめる）。
+    // 編集では、過去にして「その場で締め切る」ことを許す
+    const pastIssues = editing ? [] : closesAtPastIssues(input, new Date());
     if (!parsed.success || pastIssues.length > 0) {
       const { errors: fieldErrors, hasOther } = toFieldErrors<FieldName>(
         [...(parsed.success ? [] : parsed.error.issues), ...pastIssues],
@@ -530,14 +654,36 @@ export function AdminTaskNewPage() {
 
     // 送った時点の入力。応答を待つあいだに書き換えられたかどうかを見るために控える
     const sent = values;
+    const changes = changedInput(values, baseline, parsed.data);
     setErrors({});
     setQuizErrors({});
+    // 何も変えていなければ送らない（API も空の本文を断る）
+    if (editing && Object.keys(changes).length === 0) {
+      setSubmit({ status: "error", message: "変更した項目がありません" });
+      return;
+    }
+    submittingRef.current = true;
     setSubmit({ status: "loading" });
     try {
-      const res = await client.api.admin.tasks.$post({ json: parsed.data });
+      const res =
+        mode.kind === "edit"
+          ? await client.api.admin.tasks[":taskId"].$patch({
+              param: { taskId: mode.task.id },
+              json: changes,
+            })
+          : await client.api.admin.tasks.$post({ json: parsed.data });
       if (res.status === 201) {
         const task = await res.json();
-        setValues((current) => clearSent(current, sent));
+        setValues((current) => settleSent(current, sent, emptyValues));
+        setSubmit({ status: "ok", title: task.title, taskId: task.id });
+        return;
+      }
+      if (res.status === 200) {
+        const task = taskSchema.parse(await res.json());
+        // 保存された内容（前後の空白などを整えたもの）を、次に変わったかどうかを決める基準にする
+        const saved = valuesOf(task);
+        setBaseline(saved);
+        setValues((current) => settleSent(current, sent, saved));
         setSubmit({ status: "ok", title: task.title, taskId: task.id });
         return;
       }
@@ -564,53 +710,75 @@ export function AdminTaskNewPage() {
         setSubmit({ status: "error", message: RATE_LIMITED_MESSAGE });
         return;
       }
+      if (status === 404) {
+        setSubmit({
+          status: "error",
+          message: "このタスクは見つかりませんでした。削除された可能性があります",
+        });
+        return;
+      }
+      // ほかの編集と同時に書き込んだ。何も変わっていないので、もう一度送れば保存できることが多い
+      if (status === 409) {
+        setSubmit({
+          status: "error",
+          message: "ほかの運営が同時に編集しました。もう一度「保存」を押してください",
+        });
+        return;
+      }
       throw new Error(`API が ${status} を返しました`);
     } catch (e) {
       // 利用者には決まった文だけを見せ、詳しい原因は開発者ツールに残す
-      console.error("タスクの作成に失敗しました", e);
+      console.error(editing ? "タスクの更新に失敗しました" : "タスクの作成に失敗しました", e);
       setSubmit({ status: "error", message: FAILED_MESSAGE });
+    } finally {
+      submittingRef.current = false;
     }
   }
 
+  const loading = submit.status === "loading";
   return (
     <>
       <div>
-        <Button variant="text" size="sm" onClick={goBack} className="-ml-3">
+        <Button variant="text" size="sm" onClick={leave} className="-ml-3">
           <span aria-hidden="true">←</span>
           戻る
         </Button>
       </div>
-      {/* alert / confirm は使わず、ページの中に出す。やめたら（Esc でも）押した「戻る」へフォーカスを戻す */}
-      {confirmingBack && (
-        <ConfirmAction
-          question="入力した内容は保存されていません。戻ると消えますが、よろしいですか？"
-          confirmLabel="内容を消して戻る"
-          cancelLabel="入力を続ける"
-          opener={confirmingBack.opener}
-          onConfirm={leave}
-          onCancel={() => setConfirmingBack(null)}
-        />
-      )}
+      {/* 入力の途中なら、「戻る」でもナビのリンクでも、移る前に確かめる。alert / confirm は使わず、ページの中に出す */}
+      <LeaveGuard dirty={isDirty(values, baseline)} />
 
-      <PageTitle title="タスクを作成">メンバーが取り組むタスクを新しく作ります。</PageTitle>
+      {editing ? (
+        <PageTitle title="タスクを編集">
+          保存すると、メンバーの画面にすぐ反映されます。承認済みのポイントと獲得履歴は変わりません。
+        </PageTitle>
+      ) : (
+        <PageTitle title="タスクを作成">メンバーが取り組むタスクを新しく作ります。</PageTitle>
+      )}
 
       <SubmitResult
         submit={submit}
         errors={errors}
         onJump={jumpTo}
-        successTitle="タスクを作成しました"
-        errorTitle="タスクを作成できませんでした"
-        successBody={(ok) => (
-          <>
+        successTitle={editing ? "タスクを更新しました" : "タスクを作成しました"}
+        errorTitle={editing ? "タスクを更新できませんでした" : "タスクを作成できませんでした"}
+        successBody={(ok) =>
+          editing ? (
             <p>
-              「{ok.title}」を作成しました。
-              <TextLink to={`/tasks/${encodeURIComponent(ok.taskId)}`}>
-                作成したタスクを見る
-              </TextLink>
+              「{ok.title}」を更新しました。
+              <TextLink to={`/tasks/${encodeURIComponent(ok.taskId)}`}>タスクを見る</TextLink>
             </p>
-            <p>続けて別のタスクを作ることもできます。</p>
-          </>
-        )}
+          ) : (
+            <>
+              <p>
+                「{ok.title}」を作成しました。
+                <TextLink to={`/tasks/${encodeURIComponent(ok.taskId)}`}>
+                  作成したタスクを見る
+                </TextLink>
+              </p>
+              <p>続けて別のタスクを作ることもできます。</p>
+            </>
+          )
+        }
       />
 
       <form
@@ -619,9 +787,35 @@ export function AdminTaskNewPage() {
         className="flex w-full flex-col gap-6 rounded-3xl bg-white p-5 shadow-soft sm:p-7"
       >
         {/* 種類によって出す欄が変わるので、いちばん上に置く */}
-        <TypeField id={f("type")} value={values.type} error={errors.type} onSelect={selectType} />
+        {mode.kind === "edit" ? (
+          <div className="flex w-full flex-col gap-2">
+            <p className="font-bold text-ink">種類</p>
+            <p>{TASK_TYPE_LABELS[mode.task.type]}</p>
+            <p className="text-sm text-ink-muted">種類は、作ったあとから変えられません</p>
+          </div>
+        ) : (
+          <TypeField id={f("type")} value={values.type} error={errors.type} onSelect={selectType} />
+        )}
 
-        {values.type === "growth" && (
+        {mode.kind === "edit" && mode.task.type === "growth" && (
+          <div className="flex w-full flex-col gap-2">
+            <p className="font-bold text-ink">提出のしかた</p>
+            <p>{SUBMISSION_METHOD_LABELS[mode.task.submissionMethod]}</p>
+            <p className="text-sm text-ink-muted">
+              提出のしかたは、作ったあとから変えられません
+              {mode.task.submissionMethod === "quiz" && (
+                <>
+                  。クイズの問題は、
+                  <TextLink to={`/admin/tasks/${encodeURIComponent(mode.task.id)}/quiz`}>
+                    問題を編集
+                  </TextLink>
+                  から変えられます
+                </>
+              )}
+            </p>
+          </div>
+        )}
+        {mode.kind === "new" && values.type === "growth" && (
           <SubmissionMethodField
             id={f("submissionMethod")}
             value={values.submissionMethod}
@@ -664,7 +858,11 @@ export function AdminTaskNewPage() {
           id={f("rewardPoints")}
           label="ポイント"
           required
-          hint="1〜10000 の整数"
+          hint={
+            editing
+              ? "1〜10000 の整数。変えたあとに承認する分から、新しいポイントになります"
+              : "1〜10000 の整数"
+          }
           error={errors.rewardPoints}
         >
           {/* type="number" はホイールで値が変わり、1e3 なども入るので、文字の欄にして数字のキーボードを出す */}
@@ -685,7 +883,11 @@ export function AdminTaskNewPage() {
             <OptionalField
               id={f("closesAt")}
               label="締め切り日時"
-              hint="日本時間で入力してください"
+              hint={
+                editing
+                  ? "日本時間で入力してください。過去の日時にすると、その場で締め切ります"
+                  : "日本時間で入力してください"
+              }
               error={errors.closesAt}
               enabled={values.hasClosesAt}
               onToggle={(enabled) => {
@@ -698,7 +900,8 @@ export function AdminTaskNewPage() {
                 aria-label="締め切り日時"
                 type="datetime-local"
                 // フォームは noValidate なので、min は選べる日時を狭める補助。いまより後かは投稿時に確かめる
-                min={closesAtMin}
+                // 編集では過去にもできるので付けない
+                min={editing ? undefined : closesAtMin}
                 onFocus={refreshClosesAtMin}
                 max="9999-12-31T23:59"
                 value={values.closesAt}
@@ -711,7 +914,11 @@ export function AdminTaskNewPage() {
             <OptionalField
               id={f("capacity")}
               label="定員"
-              hint="1〜500 の整数"
+              hint={
+                mode.kind === "edit"
+                  ? `1〜500 の整数。いまの参加人数（${mode.task.participantCount} 人）より少なくしても、参加している人は外れません`
+                  : "1〜500 の整数"
+              }
               error={errors.capacity}
               enabled={values.hasCapacity}
               onToggle={(enabled) => update("hasCapacity", enabled)}
@@ -756,8 +963,8 @@ export function AdminTaskNewPage() {
         </Field>
 
         <div className="flex justify-end">
-          <Button type="submit" aria-disabled={submit.status === "loading"}>
-            {submit.status === "loading" ? "投稿中…" : "投稿"}
+          <Button type="submit" aria-disabled={loading}>
+            {editing ? (loading ? "保存中…" : "保存") : loading ? "投稿中…" : "投稿"}
           </Button>
         </div>
       </form>

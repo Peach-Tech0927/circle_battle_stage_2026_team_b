@@ -1,6 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { createMemoryRouter } from "react-router";
+import { RouterProvider } from "react-router/dom";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { describedText, findResult } from "../../test/result";
 import { AuthProvider } from "../auth";
@@ -22,15 +23,15 @@ afterEach(() => {
 
 function renderPage() {
   // useNavigate などを使うので、ルーターの中に置く。「戻る」の行き先を確かめるため、運営画面とメンバー画面のホームも置く
-  render(
-    <MemoryRouter initialEntries={["/admin/tasks/new"]}>
-      <Routes>
-        <Route path="/admin/tasks/new" element={<AdminTaskNewPage />} />
-        <Route path="/admin" element={<p>運営画面のホーム</p>} />
-        <Route path="/" element={<p>メンバー画面のホーム</p>} />
-      </Routes>
-    </MemoryRouter>,
+  const router = createMemoryRouter(
+    [
+      { path: "/admin/tasks/new", element: <AdminTaskNewPage /> },
+      { path: "/admin", element: <p>運営画面のホーム</p> },
+      { path: "/", element: <p>メンバー画面のホーム</p> },
+    ],
+    { initialEntries: ["/admin/tasks/new"] },
   );
+  render(<RouterProvider router={router} />);
 }
 
 /**
@@ -436,12 +437,12 @@ describe("戻る", () => {
     await userEvent.type(screen.getByLabelText(/タイトル/), "部室");
     await userEvent.click(screen.getByRole("button", { name: "戻る" }));
 
-    // 確定のボタン（内容を消して戻る）ではなく、問いかけの文へ。Enter を続けて押しただけで消えないように
-    const confirm = screen.getByRole("group", { name: /戻ると消えます/ });
-    expect(document.activeElement).toBe(within(confirm).getByText(/戻ると消えます/));
+    // 確定のボタン（内容を消して移る）ではなく、問いかけの文へ。Enter を続けて押しただけで消えないように
+    const confirm = screen.getByRole("group", { name: /ページを移ると消えます/ });
+    expect(document.activeElement).toBe(within(confirm).getByText(/ページを移ると消えます/));
 
     await userEvent.keyboard("{Escape}");
-    expect(screen.queryByRole("group", { name: /戻ると消えます/ })).toBeNull();
+    expect(screen.queryByRole("group", { name: /ページを移ると消えます/ })).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "戻る" }));
     expect(screen.getByLabelText(/タイトル/)).toHaveProperty("value", "部室");
   });
@@ -451,15 +452,15 @@ describe("戻る", () => {
     await userEvent.type(screen.getByLabelText(/タイトル/), "部室");
     await userEvent.click(screen.getByRole("button", { name: "戻る" }));
     await userEvent.click(screen.getByRole("button", { name: "入力を続ける" }));
-    expect(screen.queryByRole("group", { name: /戻ると消えます/ })).toBeNull();
+    expect(screen.queryByRole("group", { name: /ページを移ると消えます/ })).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "戻る" }));
   });
 
-  test("「内容を消して戻る」を押すと戻る", async () => {
+  test("「内容を消して移る」を押すと戻る", async () => {
     renderPage();
     await userEvent.type(screen.getByLabelText(/タイトル/), "部室");
     await userEvent.click(screen.getByRole("button", { name: "戻る" }));
-    await userEvent.click(screen.getByRole("button", { name: "内容を消して戻る" }));
+    await userEvent.click(screen.getByRole("button", { name: "内容を消して移る" }));
     expect(screen.getByText("運営画面のホーム")).toBeTruthy();
   });
 });
@@ -492,13 +493,12 @@ test("ログインの期限が切れていたら（401）、ログインし直�
     return Response.json({ ok: false, error: "unauthorized" }, { status: 401 });
   });
   // ログインし直す案内は、ログイン状態を確かめ直すために AuthProvider を使う
-  render(
-    <MemoryRouter>
-      <AuthProvider>
-        <AdminTaskNewPage />
-      </AuthProvider>
-    </MemoryRouter>,
+  const element = (
+    <AuthProvider>
+      <AdminTaskNewPage />
+    </AuthProvider>
   );
+  render(<RouterProvider router={createMemoryRouter([{ path: "*", element }])} />);
   await userEvent.click(screen.getByRole("radio", { name: "成長タスク" }));
   await userEvent.type(screen.getByLabelText(/タイトル/), "GitHub に README を書く");
   await userEvent.type(screen.getByLabelText(/ポイント/), "10");

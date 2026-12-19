@@ -1,5 +1,5 @@
 import type { MemberTaskDetail, SubmissionImage } from "@app/shared";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import { type Handler, deferred, me, renderApp } from "../../test/fake-api";
@@ -1055,4 +1055,70 @@ test("Discord で提出するタスクの判定の依頼は、本文 {} で送�
     String(input).endsWith("/participation/submission"),
   )!;
   expect(JSON.parse(String(init?.body))).toEqual({});
+});
+
+describe("差し戻しの知らせ（#78）", () => {
+  const returned = { returnedAt: "2026-12-18T15:05:00.000Z", note: "集合写真を\n足してください" };
+
+  test("参加中なら、差し戻された日・直してほしい点（改行を保つ）・次にすることを出す", async () => {
+    await openWith(taskDetail({ myProgress: inProgress, adminReturn: returned }));
+    const card = myCard();
+    expect(within(card).getByText("運営が判定の依頼を差し戻しました")).toBeTruthy();
+    expect(within(card).getByText(/差し戻された日/).textContent).toBe("差し戻された日: 12月19日");
+    expect(within(card).getByText(/集合写真を/).textContent).toBe("集合写真を\n足してください");
+    expect(within(card).getByText(/参加は続いています/)).toBeTruthy();
+    expect(button("判定をお願いする")).not.toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  test("差し戻されていなければ出さない", async () => {
+    await openWith(taskDetail({ myProgress: inProgress }));
+    expect(screen.queryByText("運営が判定の依頼を差し戻しました")).toBeNull();
+  });
+});
+
+describe("承認を取り消されたことの知らせ（#78）", () => {
+  const approvalReversedAt = "2026-12-18T15:05:00.000Z";
+
+  test("承認待ちに戻っているあいだ、取り消された日と、ポイントが差し引かれたことを出す", async () => {
+    await openWith(taskDetail({ myProgress: myProgress("submitted"), approvalReversedAt }));
+    const card = myCard();
+    expect(within(card).getByText("運営が承認を取り消しました")).toBeTruthy();
+    expect(within(card).getByText(/取り消された日/).textContent).toBe("取り消された日: 12月19日");
+    expect(within(card).getByText(/ポイントは差し引かれ/)).toBeTruthy();
+    expect(within(card).getByText("運営の確認を待っています。")).toBeTruthy();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  test("ふつうの承認待ちには出さない", async () => {
+    await openWith(taskDetail({ myProgress: myProgress("submitted") }));
+    expect(screen.queryByText("運営が承認を取り消しました")).toBeNull();
+  });
+});
+
+describe("締め切りや募集の終了のあとでも判定をお願いできることの案内（#78）", () => {
+  const note = "締め切りや募集の終了のあとでも、参加中の人は判定をお願いできます。";
+  const closed = { recruitmentStatus: "closed" } as const;
+
+  test.each([
+    ["締め切りがある", { closesAt: "2026-12-31T09:00:00.000Z" }],
+    ["運営が募集を終了した", { ...closed, closedReasons: ["manual" as const] }],
+  ])("%s タスクの参加中の人に出す", async (_, fields) => {
+    await openWith(taskDetail({ myProgress: inProgress, ...fields }));
+    expect(within(myCard()).getByText(note)).toBeTruthy();
+  });
+
+  test("締め切りがなく募集中か満員のとき・参加していないとき・承認待ちのときは出さない", async () => {
+    await openWith(
+      taskDetail({ myProgress: inProgress, ...closed, closedReasons: ["capacity_reached"] }),
+    );
+    expect(screen.queryByText(note)).toBeNull();
+    cleanup();
+    const closesAt = "2026-12-31T09:00:00.000Z";
+    await openWith(taskDetail({ closesAt }));
+    expect(screen.queryByText(note)).toBeNull();
+    cleanup();
+    await openWith(taskDetail({ closesAt, myProgress: myProgress("submitted") }));
+    expect(screen.queryByText(note)).toBeNull();
+  });
 });

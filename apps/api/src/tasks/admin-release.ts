@@ -1,13 +1,14 @@
 import { ADMIN_RELEASED_TASKS_LIMIT } from "@app/shared";
-import { and, desc, eq, gte, ne, notExists, sql } from "drizzle-orm";
+import { and, desc, eq, gte, isNotNull, ne, notExists, sql } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
 import { alias } from "drizzle-orm/sqlite-core";
-import { progress, tasks } from "../db/schema";
+import { pointEntries, progress, tasks } from "../db/schema";
 
 // 運営に外された参加を、外された本人に知らせるための読み取り（#65）。
 // 対象は「その人のそのタスクでの直近の参加（progress の行）が運営に外されたもの（released・admin）で、外されてから 30 日以内」。
 // 運営の非承認・「参加から外す」・メンバーの無効化で外れた参加は、DB で区別せずどれも対象にする。
-// 理由（released_note）を読むのはタスクの詳細だけで、条件はログイン中の本人の ID とタスクの ID に固定する。
+// メンバー向けに理由（released_note）を読むのはタスクの詳細だけで、条件はログイン中の本人の ID とタスクの ID に固定する。
+// 運営は、参加者の一覧（admin-approval-routes.ts）で別に読む（#78）。
 
 type Db = DrizzleD1Database;
 
@@ -57,6 +58,47 @@ export function selectAdminRelease(db: Db, userId: string, taskId: string, since
     .from(progress)
     .where(and(eq(progress.taskId, taskId), adminReleasedCondition(db, userId, since)))
     .orderBy(desc(progress.updatedAt), desc(progress.id))
+    .limit(1);
+}
+
+/**
+ * タスクの詳細の adminReturn。本人が参加中で、その参加が差し戻されたことがあるときだけ 1 行返す（#78）。
+ * 依頼し直したら（承認待ち）出さず、取り下げて参加中に戻ったらまた出す（直してほしい点はまだ生きているため）
+ */
+export function selectAdminReturn(db: Db, userId: string, taskId: string) {
+  return db
+    .select({ returnedAt: progress.returnedAt, note: progress.returnedNote })
+    .from(progress)
+    .where(
+      and(
+        eq(progress.taskId, taskId),
+        eq(progress.userId, userId),
+        eq(progress.status, "in_progress"),
+        isNotNull(progress.returnedAt),
+      ),
+    )
+    .limit(1);
+}
+
+/**
+ * タスクの詳細の approvalReversedAt。本人の承認待ちが、承認の取り消しで戻ったものなら 1 行返す（#78）。
+ * 取り消しは、台帳の行の created_at と進捗の updated_at に同じ日時を書く（admin-approval-routes.ts の reverseStatements）ので、
+ * 2 つが同じなら、取り消しのあとに状態が変わっていない。取り下げて依頼し直すと updated_at が変わり、出なくなる
+ */
+export function selectApprovalReversed(db: Db, userId: string, taskId: string) {
+  return db
+    .select({ reversedAt: progress.updatedAt })
+    .from(progress)
+    .innerJoin(pointEntries, eq(pointEntries.progressId, progress.id))
+    .where(
+      and(
+        eq(progress.taskId, taskId),
+        eq(progress.userId, userId),
+        eq(progress.status, "submitted"),
+        eq(pointEntries.reason, "reversal"),
+        eq(pointEntries.createdAt, progress.updatedAt),
+      ),
+    )
     .limit(1);
 }
 

@@ -83,7 +83,7 @@ export function AdminSubmissionsPage() {
     <>
       <PageTitle title="承認待ち">
         メンバーから判定の依頼が届いた参加の一覧です。Discord
-        で提出物を確認してから、承認か非承認を選びます。サイトで提出された分は「提出物を見る」から判定します。
+        で提出物を確認してから、承認・差し戻し・非承認を選びます。直せば承認できるものは、差し戻してください。サイトで提出された分は「提出物を見る」から判定します。タスク名を押すと、タスクの説明と参加者を確かめられます。
       </PageTitle>
 
       <ActionResult result={result} />
@@ -157,6 +157,8 @@ function SubmissionRow({ item, mine, actions }: RowProps<AdminSubmission>) {
     <li className="flex flex-col gap-3 rounded-2xl bg-sand-50 p-4">
       <UserLink user={item.user} />
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
+        <dt className="font-bold text-ink-muted">GitHub</dt>
+        <dd className="break-all">{item.user.githubUsername}</dd>
         <dt className="font-bold text-ink-muted">タスク</dt>
         <dd className="break-all">
           <TextLink to={`/admin/tasks/${item.task.id}/participants`}>{item.task.title}</TextLink>
@@ -199,6 +201,13 @@ function SubmissionRow({ item, mine, actions }: RowProps<AdminSubmission>) {
               承認する
             </ActionButton>
             <ActionButton
+              variant="outline"
+              actions={actions}
+              target={{ kind: "sendBack", id: item.progressId, label }}
+            >
+              差し戻す
+            </ActionButton>
+            <ActionButton
               variant="text"
               actions={actions}
               target={{ kind: "reject", id: item.progressId, label }}
@@ -219,6 +228,8 @@ function RecentGrantRow({ item, mine, actions }: RowProps<AdminRecentGrant>) {
     <li className="flex flex-col gap-3 rounded-2xl bg-sand-50 p-4">
       <UserLink user={item.user} />
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
+        <dt className="font-bold text-ink-muted">GitHub</dt>
+        <dd className="break-all">{item.user.githubUsername}</dd>
         <dt className="font-bold text-ink-muted">タスク</dt>
         <dd className="break-all">
           <TextLink to={`/admin/tasks/${item.taskId}/participants`}>{item.taskTitle}</TextLink>

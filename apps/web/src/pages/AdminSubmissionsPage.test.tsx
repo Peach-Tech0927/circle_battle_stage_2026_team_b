@@ -303,7 +303,7 @@ test("非承認は行の中に確認を出し、やめると API を呼ばず、
   // 元に戻せるかどうかを伝える
   expect(
     within(group).getByText(
-      "参加が取り消されます。運営からは元に戻せません。続けるには、メンバーが参加し直す必要があります。",
+      "参加が取り消されます。運営からは元に戻せません。続けるにはメンバーが参加し直す必要があり、満員や締め切り後だと参加し直せません。直して出し直してもらうときは、「差し戻す」を使ってください。",
     ),
   ).toBeTruthy();
   // 確認は結果を知らせる status の中には置かない
@@ -651,7 +651,9 @@ test("非承認の確認に理由の欄があり、補足と残り文字数が�
   expect(field.tagName).toBe("TEXTAREA");
   // 黙って切らないよう、maxLength は付けない
   expect(field.getAttribute("maxlength")).toBeNull();
-  expect(describedText(field)).toBe("理由はメンバーの画面に表示されます。 残り200文字");
+  expect(describedText(field)).toBe(
+    "理由はメンバーの画面と、運営の参加者の画面に表示されます。 残り200文字",
+  );
   expect(field.getAttribute("aria-invalid")).toBeNull();
 
   // 開いたときのフォーカスは、いままでどおり問いかけの文
@@ -888,5 +890,55 @@ test("最近の承認がクイズ（#75）の付与なら、取り消すと参�
   );
   expect(describedText(await findResult("承認を取り消しました"))).toBe(
     "桃 花子 さんの「ももポのクイズ」の承認を取り消し、参加中に戻しました。",
+  );
+});
+
+// 差し戻し（#78）
+
+const reasonBox = () => screen.getByRole("textbox", { name: /直してほしい点/ });
+
+test("差し戻しは、直してほしい点を書いて確定すると送り、行を一覧から外して結果を出す", async () => {
+  server.submissions = [submission("p1", "桃 花子", "写真を撮る")];
+  handler = (path, method) => {
+    if (method === "POST") {
+      server.submissions = [];
+      return Response.json({ ok: true, progressId: "p1", status: "in_progress" });
+    }
+    return defaultHandler(path, method);
+  };
+  await renderPage();
+  await userEvent.click(within(rowOf("桃 花子")).getByRole("button", { name: /差し戻す/ }));
+  const confirm = screen.getByRole("group", {
+    name: "桃 花子 さんの「写真を撮る」を差し戻しますか？",
+  });
+  expect(confirm.textContent).toContain("参加は続く");
+  expect(reasonBox().getAttribute("aria-required")).toBe("true");
+  await userEvent.type(reasonBox(), " 集合写真を足してください ");
+  await userEvent.click(screen.getByRole("button", { name: "差し戻しを確定する" }));
+
+  expect(describedText(await findResult("差し戻しました"))).toContain("参加中に戻しました");
+  expect(calls).toContain("POST /api/admin/progress/p1/return");
+  expect(postBodies).toEqual([{ reason: "集合写真を足してください" }]);
+  expect(screen.getByText("承認待ちの参加はありません。")).toBeTruthy();
+});
+
+test("直してほしい点が空（空白だけ）なら、送らずに欄にエラーを付けてフォーカスを移す", async () => {
+  server.submissions = [submission("p1", "桃 花子", "写真を撮る")];
+  await renderPage();
+  await userEvent.click(within(rowOf("桃 花子")).getByRole("button", { name: /差し戻す/ }));
+  await userEvent.type(reasonBox(), "  ");
+  await userEvent.click(screen.getByRole("button", { name: "差し戻しを確定する" }));
+  expect(screen.getByText("＊直してほしい点を入力してください")).toBeTruthy();
+  expect(document.activeElement).toBe(reasonBox());
+  expect(describedText(reasonBox())).toContain("直してほしい点を入力してください");
+  expect(postBodies).toEqual([]);
+});
+
+test("非承認の確認では、参加し直せないことがあると伝え、差し戻しを案内する", async () => {
+  server.submissions = [submission("p1", "桃 花子", "写真を撮る")];
+  await renderPage();
+  await userEvent.click(within(rowOf("桃 花子")).getByRole("button", { name: /非承認にする/ }));
+  expect(screen.getByText(/満員や締め切り後だと参加し直せません/).textContent).toContain(
+    "「差し戻す」を使ってください",
   );
 });

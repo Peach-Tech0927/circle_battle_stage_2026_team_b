@@ -189,6 +189,8 @@ def test_response():
         assert logic.classify_response(code, b"") == (logic.REJECTED, code)
     for code in (0, 301, 500, 503):
         assert logic.classify_response(code, b"")[0] == logic.RETRY_LATER
+    # 429（サーバーのレート制限）は 4xx でも列に残してやり直す
+    assert logic.classify_response(429, b'{"ok":false,"error":"rate_limited"}') == (logic.RETRY_LATER, 429)
     long_name = "も" * 100
     kind, name = logic.classify_response(200, ('{"result":"recorded","peerName":"%s"}' % long_name).encode("utf-8"))
     assert kind == logic.RECORDED and len(name.encode("utf-8")) == 120

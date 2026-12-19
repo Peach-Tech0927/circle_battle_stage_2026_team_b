@@ -1,12 +1,13 @@
 import {
   type AdminParticipant,
   type AdminParticipantsResponse,
+  type AdminReleasedParticipant,
   LIST_LIMIT,
   TASK_TYPE_LABELS,
   adminParticipantsResponseSchema,
 } from "@app/shared";
 import { useCallback } from "react";
-import { useParams } from "react-router";
+import { useNavigate, useParams } from "react-router";
 import { client, responseError } from "../api";
 import { useMe } from "../auth";
 import { ActionResult } from "../components/ActionResult";
@@ -33,6 +34,7 @@ import { NotFoundPage } from "./NotFoundPage";
 // タスクごとの参加者の画面（/admin/tasks/:taskId/participants）。
 // 参加中・承認待ち・完了の人を並べ、承認・非承認と、完了した人の承認の取り消しができる。
 // サイトで提出するタスク（#75）では、承認待ち・完了の行に提出物の詳細の画面へのリンクを出し、承認はそちらで行う。
+// タスクそのものの編集への入口と、募集の終了・再開、削除もここに置く（#78）。
 
 const statusLabels: Record<AdminParticipant["status"], string> = {
   in_progress: "参加中",
@@ -62,8 +64,13 @@ function Participants({ taskId }: { taskId: string }) {
   const fetcher = useCallback(() => fetchParticipants(taskId), [taskId]);
   const { state, reload } = useLatestLoad(fetcher);
   const me = useMe();
-  // 成功しても状態が変わっていても、表示はサーバーの最新に合わせる
-  const { result, ...actions } = useAdminAction(reload);
+  const navigate = useNavigate();
+  const { result, ...actions } = useAdminAction((target, ok) => {
+    // タスクを消したら、この画面で見せるものがなくなるので一覧へ移る
+    if (ok && target.kind === "deleteTask") return void navigate("/admin/tasks");
+    // 成功しても状態が変わっていても、表示はサーバーの最新に合わせる。終わるまで次の操作は受け付けない
+    return reload();
+  });
   const data = state.status === "ready" ? state.data : null;
 
   if (state.status === "ready" && data === null) return <NotFoundPage />;
@@ -104,7 +111,10 @@ function Participants({ taskId }: { taskId: string }) {
               <dd>
                 <Badge tone={recruitmentTone(data.task)}>{recruitmentLabel(data.task)}</Badge>
               </dd>
+              <dt className="font-bold text-ink-muted">説明</dt>
+              <dd className="break-all whitespace-pre-wrap">{data.task.description}</dd>
             </dl>
+            <TaskActions task={data.task} actions={actions} />
           </Card>
 
           <Card title={`参加者（${data.participants.length} 人）`}>
@@ -132,9 +142,111 @@ function Participants({ taskId }: { taskId: string }) {
               </p>
             )}
           </Card>
+
+          <Card title={`外れた記録（${data.released.length} 件）`}>
+            <p className="text-sm text-ink-muted">
+              辞退した人と、運営が外した人の記録です。運営が外したものには、非承認・参加から外す・メンバーの無効化があります。
+            </p>
+            {data.released.length === 0 ? (
+              <p className="text-ink-muted">外れた人はいません。</p>
+            ) : (
+              <ul className="flex w-full flex-col gap-3">
+                {data.released.map((item) => (
+                  <ReleasedRow key={item.progressId} item={item} />
+                ))}
+              </ul>
+            )}
+            {data.releasedTruncated && (
+              <p className="text-sm text-ink-muted">新しい {LIST_LIMIT} 件までを表示しています。</p>
+            )}
+          </Card>
         </>
       )}
     </>
+  );
+}
+
+/** タスクそのものへの操作。手動で終了しているかどうか（status）で、「終了する」と「再開する」を出し分ける */
+function TaskActions({
+  task,
+  actions,
+}: {
+  task: AdminParticipantsResponse["task"];
+  actions: RowActions;
+}) {
+  const label = `「${task.title}」`;
+  return (
+    <>
+      {/* 「再開する」を押しても満員・募集終了のままに見える理由と、次にすること。読み直した最新の状態から決める */}
+      {task.status === "open" && task.closedReasons.length > 0 && (
+        <p className="text-sm text-ink-muted">
+          {task.closedReasons.includes("deadline_passed")
+            ? "締め切りを過ぎているため、新しく参加できません。受け付けるには、「編集」で締め切りを変えてください。"
+            : "定員に達しているため、新しく参加できません。受け付けるには、「編集」で定員を増やしてください。"}
+        </p>
+      )}
+      <div className="flex flex-wrap gap-4">
+        <ButtonLink
+          to={`/admin/tasks/${encodeURIComponent(task.id)}/edit`}
+          variant="outline"
+          size="sm"
+        >
+          編集<span className="sr-only">（{label}）</span>
+        </ButtonLink>
+        {task.status === "open" ? (
+          <ActionButton
+            variant="outline"
+            actions={actions}
+            sendingLabel="募集を終了中…"
+            target={{ kind: "closeTask", id: task.id, label }}
+          >
+            募集を終了する
+          </ActionButton>
+        ) : (
+          <ActionButton
+            variant="outline"
+            actions={actions}
+            sendingLabel="募集を再開中…"
+            target={{ kind: "reopenTask", id: task.id, label }}
+          >
+            募集を再開する
+          </ActionButton>
+        )}
+        <ActionButton
+          variant="text"
+          actions={actions}
+          target={{ kind: "deleteTask", id: task.id, label }}
+        >
+          削除する
+        </ActionButton>
+      </div>
+      <RowConfirm ids={[task.id]} actions={actions} />
+    </>
+  );
+}
+
+/** 外れた参加 1 件（#78）。理由は、運営が外したときに書けるものなので、辞退では欄ごと出さない */
+function ReleasedRow({ item }: { item: AdminReleasedParticipant }) {
+  return (
+    <li className="flex flex-col gap-3 rounded-2xl bg-sand-50 p-4">
+      <UserLink user={item.user} />
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
+        <dt className="font-bold text-ink-muted">GitHub</dt>
+        <dd className="break-all">{item.user.githubUsername}</dd>
+        <dt className="font-bold text-ink-muted">外れ方</dt>
+        <dd>{item.releasedReason === "member" ? "本人が辞退" : "運営が外した"}</dd>
+        <dt className="font-bold text-ink-muted">参加した日時</dt>
+        <dd>{formatDateTime(item.joinedAt)}</dd>
+        <dt className="font-bold text-ink-muted">外れた日時</dt>
+        <dd>{formatDateTime(item.releasedAt)}</dd>
+        {item.releasedReason === "admin" && (
+          <>
+            <dt className="font-bold text-ink-muted">伝えた理由</dt>
+            <dd className="break-all whitespace-pre-wrap">{item.note ?? "なし"}</dd>
+          </>
+        )}
+      </dl>
+    </li>
   );
 }
 
@@ -158,15 +270,26 @@ function ParticipantRow({
   actions: RowActions;
 }) {
   const label = `${displayName(participant.user)} さんの「${taskTitle}」`;
-  const { grant } = participant;
+  const { grant, lastReturn } = participant;
   return (
     <li className="flex flex-col gap-3 rounded-2xl bg-sand-50 p-4">
       <UserLink user={participant.user} />
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
+        <dt className="font-bold text-ink-muted">GitHub</dt>
+        <dd className="break-all">{participant.user.githubUsername}</dd>
         <dt className="font-bold text-ink-muted">状態</dt>
         <dd>{statusLabels[participant.status]}</dd>
         <dt className="font-bold text-ink-muted">参加した日時</dt>
         <dd>{formatDateTime(participant.joinedAt)}</dd>
+        {lastReturn && (
+          <>
+            <dt className="font-bold text-ink-muted">最後の差し戻し</dt>
+            <dd>
+              {formatDateTime(lastReturn.returnedAt)}
+              <span className="block break-all whitespace-pre-wrap">{lastReturn.note}</span>
+            </dd>
+          </>
+        )}
         {quiz && (
           <>
             <dt className="font-bold text-ink-muted">回答</dt>
@@ -211,6 +334,15 @@ function ParticipantRow({
                 }}
               >
                 承認する
+              </ActionButton>
+            )}
+            {participant.status === "submitted" && (
+              <ActionButton
+                variant="outline"
+                actions={actions}
+                target={{ kind: "sendBack", id: participant.progressId, label }}
+              >
+                差し戻す
               </ActionButton>
             )}
             {/* 承認待ちの人には「非承認」、判定の依頼が来ていない参加中の人には「参加から外す」と出す（呼ぶ API は同じ） */}

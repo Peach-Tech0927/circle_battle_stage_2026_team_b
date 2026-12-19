@@ -173,6 +173,14 @@ function Judgement({
         >
           承認する
         </ActionButton>
+        {/* 差し戻し（#78）。参加中に戻し、直してほしい点を伝える。提出した内容は残るので、本人が直して出し直せる */}
+        <ActionButton
+          variant="outline"
+          actions={actions}
+          target={{ kind: "sendBack", id: data.progressId, label }}
+        >
+          差し戻す
+        </ActionButton>
         <ActionButton
           variant="text"
           actions={actions}

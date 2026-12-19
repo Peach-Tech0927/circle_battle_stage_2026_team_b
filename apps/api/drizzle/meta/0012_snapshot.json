@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "f6450406-d9e7-4fd9-94c7-158050318eeb",
+  "id": "73af86d0-0438-439b-af3b-a48b4b7eac58",
   "prevId": "0e32bb9f-2a7a-45c4-a961-297aa1c156e6",
   "tables": {
     "devices": {
@@ -572,11 +572,11 @@
       "checkConstraints": {
         "notifications_kind_values": {
           "name": "notifications_kind_values",
-          "value": "\"notifications\".\"kind\" in ('announcement', 'task_published', 'approved', 'rejected', 'removed', 'reversed')"
+          "value": "\"notifications\".\"kind\" in ('announcement', 'task_published', 'approved', 'rejected', 'removed', 'reversed', 'encounter_granted')"
         },
         "notifications_kind_fields": {
           "name": "notifications_kind_fields",
-          "value": "(\"notifications\".\"kind\" = 'announcement' and \"notifications\".\"recipient_id\" is null and \"notifications\".\"task_id\" is null and \"notifications\".\"body\" is not null and \"notifications\".\"points\" is null) or (\"notifications\".\"kind\" = 'task_published' and \"notifications\".\"recipient_id\" is null and \"notifications\".\"task_id\" is not null and \"notifications\".\"body\" is null and \"notifications\".\"points\" is not null and \"notifications\".\"points\" >= 1) or (\"notifications\".\"kind\" = 'approved' and \"notifications\".\"recipient_id\" is not null and \"notifications\".\"task_id\" is not null and \"notifications\".\"body\" is null and \"notifications\".\"points\" is not null and \"notifications\".\"points\" >= 1) or (\"notifications\".\"kind\" = 'reversed' and \"notifications\".\"recipient_id\" is not null and \"notifications\".\"task_id\" is not null and \"notifications\".\"body\" is null and \"notifications\".\"points\" is not null and \"notifications\".\"points\" <= -1) or (\"notifications\".\"kind\" in ('rejected', 'removed') and \"notifications\".\"recipient_id\" is not null and \"notifications\".\"task_id\" is not null and \"notifications\".\"body\" is null and \"notifications\".\"points\" is null)"
+          "value": "(\"notifications\".\"kind\" = 'announcement' and \"notifications\".\"recipient_id\" is null and \"notifications\".\"task_id\" is null and \"notifications\".\"body\" is not null and \"notifications\".\"points\" is null) or (\"notifications\".\"kind\" = 'task_published' and \"notifications\".\"recipient_id\" is null and \"notifications\".\"task_id\" is not null and \"notifications\".\"body\" is null and \"notifications\".\"points\" is not null and \"notifications\".\"points\" >= 1) or (\"notifications\".\"kind\" = 'approved' and \"notifications\".\"recipient_id\" is not null and \"notifications\".\"task_id\" is not null and \"notifications\".\"body\" is null and \"notifications\".\"points\" is not null and \"notifications\".\"points\" >= 1) or (\"notifications\".\"kind\" = 'reversed' and \"notifications\".\"recipient_id\" is not null and \"notifications\".\"task_id\" is not null and \"notifications\".\"body\" is null and \"notifications\".\"points\" is not null and \"notifications\".\"points\" <= -1) or (\"notifications\".\"kind\" in ('rejected', 'removed') and \"notifications\".\"recipient_id\" is not null and \"notifications\".\"task_id\" is not null and \"notifications\".\"body\" is null and \"notifications\".\"points\" is null) or (\"notifications\".\"kind\" = 'encounter_granted' and \"notifications\".\"recipient_id\" is not null and \"notifications\".\"task_id\" is null and \"notifications\".\"body\" is null and \"notifications\".\"points\" is not null and \"notifications\".\"points\" >= 1)"
         },
         "notifications_title_length": {
           "name": "notifications_title_length",
@@ -1010,75 +1010,6 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "submissions": {
-      "name": "submissions",
-      "columns": {
-        "progress_id": {
-          "name": "progress_id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "body": {
-          "name": "body",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "revision": {
-          "name": "revision",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 1
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "submissions_progress_id_progress_id_fk": {
-          "name": "submissions_progress_id_progress_id_fk",
-          "tableFrom": "submissions",
-          "tableTo": "progress",
-          "columnsFrom": [
-            "progress_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {
-        "submissions_body_length": {
-          "name": "submissions_body_length",
-          "value": "length(\"submissions\".\"body\") between 1 and 3000"
-        },
-        "submissions_revision_positive": {
-          "name": "submissions_revision_positive",
-          "value": "typeof(\"submissions\".\"revision\") = 'integer' and \"submissions\".\"revision\" >= 1"
-        }
-      }
-    },
     "tasks": {
       "name": "tasks",
       "columns": {
@@ -1160,14 +1091,6 @@
           "notNull": true,
           "autoincrement": false,
           "default": "'contribution'"
-        },
-        "submission_method": {
-          "name": "submission_method",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'discord'"
         }
       },
       "indexes": {},
@@ -1212,14 +1135,6 @@
         "tasks_type_values": {
           "name": "tasks_type_values",
           "value": "\"tasks\".\"type\" in ('growth', 'contribution', 'real')"
-        },
-        "tasks_submission_method_values": {
-          "name": "tasks_submission_method_values",
-          "value": "\"tasks\".\"submission_method\" in ('discord', 'site', 'quiz')"
-        },
-        "tasks_submission_method_growth": {
-          "name": "tasks_submission_method_growth",
-          "value": "\"tasks\".\"type\" = 'growth' or \"tasks\".\"submission_method\" = 'discord'"
         },
         "tasks_growth_unlimited": {
           "name": "tasks_growth_unlimited",

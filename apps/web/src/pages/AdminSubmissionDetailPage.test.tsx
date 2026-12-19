@@ -157,7 +157,10 @@ describe("表示", () => {
     });
     renderApp("/admin/submissions/..%2F..%2Fmembers");
     expect(await screen.findByRole("heading", { name: "ページが見つかりません" })).toBeTruthy();
-    expect(callsOf(fetchMock)).toEqual([]);
+    // ナビの承認待ちの件数（#78）は、どの運営の画面でも読む。提出物の API は呼ばない
+    expect(
+      callsOf(fetchMock).filter((call) => call !== "GET /api/admin/submissions/count"),
+    ).toEqual([]);
   });
 });
 

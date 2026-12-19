@@ -14,7 +14,12 @@ import { progress, submissionImages, submissions, tasks } from "../db/schema";
 import type { AppEnv } from "../env";
 import { limitList } from "../list-limit";
 import { displayName, notifyAdminReviewRequested, runAfterResponse } from "../discord/notify";
-import { adminReleaseSince, selectAdminRelease } from "./admin-release";
+import {
+  adminReleaseSince,
+  selectAdminRelease,
+  selectAdminReturn,
+  selectApprovalReversed,
+} from "./admin-release";
 import { memberTasksQuery, selectMemberTasks, toMemberTasks } from "./member-tasks";
 import { memberQuizFields, selectMemberQuiz } from "./quiz";
 import {
@@ -123,7 +128,8 @@ export const taskRoutes = new Hono<AppEnv>()
     return c.json(response, 200);
   })
 
-  // タスク詳細。運営に外された参加の知らせ（adminRelease）と提出物（submission、#75）は、ログイン中の本人のこのタスクの分だけを読む。
+  // タスク詳細。運営に外された参加・差し戻し・承認の取り消しの知らせ（adminRelease・adminReturn・approvalReversedAt）と
+  // 提出物（submission、#75）は、ログイン中の本人のこのタスクの分だけを読む（#65・#78）。
   // ほかの人の提出物を返すパスは、メンバー向けには作らない
   .get("/:taskId", async (c) => {
     const taskId = c.req.param("taskId");
@@ -131,9 +137,19 @@ export const taskRoutes = new Hono<AppEnv>()
     const now = new Date().toISOString();
     const db = drizzle(c.env.DB);
     // 同じ batch（1 つのトランザクション）で読み、あいだに非承認や参加し直しが入って、食い違った組を返さないようにする
-    const [taskRows, [adminRelease], [submission], images, [quizRow]] = await db.batch([
+    const [
+      taskRows,
+      [adminRelease],
+      [adminReturn],
+      [approvalReversed],
+      [submission],
+      images,
+      [quizRow],
+    ] = await db.batch([
       memberTasksQuery(db, userId, taskId),
       selectAdminRelease(db, userId, taskId, adminReleaseSince(now)),
+      selectAdminReturn(db, userId, taskId),
+      selectApprovalReversed(db, userId, taskId),
       // 本人の外れていない進捗の提出物。外れていない進捗は 1 タスクに多くても 1 行なので、提出物も多くても 1 行
       db
         .select({
@@ -181,6 +197,8 @@ export const taskRoutes = new Hono<AppEnv>()
     const response = memberTaskDetailSchema.parse({
       ...task,
       adminRelease: adminRelease ?? null,
+      adminReturn: adminReturn ?? null,
+      approvalReversedAt: approvalReversed?.reversedAt ?? null,
       submission: submission ? { ...submission, images } : null,
       ...memberQuizFields(task, quizRow),
     });

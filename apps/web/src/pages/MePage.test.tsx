@@ -8,6 +8,7 @@ import { spokenText, visibleText } from "../../test/text";
 function entry(id: string, fields: Partial<MyHistoryItem> = {}): MyHistoryItem {
   return {
     id,
+    taskId: null,
     taskTitle: `タスク${id}`,
     points: 10,
     createdAt: "2026-12-19T09:30:00.000Z",
@@ -422,4 +423,36 @@ test("運営に取り消された参加が 0 件なら、小見出しごと出�
   await screen.findByRole("heading", { level: 2, name: "取り組み中のタスク" });
   expect(screen.queryByRole("heading", { name: "運営に取り消された参加" })).toBeNull();
   expect(screen.queryByRole("list", { name: "運営に取り消された参加" })).toBeNull();
+});
+
+test("獲得履歴のタスク名は、取り消しの行も含めてタスクへのリンクになる。出会いの行はリンクにしない", async () => {
+  mockApi({
+    "GET /api/me/summary": () =>
+      Response.json(
+        summary({
+          history: {
+            items: [
+              entry("g3", {
+                taskId: "t1",
+                taskTitle: "部室の掃除",
+                reason: "reversal",
+                points: -10,
+                reversesEntryId: "g2",
+                reversedReason: "task",
+              }),
+              entry("g1", { taskTitle: "りんご さんと会った", reason: "encounter" }),
+            ],
+            nextCursor: null,
+          },
+        }),
+      ),
+  });
+  renderApp("/me");
+  const rows = within(await screen.findByRole("list", { name: "獲得履歴" })).getAllByRole(
+    "listitem",
+  );
+  expect(within(rows[0]!).getByRole("link", { name: "『部室の掃除』" }).getAttribute("href")).toBe(
+    "/tasks/t1",
+  );
+  expect(within(rows[1]!).queryByRole("link")).toBeNull();
 });

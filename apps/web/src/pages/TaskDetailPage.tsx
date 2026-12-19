@@ -1,5 +1,6 @@
 import {
   type AdminRelease,
+  type AdminReturn,
   type MemberTask,
   type MemberTaskDetail,
   SUBMISSION_BODY_MAX,
@@ -278,6 +279,47 @@ function AdminReleaseNotice({ release, canRejoin }: { release: AdminRelease; can
           <p>理由は運営に確認してください。</p>
         )}
         {canRejoin && <p>続けるには、もう一度参加してください。</p>}
+      </div>
+    </Notice>
+  );
+}
+
+/**
+ * 判定の依頼が差し戻されたことの知らせ（#78）。参加中のあいだだけ API が返す。
+ * 外されたとき（AdminReleaseNotice）と取り違えないよう、参加が続いていることと、次にすることを必ず添える
+ */
+function AdminReturnNotice({ returned }: { returned: AdminReturn }) {
+  return (
+    <Notice kind="info" title="運営が判定の依頼を差し戻しました" live={false}>
+      <div className="flex flex-col gap-2">
+        <p>
+          差し戻された日:{" "}
+          <time dateTime={returned.returnedAt}>{formatMonthDay(returned.returnedAt)}</time>
+        </p>
+        <div>
+          <p className="font-bold">直してほしい点</p>
+          <p className="leading-relaxed break-all whitespace-pre-wrap">{returned.note}</p>
+        </div>
+        <p>参加は続いています。直したら、もう一度「判定をお願いする」を押してください。</p>
+      </div>
+    </Notice>
+  );
+}
+
+/**
+ * 承認が取り消されて承認待ちに戻ったことの知らせ（#78）。戻ったままの承認待ちのあいだだけ API が日時を返す。
+ * 取り消しに理由の欄はないので、外されたとき（AdminReleaseNotice）と同じく、運営に確認してもらう
+ */
+function ApprovalReversedNotice({ reversedAt }: { reversedAt: string }) {
+  return (
+    <Notice kind="info" title="運営が承認を取り消しました" live={false}>
+      <div className="flex flex-col gap-2">
+        <p>
+          取り消された日: <time dateTime={reversedAt}>{formatMonthDay(reversedAt)}</time>
+        </p>
+        <p>
+          付いていたポイントは差し引かれ、承認待ちに戻っています。理由は運営に確認してください。
+        </p>
       </div>
     </Notice>
   );
@@ -718,6 +760,9 @@ function TaskDetail({ taskId }: { taskId: string }) {
     if (my?.status === "submitted") {
       return (
         <>
+          {task.approvalReversedAt !== null && (
+            <ApprovalReversedNotice reversedAt={task.approvalReversedAt} />
+          )}
           <p>運営の確認を待っています。</p>
           {task.submission && <SubmittedContent submission={task.submission} />}
           <div className="flex flex-wrap items-center gap-4">
@@ -809,6 +854,10 @@ function TaskDetail({ taskId }: { taskId: string }) {
             <p>{cannotJoinMessage(task)}</p>
           ))}
 
+        {my?.status === "in_progress" && task.adminReturn && (
+          <AdminReturnNotice returned={task.adminReturn} />
+        )}
+
         {site ? (
           siteSubmissionStatus()
         ) : task.submissionMethod === "quiz" ? (
@@ -829,6 +878,14 @@ function TaskDetail({ taskId }: { taskId: string }) {
                 取り組んだ成果は Discord
                 で提出してください。提出したら「判定をお願いする」を押すと、運営が確認します。
               </p>
+            )}
+            {/* 締め切りは参加の受け付けの期限で、参加中の人の判定の依頼は止めない。締め切りのあるタスクでは、過ぎる前から書いておく */}
+            {my?.status === "in_progress" &&
+              (task.closesAt !== null || recruitmentLabel(task) === "募集終了") && (
+                <p>締め切りや募集の終了のあとでも、参加中の人は判定をお願いできます。</p>
+              )}
+            {my?.status === "submitted" && task.approvalReversedAt !== null && (
+              <ApprovalReversedNotice reversedAt={task.approvalReversedAt} />
             )}
             {my?.status === "submitted" && <p>運営の確認を待っています。</p>}
             {my?.status === "completed" && <p>運営に承認されました。お疲れさまでした。</p>}

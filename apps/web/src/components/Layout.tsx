@@ -4,9 +4,11 @@ import { Link, Outlet, useLocation, useMatch, useNavigate } from "react-router";
 import { RATE_LIMITED_MESSAGE, RateLimitedError } from "../api";
 import { useAuth } from "../auth";
 import { displayName } from "../format";
+import { usePendingSubmissions } from "../pendingSubmissions";
 import { Avatar } from "./Avatar";
 import { Badge } from "./Badge";
 import { Button, focusRing } from "./Button";
+import { CountBadge } from "./CountBadge";
 import { Notice } from "./Notice";
 import { NotificationBell } from "./NotificationBell";
 
@@ -21,20 +23,24 @@ function NavLink({
   to,
   current,
   narrow = false,
+  count = 0,
   children,
 }: {
   to: string;
   current: boolean;
   /** 項目の多いナビ用。狭い画面で左右の余白を詰める */
   narrow?: boolean;
+  /** 対応を待っている件数。1 件以上なら右上に数字の丸を出し、名前を「承認待ち（3 件）」にする */
+  count?: number;
   children: string;
 }) {
   return (
     <li className="flex-1 lg:flex-none">
       <Link
         to={to}
+        aria-label={count > 0 ? `${children}（${count} 件）` : undefined}
         aria-current={current ? "page" : undefined}
-        className={`flex min-h-11 items-center justify-center rounded-full text-sm whitespace-nowrap ${
+        className={`relative flex min-h-11 items-center justify-center rounded-full text-sm whitespace-nowrap ${
           narrow ? "px-1.5 sm:px-3 lg:px-5" : "px-3 min-[400px]:px-5"
         } ${focusRing} ${
           current
@@ -43,6 +49,7 @@ function NavLink({
         }`}
       >
         {children}
+        <CountBadge count={count} className="-top-0.5 right-0 ring-white" />
       </Link>
     </li>
   );
@@ -50,6 +57,7 @@ function NavLink({
 
 export function Layout() {
   const { me, logout } = useAuth();
+  const { count: pendingSubmissions } = usePendingSubmissions();
   const navigate = useNavigate();
   const location = useLocation();
   const main = useRef<HTMLElement>(null);
@@ -155,7 +163,12 @@ export function Layout() {
                     <NavLink to="/admin" current={onAdminHome} narrow>
                       ホーム
                     </NavLink>
-                    <NavLink to="/admin/submissions" current={onAdminSubmissions} narrow>
+                    <NavLink
+                      to="/admin/submissions"
+                      current={onAdminSubmissions}
+                      narrow
+                      count={pendingSubmissions ?? 0}
+                    >
                       承認待ち
                     </NavLink>
                     <NavLink to="/admin/tasks" current={onAdminTasks} narrow>

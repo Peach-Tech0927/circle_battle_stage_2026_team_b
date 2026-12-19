@@ -4,7 +4,7 @@ import { secureHeaders } from "hono/secure-headers";
 import { authRoutes } from "./auth/routes";
 import { loadUser, requireAdmin, sameOriginOnly } from "./auth/session";
 import type { AppEnv } from "./env";
-import { authRateLimit, writeRateLimit } from "./rate-limit";
+import { authRateLimit, deviceIpRateLimit, writeRateLimit } from "./rate-limit";
 import { taskRoutes } from "./tasks/routes";
 import { submissionImageRoutes } from "./tasks/submission-image-routes";
 import { quizRoutes } from "./tasks/quiz-routes";
@@ -50,6 +50,8 @@ const api = new Hono<AppEnv>()
   // ログインの開始と GitHub からの戻りは、それぞれ IP ごとに数える（src/rate-limit.ts）。loadUser の DB の読み取りより先に判定する
   .use("/auth/login", authRateLimit("login"))
   .use("/auth/callback", authRateLimit("callback"))
+  // 名札デバイスの API は、鍵を確かめる前に IP ごとに数える（src/rate-limit.ts）。超えた要求では DB を読まないよう、loadUser より先に判定する
+  .use("/device/*", deviceIpRateLimit)
   .use(loadUser)
   // /api/admin/ 以下は、どこに書いたルートでも必ず運営チェックを通す。
   // ルートより先に登録する必要があるので、この行は下の .route より上に置くこと

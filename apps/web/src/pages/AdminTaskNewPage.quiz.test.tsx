@@ -1,6 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { createMemoryRouter } from "react-router";
+import { RouterProvider } from "react-router/dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { describedText, findResult } from "../../test/result";
 import { AdminTaskNewPage } from "./AdminTaskNewPage";
@@ -19,13 +20,11 @@ afterEach(() => {
 });
 
 function renderPage() {
-  render(
-    <MemoryRouter initialEntries={["/admin/tasks/new"]}>
-      <Routes>
-        <Route path="/admin/tasks/new" element={<AdminTaskNewPage />} />
-      </Routes>
-    </MemoryRouter>,
-  );
+  // 入力の途中で離れるときの確認（useBlocker）を使うので、data router の中に置く
+  const router = createMemoryRouter([{ path: "/admin/tasks/new", element: <AdminTaskNewPage /> }], {
+    initialEntries: ["/admin/tasks/new"],
+  });
+  render(<RouterProvider router={router} />);
 }
 
 /** 成長タスクでクイズを選び、タスクの項目を埋める */

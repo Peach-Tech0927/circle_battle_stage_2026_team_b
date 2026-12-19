@@ -305,13 +305,31 @@ export const submissionSchema = z.object({
 export type Submission = z.infer<typeof submissionSchema>;
 
 /**
- * メンバー向けのタスクの詳細（GET /api/tasks/:taskId）の応答。一覧と共通の memberTaskSchema に adminRelease と submission を足したもの。
+ * 判定の依頼が差し戻されたことの知らせ（タスクの詳細の adminReturn、#78）。差し戻された本人にだけ返す。
+ * 差し戻した運営の名前は含めない
+ */
+export const adminReturnSchema = z.object({
+  /** 差し戻された日時（ISO 8601, UTC。progress.returned_at） */
+  returnedAt: z.string(),
+  /** 運営が書いた、直してほしい点 */
+  note: z.string(),
+});
+export type AdminReturn = z.infer<typeof adminReturnSchema>;
+
+/**
+ * メンバー向けのタスクの詳細（GET /api/tasks/:taskId）の応答。一覧と共通の memberTaskSchema に、知らせ（adminRelease・adminReturn・approvalReversedAt）と
+ * 本人の提出物（submission）、クイズ（quiz・ownQuiz）を足したもの。
  * adminRelease は「その人のそのタスクでの直近の参加が運営に外されたもので、外されてから 30 日以内」のときだけ入り、ほかは null。
- * submission は、ログイン中の本人の外れていない進捗の提出物（#75）。取り下げて参加中に戻っていても返す（入力欄の初期値に使う）。
- * どちらも一覧（GET /api/tasks）には足さない（返す場所を詳細だけにするため）
+ * adminReturn は「本人が参加中で、その参加が差し戻されたことがある」ときだけ、最後の差し戻しの内容が入る。承認待ち・完了のあいだは null。
+ * approvalReversedAt は「本人の承認待ちが、運営の承認の取り消しで戻ったもの」のときだけ、取り消された日時が入る（#78）。
+ * 取り下げて依頼し直すと null に戻る。
+ * submission は、ログイン中の本人の外れていない進捗の提出物（#75）。取り下げ・差し戻しで参加中に戻っていても返す（入力欄の初期値に使う）。
+ * どれも一覧（GET /api/tasks）には足さない（返す場所を詳細だけにするため）
  */
 export const memberTaskDetailSchema = memberTaskSchema.extend({
   adminRelease: adminReleaseSchema.nullable(),
+  adminReturn: adminReturnSchema.nullable(),
+  approvalReversedAt: z.string().nullable(),
   submission: submissionSchema.nullable(),
   /** クイズ（#75）。方式が quiz で、本人が参加中のときだけ入る。正解は含めない */
   quiz: memberQuizSchema.nullable(),
@@ -671,6 +689,8 @@ export const timelineItemSchema = z.object({
   user: publicUserSchema,
   /** task はタスク完了、encounter は出会い。画面が表示を分けるのに使う */
   reason: z.enum(GRANT_REASONS),
+  /** どのタスクの分か。画面がタスクへのリンクにする。出会いの行と、タスクに結び付かない修正では null */
+  taskId: z.string().nullable(),
   /** 付与した時点のタスク名。出会いでは「◯◯ さんと会った」（◯◯ は付与した時点の相手の表示名） */
   taskTitle: z.string(),
   points: z.number().int(),
@@ -699,6 +719,8 @@ export const publicHistoryItemSchema = z.object({
   id: z.string(),
   /** task はタスク完了、encounter は出会い。本人用（myHistoryItemSchema）では全部の理由に広げる */
   reason: z.enum(GRANT_REASONS),
+  /** どのタスクの分か。画面がタスクへのリンクにする。出会いの行と、タスクに結び付かない修正では null */
+  taskId: z.string().nullable(),
   taskTitle: z.string(),
   points: z.number().int(),
   createdAt: z.string(),
@@ -822,6 +844,14 @@ export const adminSubmissionsResponseSchema = z.object({
   truncated: z.boolean(),
 });
 
+/**
+ * GET /api/admin/submissions/count の応答。承認待ちの参加の数（上限なし）。
+ * 一覧は LIST_LIMIT 件で切るので、運営のナビとホームに出す件数は別に数える（#78）
+ */
+export const adminSubmissionCountResponseSchema = z.object({
+  count: z.number().int().nonnegative(),
+});
+
 /** 有効な付与（取り消されていない、タスク完了の付与）の行。承認の取り消しには entryId を使う */
 const adminGrantSchema = z.object({
   entryId: z.string(),
@@ -830,7 +860,7 @@ const adminGrantSchema = z.object({
   createdAt: z.string(),
 });
 
-/** タスクの参加者 1 人。外れた人（released）は含めない */
+/** タスクの参加者 1 人。外れた人（released）は含めず、adminReleasedParticipantSchema で別に返す */
 export const adminParticipantSchema = z.object({
   progressId: z.string(),
   status: z.enum(["in_progress", "submitted", "completed"]),
@@ -844,20 +874,42 @@ export const adminParticipantSchema = z.object({
   hasSubmission: z.boolean(),
   /** クイズ（#75）に回答した回数（合格・不合格の両方）。クイズでないタスクでは 0 */
   quizAttemptCount: z.number().int().nonnegative(),
+  /** この参加の最後の差し戻し（日時と、運営が書いた直してほしい点）。差し戻したことがなければ null。状態によらず返す */
+  lastReturn: adminReturnSchema.nullable(),
+});
+
+/** タスクから外れた参加 1 件（#78）。同じ人が参加し直して、何度も外れることがある */
+export const adminReleasedParticipantSchema = z.object({
+  progressId: z.string(),
+  user: publicUserSchema,
+  /**
+   * member は本人の辞退、admin は運営が外したもの。
+   * 非承認・「参加から外す」・メンバーの無効化は DB で区別していないので、どれも admin になる
+   */
+  releasedReason: z.enum(PROGRESS_RELEASED_REASONS),
+  joinedAt: z.string(),
+  releasedAt: z.string(),
+  /** 運営が書いた、本人に伝えた理由。書かなかったとき・辞退・無効化では null */
+  note: z.string().nullable(),
 });
 
 /**
  * GET /api/admin/tasks/:taskId/participants の応答。参加者は参加した順に LIST_LIMIT 人まで。
- * truncated は、それより後に参加した人がいて切り捨てたかどうか
+ * truncated は、それより後に参加した人がいて切り捨てたかどうか。
+ * released は外れた参加で、外れた日時の新しい順に LIST_LIMIT 件まで（releasedTruncated は、それより古いものを切り捨てたかどうか）
  */
 export const adminParticipantsResponseSchema = z.object({
   task: adminTaskSummarySchema.extend({
+    /** 何をしたら完了か。承認するかどうかを決めるときに読む */
+    description: z.string(),
     status: taskStatusSchema,
     /** 新しく参加できない理由。空なら募集中。メンバー向けの memberTaskSchema の closedReasons と同じ決め方 */
     closedReasons: z.array(closedReasonSchema),
   }),
   participants: z.array(adminParticipantSchema),
   truncated: z.boolean(),
+  released: z.array(adminReleasedParticipantSchema),
+  releasedTruncated: z.boolean(),
 });
 
 /** 最近の承認 1 件（有効な付与の行）。取り消されたものは含めない */
@@ -978,6 +1030,22 @@ export const adminRejectResponseSchema = z.object({
 });
 
 /**
+ * POST /api/admin/progress/:progressId/return の本文。非承認と違い、reason は必須
+ * （参加は続くので、何を直せばよいかが分からないと本人が先へ進めない）。整え方と上限は非承認の理由と同じ
+ */
+export const adminReturnBodySchema = z.strictObject(
+  { reason: releasedNoteText.pipe(z.string("直してほしい点を入力してください")) },
+  "本文は { reason } の形で指定してください",
+);
+
+/** POST /api/admin/progress/:progressId/return の応答 */
+export const adminReturnResponseSchema = z.object({
+  ok: z.literal(true),
+  progressId: z.string(),
+  status: z.literal("in_progress"),
+});
+
+/**
  * POST /api/admin/point-entries/:entryId/reverse の応答。
  * status は戻した先。運営が判定するタスクは承認待ち（submitted）、クイズ（#75）は参加中（in_progress。もう一度答えられる）
  */
@@ -1055,6 +1123,7 @@ export type AdminMemberActionResponse = z.infer<typeof adminMemberActionResponse
 export type AdminSubmission = z.infer<typeof adminSubmissionSchema>;
 export type AdminSubmissionsResponse = z.infer<typeof adminSubmissionsResponseSchema>;
 export type AdminParticipant = z.infer<typeof adminParticipantSchema>;
+export type AdminReleasedParticipant = z.infer<typeof adminReleasedParticipantSchema>;
 export type AdminParticipantsResponse = z.infer<typeof adminParticipantsResponseSchema>;
 export type AdminRecentGrant = z.infer<typeof adminRecentGrantSchema>;
 export type AdminRecentGrantsResponse = z.infer<typeof adminRecentGrantsResponseSchema>;
@@ -1324,6 +1393,8 @@ export type EncounterGrantsResponse = z.infer<typeof encounterGrantsResponseSche
  *   rejected       … 承認待ちの参加が非承認になった（本人あて）
  *   removed        … 参加中の参加から運営に外された（本人あて）
  *   reversed       … 承認が取り消された（本人あて）
+ *   encounter_granted … 出会いのポイントが付いた（本人あて。運営が「ポイントを付ける」を押したとき、出会い 1 件につき 2 人へ 1 件ずつ）
+ *   returned       … 判定の依頼が差し戻された（本人あて。参加は続いている）
  */
 export const NOTIFICATION_KINDS = [
   "announcement",
@@ -1332,6 +1403,8 @@ export const NOTIFICATION_KINDS = [
   "rejected",
   "removed",
   "reversed",
+  "encounter_granted",
+  "returned",
 ] as const;
 export const notificationKindSchema = z.enum(NOTIFICATION_KINDS);
 export type NotificationKind = z.infer<typeof notificationKindSchema>;
@@ -1382,11 +1455,11 @@ export const notificationPageQuerySchema = z.strictObject({
 export const notificationItemSchema = z.object({
   id: z.string(),
   kind: notificationKindSchema,
-  /** announcement はお知らせのタイトル。それ以外は、出来事の時点のタスク名 */
+  /** announcement はお知らせのタイトル。encounter_granted は付与した時点の相手の表示名。それ以外は、出来事の時点のタスク名 */
   title: z.string(),
-  /** task_published は配点、approved は付与した点数、reversed は差し引いた点数（マイナス）。ほかは null */
+  /** task_published は配点、approved・encounter_granted は付与した点数、reversed は差し引いた点数（マイナス）。ほかは null */
   points: z.number().int().nullable(),
-  /** どのタスクの通知か。announcement は null */
+  /** どのタスクの通知か。announcement・encounter_granted は null */
   taskId: z.string().nullable(),
   createdAt: z.string(),
   read: z.boolean(),

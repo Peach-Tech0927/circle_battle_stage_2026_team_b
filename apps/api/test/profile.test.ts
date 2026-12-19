@@ -66,6 +66,7 @@ async function setUpMember() {
 
   return {
     member,
+    taskB,
     old,
     revoked,
     reversal,
@@ -161,6 +162,7 @@ describe("GET /api/me/summary", () => {
         {
           id: s.regrant.id,
           reason: "task",
+          taskId: s.taskB.id,
           taskTitle: "タスクB",
           points: 25,
           createdAt: "2026-12-15T00:00:00.000Z",
@@ -171,6 +173,7 @@ describe("GET /api/me/summary", () => {
         {
           id: s.reversal.id,
           reason: "reversal",
+          taskId: s.taskB.id,
           taskTitle: "タスクB",
           points: -20,
           createdAt: "2026-12-14T00:00:00.000Z",
@@ -181,6 +184,7 @@ describe("GET /api/me/summary", () => {
         {
           id: s.revoked.id,
           reason: "task",
+          taskId: s.taskB.id,
           taskTitle: "タスクB",
           points: 20,
           createdAt: "2026-12-08T00:00:00.000Z",
@@ -191,6 +195,7 @@ describe("GET /api/me/summary", () => {
         {
           id: s.old.id,
           reason: "task",
+          taskId: expect.any(String),
           taskTitle: "タスクA",
           points: 10,
           createdAt: "2026-12-01T00:00:00.000Z",
@@ -258,6 +263,7 @@ describe("GET /api/users/:userId", () => {
         {
           id: s.regrant.id,
           reason: "task",
+          taskId: s.taskB.id,
           taskTitle: "タスクB",
           points: 25,
           createdAt: "2026-12-15T00:00:00.000Z",
@@ -265,6 +271,7 @@ describe("GET /api/users/:userId", () => {
         {
           id: s.old.id,
           reason: "task",
+          taskId: expect.any(String),
           taskTitle: "タスクA",
           points: 10,
           createdAt: "2026-12-01T00:00:00.000Z",
@@ -278,6 +285,7 @@ describe("GET /api/users/:userId", () => {
         "id",
         "points",
         "reason",
+        "taskId",
         "taskTitle",
       ]);
     }
