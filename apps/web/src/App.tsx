@@ -5,6 +5,8 @@ import { Button } from "./components/Button";
 import { Layout } from "./components/Layout";
 import { Loading } from "./components/LoadState";
 import { Notice } from "./components/Notice";
+import { AdminDevicesPage } from "./pages/AdminDevicesPage";
+import { AdminEncountersPage } from "./pages/AdminEncountersPage";
 import { AdminHomePage } from "./pages/AdminHomePage";
 import { AdminMembersPage } from "./pages/AdminMembersPage";
 import { AdminParticipantsPage } from "./pages/AdminParticipantsPage";
@@ -91,6 +93,8 @@ export function App() {
               <Route path="submissions" element={<AdminSubmissionsPage />} />
               <Route path="tasks/:taskId/participants" element={<AdminParticipantsPage />} />
               <Route path="members" element={<AdminMembersPage />} />
+              <Route path="devices" element={<AdminDevicesPage />} />
+              <Route path="encounters" element={<AdminEncountersPage />} />
               <Route path="*" element={<NotFoundPage />} />
             </Route>
             <Route path="*" element={<NotFoundPage />} />

@@ -165,6 +165,7 @@ describe("GET /api/me/summary", () => {
           createdAt: "2026-12-15T00:00:00.000Z",
           reversed: false,
           reversesEntryId: null,
+          reversedReason: null,
         },
         {
           id: s.reversal.id,
@@ -174,6 +175,7 @@ describe("GET /api/me/summary", () => {
           createdAt: "2026-12-14T00:00:00.000Z",
           reversed: false,
           reversesEntryId: s.revoked.id,
+          reversedReason: "task",
         },
         {
           id: s.revoked.id,
@@ -183,6 +185,7 @@ describe("GET /api/me/summary", () => {
           createdAt: "2026-12-08T00:00:00.000Z",
           reversed: true,
           reversesEntryId: null,
+          reversedReason: null,
         },
         {
           id: s.old.id,
@@ -192,6 +195,7 @@ describe("GET /api/me/summary", () => {
           createdAt: "2026-12-01T00:00:00.000Z",
           reversed: false,
           reversesEntryId: null,
+          reversedReason: null,
         },
       ],
       nextCursor: null,
@@ -252,16 +256,29 @@ describe("GET /api/users/:userId", () => {
       items: [
         {
           id: s.regrant.id,
+          reason: "task",
           taskTitle: "タスクB",
           points: 25,
           createdAt: "2026-12-15T00:00:00.000Z",
         },
-        { id: s.old.id, taskTitle: "タスクA", points: 10, createdAt: "2026-12-01T00:00:00.000Z" },
+        {
+          id: s.old.id,
+          reason: "task",
+          taskTitle: "タスクA",
+          points: 10,
+          createdAt: "2026-12-01T00:00:00.000Z",
+        },
       ],
       nextCursor: null,
     });
     for (const item of profile.history.items) {
-      expect(Object.keys(item).sort()).toEqual(["createdAt", "id", "points", "taskTitle"]);
+      expect(Object.keys(item).sort()).toEqual([
+        "createdAt",
+        "id",
+        "points",
+        "reason",
+        "taskTitle",
+      ]);
     }
 
     // 順位はマイページと同じ
@@ -406,6 +423,10 @@ describe("獲得履歴のページ分け", () => {
     );
     expect(rest.items.map((item) => item.id)).toEqual(all.slice(30).map((e) => e.id));
     expect(rest.nextCursor).toBeNull();
+    // 取り消しの行は、取り消した付与がどのページにあっても、その理由（タスク）を持つ。ほかの行は null
+    for (const item of [...summary.history.items, ...rest.items]) {
+      expect(item.reversedReason).toBe(item.reason === "reversal" ? "task" : null);
+    }
 
     // 最初のページも /api/me/history で取れる
     const first = await getJson<MyHistoryResponse>("/api/me/history", member.cookie);

@@ -47,7 +47,7 @@ export function RankingPage() {
   return (
     <>
       <PageTitle title="ランキング">
-        タスクをクリアして獲得したポイントの順位です。同じポイントの人は同じ順位になります。
+        タスクのクリアや、メンバーとの出会いで獲得したポイントの順位です。同じポイントの人は同じ順位になります。
       </PageTitle>
 
       <RisingSection />

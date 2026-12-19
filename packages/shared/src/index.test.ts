@@ -1,8 +1,17 @@
 import { describe, expect, test } from "vitest";
 import {
+  ENCOUNTER_MAX_AGE_SEC,
+  assignDeviceSchema,
   closesAtPastIssues,
+  createDeviceSchema,
+  deviceEncounterInputSchema,
+  deviceEncounterResponseSchema,
+  encounterGrantsQuerySchema,
+  publicHistoryItemSchema,
+  timelineItemSchema,
   createTaskSchema,
   memberTaskSchema,
+  myHistoryItemSchema,
   sanitizeProfileName,
   taskTextLength,
   updateTaskSchema,
@@ -409,5 +418,163 @@ describe("sanitizeProfileName", () => {
 
   test("絵文字（ZWJ でつないだものも）は残す", () => {
     expect(sanitizeProfileName(`桃${FAMILY}`)).toBe(`桃${FAMILY}`);
+  });
+});
+
+describe("deviceEncounterInputSchema", () => {
+  const input = { peerBeaconId: "a1b2c3d4e5f6", ageSec: 12, rssi: -48, durationSec: 3 };
+  const paths = (override: Record<string, unknown>) => {
+    const result = deviceEncounterInputSchema.safeParse({ ...input, ...override });
+    return result.success ? undefined : result.error.issues.map((issue) => issue.path[0]);
+  };
+
+  test("正しい入力は通る。rssi と durationSec は省ける", () => {
+    expect(deviceEncounterInputSchema.safeParse(input).success).toBe(true);
+    expect(
+      deviceEncounterInputSchema.safeParse({ peerBeaconId: "a1b2c3d4e5f6", ageSec: 0 }).success,
+    ).toBe(true);
+  });
+
+  test.each([
+    ["大文字", "A1B2C3D4E5F6"],
+    ["11 文字", "a1b2c3d4e5f"],
+    ["13 文字", "a1b2c3d4e5f6a"],
+    ["16 進でない文字", "a1b2c3d4e5fg"],
+    ["コロン区切り", "a1:b2:c3:d4:e5"],
+    ["数値", 123456789012],
+  ])("peerBeaconId が %s なら断る", (_, peerBeaconId) => {
+    expect(paths({ peerBeaconId })).toEqual(["peerBeaconId"]);
+  });
+
+  test("ageSec は 0 と 7 日ちょうどは通り、範囲の外と小数は断る", () => {
+    expect(paths({ ageSec: ENCOUNTER_MAX_AGE_SEC })).toBeUndefined();
+    expect(ENCOUNTER_MAX_AGE_SEC).toBe(604800);
+    expect(paths({ ageSec: ENCOUNTER_MAX_AGE_SEC + 1 })).toEqual(["ageSec"]);
+    expect(paths({ ageSec: -1 })).toEqual(["ageSec"]);
+    expect(paths({ ageSec: 1.5 })).toEqual(["ageSec"]);
+    expect(paths({ ageSec: "12" })).toEqual(["ageSec"]);
+    expect(paths({ ageSec: undefined })).toEqual(["ageSec"]);
+  });
+
+  test("rssi は -127〜20、durationSec は 0〜86400 の整数", () => {
+    expect(paths({ rssi: -127 })).toBeUndefined();
+    expect(paths({ rssi: 20 })).toBeUndefined();
+    expect(paths({ rssi: -128 })).toEqual(["rssi"]);
+    expect(paths({ rssi: 21 })).toEqual(["rssi"]);
+    expect(paths({ durationSec: 86400 })).toBeUndefined();
+    expect(paths({ durationSec: 86401 })).toEqual(["durationSec"]);
+    expect(paths({ durationSec: -1 })).toEqual(["durationSec"]);
+    expect(paths({ rssi: null })).toEqual(["rssi"]);
+  });
+
+  test("知らない項目は断る", () => {
+    expect(deviceEncounterInputSchema.safeParse({ ...input, userId: "x" }).success).toBe(false);
+  });
+});
+
+describe("deviceEncounterResponseSchema", () => {
+  test("recorded・duplicate は peerName を持ち、ignored は理由を持つ", () => {
+    expect(
+      deviceEncounterResponseSchema.parse({ ok: true, result: "recorded", peerName: "もも" }),
+    ).toEqual({ ok: true, result: "recorded", peerName: "もも" });
+    // ignored に peerName が混ざっても応答には出さない
+    expect(
+      deviceEncounterResponseSchema.parse({
+        ok: true,
+        result: "ignored",
+        reason: "unknown_peer",
+        peerName: "もも",
+      }),
+    ).toEqual({ ok: true, result: "ignored", reason: "unknown_peer" });
+    expect(
+      deviceEncounterResponseSchema.safeParse({ ok: true, result: "ignored", reason: "other" })
+        .success,
+    ).toBe(false);
+  });
+});
+
+describe("createDeviceSchema", () => {
+  const paths = (label: unknown) => {
+    const result = createDeviceSchema.safeParse({ label });
+    return result.success ? undefined : result.error.issues.map((issue) => issue.path[0]);
+  };
+
+  test("30 文字は通り、31 文字は断る。前後の空白は取る", () => {
+    expect(paths("あ".repeat(30))).toBeUndefined();
+    expect(paths("あ".repeat(31))).toEqual(["label"]);
+    expect(createDeviceSchema.parse({ label: "  StickC 1 号機  " }).label).toBe("StickC 1 号機");
+  });
+
+  test.each([
+    ["空", ""],
+    ["空白だけ", "   "],
+    ["改行", "a\nb"],
+    ["双方向制御文字", "a\u202eb"],
+    ["数値", 1],
+  ])("%s は断る", (_, label) => {
+    expect(paths(label)).toEqual(["label"]);
+  });
+
+  test("知らない項目は断る", () => {
+    expect(createDeviceSchema.safeParse({ label: "a", beaconId: "a1b2c3d4e5f6" }).success).toBe(
+      false,
+    );
+  });
+});
+
+describe("assignDeviceSchema", () => {
+  test("ID の形の文字列と null は通る", () => {
+    expect(
+      assignDeviceSchema.safeParse({ userId: "00000000-0000-4000-8000-000000000000" }).success,
+    ).toBe(true);
+    expect(assignDeviceSchema.safeParse({ userId: null }).success).toBe(true);
+  });
+
+  test.each([
+    ["空", ""],
+    ["パスの区切り", "../x"],
+    ["65 文字", "a".repeat(65)],
+    ["省略", undefined],
+  ])("userId が %s なら断る", (_, userId) => {
+    expect(assignDeviceSchema.safeParse({ userId }).success).toBe(false);
+  });
+});
+
+describe("encounterGrantsQuerySchema", () => {
+  test("after は省けて、カーソルの形でなければ断る", () => {
+    expect(encounterGrantsQuerySchema.safeParse({}).success).toBe(true);
+    expect(
+      encounterGrantsQuerySchema.safeParse({ after: "2026-12-19T09:30:00.000Z_abc" }).success,
+    ).toBe(true);
+    expect(encounterGrantsQuerySchema.safeParse({ after: "2026-12-19" }).success).toBe(false);
+    expect(
+      encounterGrantsQuerySchema.safeParse({ after: "2026-02-30T09:30:00.000Z_abc" }).success,
+    ).toBe(false);
+  });
+});
+
+describe("獲得の行の理由", () => {
+  const user = { id: "u1", githubUsername: "u", name: null, avatarUrl: null };
+  const row = { id: "e1", taskTitle: "t", points: 10, createdAt: "2026-12-19T09:30:00.000Z" };
+
+  test("タイムラインと公開の履歴は task と encounter だけを通す", () => {
+    for (const reason of ["task", "encounter"]) {
+      expect(timelineItemSchema.safeParse({ ...row, user, reason }).success).toBe(true);
+      expect(publicHistoryItemSchema.safeParse({ ...row, reason }).success).toBe(true);
+    }
+    for (const reason of ["reversal", "adjustment", undefined]) {
+      expect(timelineItemSchema.safeParse({ ...row, user, reason }).success).toBe(false);
+      expect(publicHistoryItemSchema.safeParse({ ...row, reason }).success).toBe(false);
+    }
+  });
+
+  test("本人の履歴の reversedReason は、取り消した付与の理由（task・encounter）か null だけを通し、省けない", () => {
+    const mine = { ...row, reason: "reversal", reversed: false, reversesEntryId: "g1" };
+    for (const reversedReason of ["task", "encounter", null]) {
+      expect(myHistoryItemSchema.safeParse({ ...mine, reversedReason }).success).toBe(true);
+    }
+    for (const reversedReason of ["reversal", "adjustment", undefined]) {
+      expect(myHistoryItemSchema.safeParse({ ...mine, reversedReason }).success).toBe(false);
+    }
   });
 });

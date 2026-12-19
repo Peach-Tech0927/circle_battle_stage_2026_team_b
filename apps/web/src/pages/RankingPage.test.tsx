@@ -37,6 +37,12 @@ test("同点は同じ順位で並び、自分の行には「あなた」が付�
   renderApp("/ranking");
 
   const list = await screen.findByRole("list", { name: "今週のランキング" });
+  // タスクだけでなく、出会いのポイントも含む順位だと伝える
+  expect(
+    screen.getByText(
+      "タスクのクリアや、メンバーとの出会いで獲得したポイントの順位です。同じポイントの人は同じ順位になります。",
+    ),
+  ).toBeTruthy();
   const rows = within(list).getAllByRole("listitem");
   // 行の文字にはアイコンの代わりの 1 文字も入るので、順位・名前・ポイントの並びで確かめる
   expect(rows).toHaveLength(3);

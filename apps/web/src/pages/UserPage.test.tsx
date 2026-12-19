@@ -19,7 +19,13 @@ function profile(fields: Partial<UserProfileResponse> = {}): UserProfileResponse
     weekRank: null,
     history: {
       items: [
-        { id: "e1", taskTitle: "README を書く", points: 20, createdAt: "2026-12-19T09:30:00.000Z" },
+        {
+          id: "e1",
+          reason: "task",
+          taskTitle: "README を書く",
+          points: 20,
+          createdAt: "2026-12-19T09:30:00.000Z",
+        },
       ],
       nextCursor: null,
     },
@@ -113,7 +119,13 @@ test("履歴の「もっと見る」は、そのユーザーの history に next
     [`GET /api/users/${U1}/history`]: () =>
       Response.json({
         items: [
-          { id: "e0", taskTitle: "写真を撮る", points: 5, createdAt: "2026-12-18T09:30:00.000Z" },
+          {
+            id: "e0",
+            reason: "task",
+            taskTitle: "写真を撮る",
+            points: 5,
+            createdAt: "2026-12-18T09:30:00.000Z",
+          },
         ],
         nextCursor: null,
       }),
@@ -146,7 +158,13 @@ test("続きがまだあるときは、「もっと見る」が残り、フォ�
     [`GET /api/users/${U1}/history`]: () =>
       Response.json({
         items: [
-          { id: "e0", taskTitle: "写真を撮る", points: 5, createdAt: "2026-12-18T09:30:00.000Z" },
+          {
+            id: "e0",
+            reason: "task",
+            taskTitle: "写真を撮る",
+            points: 5,
+            createdAt: "2026-12-18T09:30:00.000Z",
+          },
         ],
         nextCursor: "cursor-2",
       }),
@@ -196,6 +214,7 @@ test("前のユーザーの「もっと見る」の応答が、移ったあと�
             items: [
               {
                 id: "x1",
+                reason: "task",
                 taskTitle: "写真を撮る",
                 points: 5,
                 createdAt: "2026-12-18T09:30:00.000Z",
@@ -215,7 +234,13 @@ test("前のユーザーの「もっと見る」の応答が、移ったあと�
   more.resolve(
     Response.json({
       items: [
-        { id: "e0", taskTitle: "古いタスク", points: 5, createdAt: "2026-12-17T09:30:00.000Z" },
+        {
+          id: "e0",
+          reason: "task",
+          taskTitle: "古いタスク",
+          points: 5,
+          createdAt: "2026-12-17T09:30:00.000Z",
+        },
       ],
       nextCursor: null,
     }),
@@ -225,4 +250,32 @@ test("前のユーザーの「もっと見る」の応答が、移ったあと�
   expect(rows).toHaveLength(1);
   expect(screen.queryByText(/古いタスク/)).toBeNull();
   expect(errors).not.toHaveBeenCalled();
+});
+
+test("獲得履歴の出会いの行は「△△ さんと会った」と出す", async () => {
+  mockApi({
+    [`GET /api/users/${U1}`]: () =>
+      Response.json(
+        profile({
+          history: {
+            items: [
+              {
+                id: "e2",
+                reason: "encounter",
+                taskTitle: "りんご さんと会った",
+                points: 10,
+                createdAt: "2026-12-19T09:30:00.000Z",
+              },
+            ],
+            nextCursor: null,
+          },
+        }),
+      ),
+  });
+  renderApp(`/users/${U1}`);
+
+  const row = within(await screen.findByRole("list", { name: "獲得履歴" })).getByRole("listitem");
+  expect(within(row).getByText("りんご さんと会った")).toBeTruthy();
+  expect(row.textContent).not.toContain("『");
+  expect(row.textContent).not.toContain("クリア");
 });

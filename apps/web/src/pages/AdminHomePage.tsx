@@ -32,6 +32,20 @@ export function AdminHomePage() {
           メンバーを見る
         </ButtonLink>
       </Card>
+
+      <Card title="デバイス">
+        <p>名札デバイスを登録し、メンバーに割り当てます。</p>
+        <ButtonLink to="/admin/devices" variant="outline">
+          デバイスを見る
+        </ButtonLink>
+      </Card>
+
+      <Card title="出会い">
+        <p>デバイスが記録した出会いの一覧です。ここから、出会いのポイントを付けます。</p>
+        <ButtonLink to="/admin/encounters" variant="outline">
+          出会いを見る
+        </ButtonLink>
+      </Card>
     </>
   );
 }

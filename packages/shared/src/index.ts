@@ -98,11 +98,22 @@ export const PROGRESS_STATUSES = ["in_progress", "submitted", "completed", "rele
 export const PROGRESS_RELEASED_REASONS = ["member", "admin"] as const;
 
 /**
- * ポイントの台帳に行を足した理由。task はタスク完了、reversal は承認の取り消し、
- * adjustment は運営による修正（値だけ定義し、初期は使わない）。
+ * ポイントの台帳に行を足した理由。task はタスク完了、reversal は付与の取り消し、
+ * adjustment は運営による修正（値だけ定義し、初期は使わない）、encounter は名札デバイスでの出会い。
  * 増やすときはここを変更し、pnpm db:generate を実行する
  */
-export const POINT_ENTRY_REASONS = ["task", "reversal", "adjustment"] as const;
+export const POINT_ENTRY_REASONS = ["task", "reversal", "adjustment", "encounter"] as const;
+export type PointEntryReason = (typeof POINT_ENTRY_REASONS)[number];
+
+/**
+ * 「有効な獲得」になる付与の理由。みんなの獲得と、ほかの人に見せる獲得履歴に並ぶ。
+ * 画面はこの値で「『タスク名』をクリア」と「◯◯ さんと会った」を出し分ける
+ */
+export const GRANT_REASONS = ["task", "encounter"] as const;
+export type GrantReason = (typeof GRANT_REASONS)[number];
+
+/** 出会い 1 回で、2 人それぞれに付く点数。運営は変えられない（タスクには結び付けない） */
+export const ENCOUNTER_POINTS = 10;
 
 export const progressStatusSchema = z.enum(PROGRESS_STATUSES);
 export type ProgressStatus = z.infer<typeof progressStatusSchema>;
@@ -446,12 +457,14 @@ export const risingResponseSchema = weekBoundsSchema.extend({
 });
 export type RisingResponse = z.infer<typeof risingResponseSchema>;
 
-/** タイムラインの 1 行。有効な獲得（取り消されていない、タスク完了の付与）だけ */
+/** タイムラインの 1 行。有効な獲得（取り消されていない、タスク完了か出会いの付与）だけ */
 export const timelineItemSchema = z.object({
   /** 台帳の行の ID */
   id: z.string(),
   user: publicUserSchema,
-  /** 付与した時点のタスク名 */
+  /** task はタスク完了、encounter は出会い。画面が表示を分けるのに使う */
+  reason: z.enum(GRANT_REASONS),
+  /** 付与した時点のタスク名。出会いでは「◯◯ さんと会った」（◯◯ は付与した時点の相手の表示名） */
   taskTitle: z.string(),
   points: z.number().int(),
   /** 付与した日時（ISO 8601, UTC） */
@@ -477,6 +490,8 @@ const pointStandingSchema = z.object({
 /** ほかの人に見せる獲得履歴の 1 行。有効な獲得だけで、取り消しの記録は含めない */
 export const publicHistoryItemSchema = z.object({
   id: z.string(),
+  /** task はタスク完了、encounter は出会い。本人用（myHistoryItemSchema）では全部の理由に広げる */
+  reason: z.enum(GRANT_REASONS),
   taskTitle: z.string(),
   points: z.number().int(),
   createdAt: z.string(),
@@ -484,13 +499,16 @@ export const publicHistoryItemSchema = z.object({
 
 /**
  * 本人に見せる獲得履歴の 1 行。付与・取り消し・運営の修正のすべて。
- * reason が task で reversed が true なら、あとで取り消された付与。
- * reason が reversal の行は、reversesEntryId が取り消した付与の行を指す
+ * reason が task・encounter で reversed が true なら、あとで取り消された付与。
+ * reason が reversal の行は、reversesEntryId が取り消した付与の行を指し、reversedReason がその付与の理由（task か encounter）。
+ * reversedReason は reversal の行だけが持ち、それ以外の行は null。取り消した付与が別のページにあっても、
+ * 画面が取り消しの言い方（タスクか出会いか）を決められるよう、行ごとに返す
  */
 export const myHistoryItemSchema = publicHistoryItemSchema.extend({
   reason: z.enum(POINT_ENTRY_REASONS),
   reversed: z.boolean(),
   reversesEntryId: z.string().nullable(),
+  reversedReason: z.enum(GRANT_REASONS).nullable(),
 });
 
 /** 取り組み中のタスク（参加中・承認待ち）の 1 件 */
@@ -725,3 +743,255 @@ export type AdminRecentGrantsResponse = z.infer<typeof adminRecentGrantsResponse
 export type AdminApproveResponse = z.infer<typeof adminApproveResponseSchema>;
 export type AdminRejectResponse = z.infer<typeof adminRejectResponseSchema>;
 export type AdminReverseResponse = z.infer<typeof adminReverseResponseSchema>;
+
+// ---- 名札デバイスと出会い（docs/encounter-design.html） ----
+
+/** デバイスの状態。active は使える、disabled は無効（紛失もこれで扱う）。増やすときは pnpm db:generate を実行する */
+export const DEVICE_STATUSES = ["active", "disabled"] as const;
+export type DeviceStatus = (typeof DEVICE_STATUSES)[number];
+
+/** デバイスの名前の上限（文字数）。DB の CHECK（length() between 1 and 30）と同じ */
+export const DEVICE_LABEL_MAX = 30;
+
+/**
+ * 電波で名乗る ID（beacon_id）の形。サーバーが作る 6 バイトの乱数を、小文字の 16 進 12 文字で書いたもの。
+ * DB の CHECK（devices_beacon_id_format）と同じ決まり
+ */
+export const BEACON_ID_PATTERN = /^[0-9a-f]{12}$/;
+
+/** デバイスが「何秒前に会ったか」として送れる上限（7 日）。大昔の出会いを送らせないため */
+export const ENCOUNTER_MAX_AGE_SEC = 7 * 24 * 60 * 60;
+
+/** 運営の出会いの一覧の、1 ページの件数 */
+export const ADMIN_ENCOUNTER_PAGE_SIZE = 50;
+
+/** お祝い（GET /api/me/encounter-grants）で 1 回に返す件数 */
+export const ENCOUNTER_GRANTS_LIMIT = 20;
+
+/** URL や本文で受け取るユーザーの ID の形。画面の isId（apps/web/src/ids.ts）と同じ */
+const ID_PATTERN = /^[0-9A-Za-z_-]{1,64}$/;
+
+/** POST /api/device/encounters の本文。デバイスが送る */
+export const deviceEncounterInputSchema = z.strictObject({
+  /** 相手の beacon_id */
+  peerBeaconId: z
+    .string("相手の ID を指定してください")
+    .regex(BEACON_ID_PATTERN, "相手の ID は小文字の 16 進 12 文字にしてください"),
+  /** 何秒前に会ったか。サーバーが「受け取った時刻 − ageSec」を会った時刻にする（デバイスは時計を持たない） */
+  ageSec: z
+    .number("ageSec は数値で指定してください")
+    .int("ageSec は整数にしてください")
+    .min(0, "ageSec は 0 以上にしてください")
+    .max(ENCOUNTER_MAX_AGE_SEC, `ageSec は ${ENCOUNTER_MAX_AGE_SEC} 以下にしてください`),
+  /** 判定したときの電波の強さ。省略できる */
+  rssi: z
+    .number("rssi は数値で指定してください")
+    .int("rssi は整数にしてください")
+    .min(-127, "rssi は -127 以上にしてください")
+    .max(20, "rssi は 20 以下にしてください")
+    .optional(),
+  /** 近くにいた秒数。省略できる */
+  durationSec: z
+    .number("durationSec は数値で指定してください")
+    .int("durationSec は整数にしてください")
+    .min(0, "durationSec は 0 以上にしてください")
+    .max(86400, "durationSec は 86400 以下にしてください")
+    .optional(),
+});
+export type DeviceEncounterInput = z.infer<typeof deviceEncounterInputSchema>;
+
+/**
+ * 記録しなかった理由（result が ignored のとき）。デバイスがやり直さないよう、200 で返す。
+ *   no_owner      … 送ってきたデバイスに持ち主がいない（相手の状態にかかわらず、これを返す）
+ *   self          … 相手が自分自身
+ *   unknown_peer  … 相手の beacon_id が登録されていない
+ *   peer_disabled … 相手のデバイスが無効
+ *   peer_no_owner … 相手のデバイスに持ち主がいない
+ */
+export const ENCOUNTER_IGNORED_REASONS = [
+  "no_owner",
+  "self",
+  "unknown_peer",
+  "peer_disabled",
+  "peer_no_owner",
+] as const;
+export type EncounterIgnoredReason = (typeof ENCOUNTER_IGNORED_REASONS)[number];
+
+/**
+ * POST /api/device/encounters の応答（200）。
+ * recorded は記録した、duplicate は同じ 2 人の今日の記録がもうある。peerName（相手の持ち主の表示名、無ければ GitHub のユーザー名）は
+ * この 2 つのときだけ返す。持ち主のいないデバイスには、相手の状態も名前も返さない
+ */
+export const deviceEncounterResponseSchema = z.discriminatedUnion("result", [
+  z.object({ ok: z.literal(true), result: z.literal("recorded"), peerName: z.string() }),
+  z.object({ ok: z.literal(true), result: z.literal("duplicate"), peerName: z.string() }),
+  z.object({
+    ok: z.literal(true),
+    result: z.literal("ignored"),
+    reason: z.enum(ENCOUNTER_IGNORED_REASONS),
+  }),
+]);
+export type DeviceEncounterResponse = z.infer<typeof deviceEncounterResponseSchema>;
+
+/** POST /api/admin/devices の本文。名前は 1 行・1〜30 文字（タスクのタイトルと同じ文字の決まり） */
+export const createDeviceSchema = z.strictObject({
+  label: taskText("名前", DEVICE_LABEL_MAX, false),
+});
+export type CreateDeviceInput = z.infer<typeof createDeviceSchema>;
+
+/** POST /api/admin/devices/:deviceId/assign の本文。null は持ち主を外す */
+export const assignDeviceSchema = z.strictObject({
+  userId: z
+    .string("メンバーを選んでください")
+    .regex(ID_PATTERN, "メンバーの ID が正しくありません")
+    .nullable(),
+});
+export type AssignDeviceInput = z.infer<typeof assignDeviceSchema>;
+
+/**
+ * 運営が見るデバイス 1 台。鍵とそのハッシュは返さない（鍵は登録の応答で 1 回だけ返す）。
+ * 持ち主は公開してよい項目だけ（運営かどうかは返さない）
+ */
+export const adminDeviceSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  /** 電波で名乗る ID。小文字の 16 進 12 文字 */
+  beaconId: z.string(),
+  status: z.enum(DEVICE_STATUSES),
+  /** 今の持ち主。割り当てていなければ null */
+  owner: publicUserSchema.nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type AdminDevice = z.infer<typeof adminDeviceSchema>;
+
+/** GET /api/admin/devices の応答。全部のデバイスを登録した順に */
+export const adminDevicesResponseSchema = z.object({ items: z.array(adminDeviceSchema) });
+export type AdminDevicesResponse = z.infer<typeof adminDevicesResponseSchema>;
+
+/**
+ * POST /api/admin/devices の応答（201）。apiKey を返すのはこの 1 回だけで、サーバーにはハッシュしか残らない。
+ * 応答には Cache-Control: no-store が付く
+ */
+export const adminCreateDeviceResponseSchema = z.object({
+  ok: z.literal(true),
+  device: adminDeviceSchema,
+  /** デバイスの鍵（Authorization: Bearer に入れる値）。43 文字 */
+  apiKey: z.string(),
+});
+export type AdminCreateDeviceResponse = z.infer<typeof adminCreateDeviceResponseSchema>;
+
+/** 割り当て・無効化・有効に戻す の応答。変えたあとのデバイス */
+export const adminDeviceActionResponseSchema = z.object({
+  ok: z.literal(true),
+  device: adminDeviceSchema,
+});
+export type AdminDeviceActionResponse = z.infer<typeof adminDeviceActionResponseSchema>;
+
+/**
+ * デバイスの操作が断られたときの error（デバイスがない not_found は 404）。
+ *   member_not_found   … 割り当てるメンバーがいない（404）
+ *   member_disabled    … 割り当てるメンバーが無効（409）
+ *   already_has_device … その人はもう別のデバイスを持っている（409。1 人 1 台）
+ *   already_disabled   … もう無効になっている（409）
+ *   not_disabled       … 無効になっていない（409。有効に戻そうとしたとき）
+ */
+export const ADMIN_DEVICE_ERRORS = [
+  "member_not_found",
+  "member_disabled",
+  "already_has_device",
+  "already_disabled",
+  "not_disabled",
+] as const;
+export type AdminDeviceError = (typeof ADMIN_DEVICE_ERRORS)[number];
+
+/**
+ * 出会いの状態。2 つの日時（grantedAt・cancelledAt）から決まる。
+ *   pending   … 未付与
+ *   granted   … 付与済み
+ *   cancelled … 取り消し済み（grantedAt があれば、付与のあとに取り消してポイントも戻した）
+ */
+export const ENCOUNTER_STATUSES = ["pending", "granted", "cancelled"] as const;
+export type EncounterStatus = (typeof ENCOUNTER_STATUSES)[number];
+
+/** 運営が見る出会い 1 件 */
+export const adminEncounterSchema = z.object({
+  id: z.string(),
+  /** 2 人（ID が文字の順で先の人、後の人の順）。公開してよい項目だけ */
+  users: z.tuple([publicUserSchema, publicUserSchema]),
+  /** 会った日時（ISO 8601, UTC）。受け取った日時から「何秒前」を引いたもの */
+  metAt: z.string(),
+  /** 会った日（日本時間、2026-12-19 の形） */
+  metOn: z.string(),
+  status: z.enum(ENCOUNTER_STATUSES),
+  /** ポイントを付けた日時。まだなら null */
+  grantedAt: z.string().nullable(),
+  /** 取り消した日時。取り消していなければ null */
+  cancelledAt: z.string().nullable(),
+  /** 判定したときの電波の強さ。送られなければ null */
+  rssi: z.number().int().nullable(),
+  /** 近くにいた秒数。送られなければ null */
+  durationSec: z.number().int().nullable(),
+});
+export type AdminEncounter = z.infer<typeof adminEncounterSchema>;
+
+/**
+ * GET /api/admin/encounters の応答。新しい順（metAt、同じなら id）に ADMIN_ENCOUNTER_PAGE_SIZE 件ずつ。
+ * 続きは nextCursor を ?cursor= に渡して取る（タイムラインと同じ形）
+ */
+export const adminEncountersResponseSchema = z.object({
+  items: z.array(adminEncounterSchema),
+  nextCursor: z.string().nullable(),
+  /** 未付与で取り消していない出会いの数（全体）。最初のページ（cursor なし）だけに入れ、続きのページでは null */
+  pendingCount: z.number().int().nonnegative().nullable(),
+});
+export type AdminEncountersResponse = z.infer<typeof adminEncountersResponseSchema>;
+
+/** POST /api/admin/encounters/grant の応答。付けた出会いの件数（0 件でも 200）。1 件につき 2 人に付く */
+export const adminEncounterGrantResponseSchema = z.object({
+  ok: z.literal(true),
+  grantedCount: z.number().int().nonnegative(),
+});
+export type AdminEncounterGrantResponse = z.infer<typeof adminEncounterGrantResponseSchema>;
+
+/** POST /api/admin/encounters/:encounterId/cancel の応答。取り消したあとの出会い */
+export const adminEncounterCancelResponseSchema = z.object({
+  ok: z.literal(true),
+  encounter: adminEncounterSchema,
+});
+export type AdminEncounterCancelResponse = z.infer<typeof adminEncounterCancelResponseSchema>;
+
+/**
+ * 出会いの操作が断られたときの error（出会いがない not_found は 404）。
+ *   already_cancelled … もう取り消してある（409）
+ */
+export const ADMIN_ENCOUNTER_ERRORS = ["already_cancelled"] as const;
+export type AdminEncounterError = (typeof ADMIN_ENCOUNTER_ERRORS)[number];
+
+/**
+ * GET /api/me/encounter-grants のクエリ。after は「この行まで見た」を表す位置（pointCursorSchema の形）。
+ * 省くと 24 時間前より後の付与を返す
+ */
+export const encounterGrantsQuerySchema = z.object({ after: pointCursorSchema.optional() });
+
+/** お祝いの 1 行。本人の、出会いの付与のうち取り消されていないもの */
+export const encounterGrantSchema = z.object({
+  /** 台帳の行の ID */
+  id: z.string(),
+  /** 会った相手（公開してよい項目） */
+  peer: publicUserSchema,
+  points: z.number().int(),
+  /** 付与した日時（ISO 8601, UTC） */
+  createdAt: z.string(),
+  /** この行まで見た、を表す位置。閉じたときに最後の行の値を覚え、次から after に渡す */
+  cursor: z.string(),
+});
+export type EncounterGrant = z.infer<typeof encounterGrantSchema>;
+
+/** GET /api/me/encounter-grants の応答。古い順に ENCOUNTER_GRANTS_LIMIT 件まで */
+export const encounterGrantsResponseSchema = z.object({
+  items: z.array(encounterGrantSchema),
+  /** ENCOUNTER_GRANTS_LIMIT 件を超える分があるか。残りは、見た位置を進めたあとの次の問い合わせで返る */
+  hasMore: z.boolean(),
+});
+export type EncounterGrantsResponse = z.infer<typeof encounterGrantsResponseSchema>;

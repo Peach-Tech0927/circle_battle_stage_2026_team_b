@@ -1,16 +1,20 @@
 import { type MySummaryResponse, mySummaryResponseSchema } from "@app/shared";
+import { type Ref, useCallback, useRef, useState } from "react";
 import { client, responseError } from "../api";
 import { useAuth, useMe } from "../auth";
-import { Button, ButtonLink } from "../components/Button";
+import { Button, ButtonLink, focusRing } from "../components/Button";
 import { Loading } from "../components/LoadState";
 import { PageTitle } from "../components/PageTitle";
 import { WeekRankingPanel } from "../components/WeekRankingPanel";
 import { displayName, formatRank } from "../format";
 import { useLoad } from "../useLoad";
+import { EncounterCelebration } from "./EncounterCelebration";
 import { TimelineSection } from "./TimelineSection";
 
 // メンバー画面のホーム。ログインした全員（運営も含む）が使う。
 // 上にあいさつと自分の数字（今週・累計のポイント、参加中・承認待ちの件数）、下にみんなの獲得と今週のランキングを出す。
+// 出会いのポイントが届いたら、あいさつの上にお祝いのカードを出し、数字・みんなの獲得・今週のランキングを読み直す
+// （届いた行が取り消されたときも読み直す。読み直すあいだも前の内容を出したままにする）。
 
 async function fetchSummary(): Promise<MySummaryResponse> {
   const res = await client.api.me.summary.$get();
@@ -32,18 +36,25 @@ function Stat({ label, value, unit }: { label: string; value: number; unit: stri
   );
 }
 
-/** あいさつと自分の数字。数字を読み込めなくても、あいさつとタスクへの入口は出す */
-function Greeting() {
+/**
+ * あいさつと自分の数字。数字を読み込めなくても、あいさつとタスクへの入口は出す。
+ * refreshKey を変えると数字を読み直す。ref は、お祝いのカードを閉じたときのフォーカスの移り先
+ */
+function Greeting({ ref, refreshKey }: { ref: Ref<HTMLElement>; refreshKey: number }) {
   const me = useMe();
   const { reload } = useAuth();
-  const summary = useLoad(fetchSummary);
+  const summary = useLoad(fetchSummary, refreshKey);
   const data = summary.state.status === "ok" ? summary.state.data : null;
   const name = displayName(me);
 
   return (
+    // お祝いのカードが消えたときに、プログラムからだけフォーカスを移す。移った先が分かるよう、
+    // ほかのフォーカスの移り先（ActionResult・LoadMore・ConfirmAction）と同じ枠を出す
     <section
+      ref={ref}
+      tabIndex={-1}
       aria-label="あいさつ"
-      className="flex flex-col gap-5 rounded-[2rem] bg-pink-100 p-5 sm:p-7 lg:flex-row lg:items-center lg:justify-between"
+      className={`flex flex-col gap-5 rounded-[2rem] bg-pink-100 p-5 sm:p-7 lg:flex-row lg:items-center lg:justify-between ${focusRing}`}
     >
       <div className="flex min-w-0 flex-col gap-3">
         <div>
@@ -115,13 +126,20 @@ function Greeting() {
 }
 
 export function MemberHomePage() {
+  // 増やすと、あいさつの数字・みんなの獲得・今週のランキングを読み直す
+  const [refreshKey, setRefreshKey] = useState(0);
+  const greeting = useRef<HTMLElement>(null);
+  const refresh = useCallback(() => setRefreshKey((n) => n + 1), []);
+  // お祝いのカードは、あいさつのすぐ上にあるので、消えたらあいさつへフォーカスを移す
+  const focusGreeting = useCallback(() => greeting.current?.focus(), []);
   return (
     <>
       <PageTitle title="ホーム" hidden />
-      <Greeting />
+      <EncounterCelebration onNewGrants={refresh} onFocusLost={focusGreeting} />
+      <Greeting ref={greeting} refreshKey={refreshKey} />
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1fr)_18rem] lg:items-start">
-        <TimelineSection />
-        <WeekRankingPanel />
+        <TimelineSection refreshKey={refreshKey} />
+        <WeekRankingPanel refreshKey={refreshKey} />
       </div>
     </>
   );

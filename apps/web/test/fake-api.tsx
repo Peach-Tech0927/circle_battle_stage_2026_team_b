@@ -42,6 +42,10 @@ export function mockApi(routes: Record<string, Handler>) {
     const handler = routes[key];
     // ログイン状態の確認は、どのページでも呼ばれるので、用意がなければログイン中として答える
     if (!handler && key === "GET /api/auth/me") return Response.json({ user: me });
+    // ホームは開いているあいだお祝いを聞くので、用意がなければ「お祝いはない」と答える（お祝いは EncounterCelebration.test.tsx で確かめる）
+    if (!handler && key === "GET /api/me/encounter-grants") {
+      return Response.json({ items: [], hasMore: false });
+    }
     if (!handler) throw new Error(`テストで用意していない API が呼ばれました: ${key}`);
     return handler(url);
   });

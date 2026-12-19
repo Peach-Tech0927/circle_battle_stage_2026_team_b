@@ -163,6 +163,8 @@ describe("行が入った DB に 0004 を流す", () => {
     expect(rows.map((r) => r.name)).toEqual([
       "point_entries_created_at_id_idx",
       "point_entries_dedupe_key_unique",
+      // 0007 で足した索引。このテストは 0004 のあとの残りもすべて流すので、ここに出る
+      "point_entries_encounter_id_idx",
       "point_entries_progress_id_idx",
       "point_entries_reverses_entry_id_unique",
       "point_entries_user_id_created_at_id_idx",

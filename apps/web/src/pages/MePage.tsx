@@ -133,10 +133,15 @@ function MyHistoryList({ first }: { first: Page<MyHistoryItem> }) {
 
 /**
  * 履歴の 1 行。取り消しの行と、あとで取り消された獲得は、ラベルの言葉と説明でも見分けられるようにする。
- * 取り消された獲得の点数には打ち消し線を引くが、それだけに頼らず「取り消し済み」とも書く
+ * 取り消された獲得の点数には打ち消し線を引くが、それだけに頼らず「取り消し済み」とも書く。
+ * 出会いの行の taskTitle は「△△ さんと会った」なので『』で囲まず、取り消しの説明も出会いの言い方にする。
+ * 取り消しの行が出会いの取り消しかどうかは、API が返す reversedReason で決める（取り消した付与が次のページにあっても分かる）
  */
 function MyHistoryRow({ item }: { item: MyHistoryItem }) {
-  const reversedGrant = item.reason === "task" && item.reversed;
+  const reversedGrant = (item.reason === "task" || item.reason === "encounter") && item.reversed;
+  const encounter =
+    item.reason === "encounter" ||
+    (item.reason === "reversal" && item.reversedReason === "encounter");
   return (
     <li className="flex items-start justify-between gap-4 py-3 first:pt-0 last:pb-0">
       <div className="flex min-w-0 flex-col gap-1">
@@ -144,15 +149,21 @@ function MyHistoryRow({ item }: { item: MyHistoryItem }) {
           {item.reason === "reversal" && <Badge tone="neutral">取り消し</Badge>}
           {reversedGrant && <Badge tone="neutral">取り消し済み</Badge>}
           {item.reason === "adjustment" && <Badge tone="neutral">運営による修正</Badge>}
-          <span className="break-all">『{item.taskTitle}』</span>
+          <span className="break-all">{encounter ? item.taskTitle : `『${item.taskTitle}』`}</span>
         </p>
         {item.reason === "reversal" && (
           <p className="text-sm text-ink-muted">
-            承認が取り消されたため、ポイントを差し引きました。
+            {encounter
+              ? "出会いの記録が取り消されたため、ポイントを差し引きました。"
+              : "承認が取り消されたため、ポイントを差し引きました。"}
           </p>
         )}
         {reversedGrant && (
-          <p className="text-sm text-ink-muted">この獲得は、あとで承認が取り消されました。</p>
+          <p className="text-sm text-ink-muted">
+            {encounter
+              ? "この獲得は、あとで出会いの記録が取り消されました。"
+              : "この獲得は、あとで承認が取り消されました。"}
+          </p>
         )}
         <p className="text-xs text-ink-muted">
           <time dateTime={item.createdAt}>{formatDateTime(item.createdAt)}</time>
