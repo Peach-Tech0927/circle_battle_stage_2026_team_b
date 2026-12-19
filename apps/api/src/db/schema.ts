@@ -16,6 +16,9 @@ import {
   POINT_ENTRY_REASONS,
   PROGRESS_RELEASED_REASONS,
   PROGRESS_STATUSES,
+  SUBMISSION_IMAGE_MAX_BYTES,
+  SUBMISSION_IMAGE_TYPES,
+  SUBMISSION_IMAGES_MAX,
   SUBMISSION_METHODS,
   TASK_STATUSES,
   TASK_TYPES,
@@ -230,6 +233,45 @@ export const submissions = sqliteTable(
     check(
       "submissions_revision_positive",
       sql`typeof(${table.revision}) = 'integer' and ${table.revision} >= 1`,
+    ),
+  ],
+);
+
+/**
+ * 提出物に添付した画像（#75 の PR 2）。中身は R2（SUBMISSION_IMAGES）の submissions/<progress_id>/<id> に置き、ここには見出しだけを持つ。
+ * 外部キーは submissions ではなく progress に向ける。判定の依頼では、画像の行を本文（submissions の行）より先に書くため
+ * （同じ batch で、状態を変えたあとに本文を書く順にしている。src/tasks/submission-images.ts）。
+ * 進捗の削除（タスクの削除）では一緒に消えるが、R2 のオブジェクトを消すために、削除の前に DELETE … RETURNING で読んでから消す
+ */
+export const submissionImages = sqliteTable(
+  "submission_images",
+  {
+    /** UUID。サーバーが作る。R2 のキーにも使う */
+    id: text("id").primaryKey(),
+    progressId: text("progress_id")
+      .notNull()
+      .references(() => progress.id, { onDelete: "cascade" }),
+    /** 並びの順（0 から）。上限の 3 枚は @app/shared の SUBMISSION_IMAGES_MAX と同じ */
+    position: integer("position").notNull(),
+    /** 先頭のバイトで見分けた種類。読み出しの応答の Content-Type にする */
+    contentType: text("content_type", { enum: SUBMISSION_IMAGE_TYPES }).notNull(),
+    byteSize: integer("byte_size").notNull(),
+    /** ISO 8601, UTC（ミリ秒付き） */
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("submission_images_progress_position_unique").on(table.progressId, table.position),
+    check(
+      "submission_images_position_range",
+      sql`typeof(${table.position}) = 'integer' and ${table.position} between 0 and ${sql.raw(String(SUBMISSION_IMAGES_MAX - 1))}`,
+    ),
+    check(
+      "submission_images_content_type_values",
+      sql`${table.contentType} in (${sqlStringList(SUBMISSION_IMAGE_TYPES)})`,
+    ),
+    check(
+      "submission_images_byte_size_range",
+      sql`typeof(${table.byteSize}) = 'integer' and ${table.byteSize} between 1 and ${sql.raw(String(SUBMISSION_IMAGE_MAX_BYTES))}`,
     ),
   ],
 );
@@ -503,6 +545,7 @@ export type UserRow = typeof users.$inferSelect;
 export type TaskRow = typeof tasks.$inferSelect;
 export type ProgressRow = typeof progress.$inferSelect;
 export type SubmissionRow = typeof submissions.$inferSelect;
+export type SubmissionImageRow = typeof submissionImages.$inferSelect;
 export type PointEntryRow = typeof pointEntries.$inferSelect;
 export type DeviceRow = typeof devices.$inferSelect;
 export type EncounterRow = typeof encounters.$inferSelect;

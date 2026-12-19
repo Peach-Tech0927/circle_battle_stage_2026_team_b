@@ -149,6 +149,7 @@ describe("adminSubmissionDetailSchema", () => {
     },
     submission: {
       body: "内容",
+      images: [{ id: "img-1", contentType: "image/png", byteSize: 10 }],
       revision: 1,
       createdAt: "2026-12-19T00:00:00.000Z",
       updatedAt: "2026-12-19T00:00:00.000Z",

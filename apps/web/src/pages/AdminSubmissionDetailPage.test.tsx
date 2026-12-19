@@ -30,6 +30,10 @@ function detail(overrides: Partial<AdminSubmissionDetail> = {}): AdminSubmission
     },
     submission: {
       body: "# やったこと\n\n- **書いた**",
+      images: [
+        { id: "img-1", contentType: "image/png", byteSize: 2048 },
+        { id: "img-2", contentType: "image/jpeg", byteSize: 4096 },
+      ],
       revision: 2,
       createdAt: "2026-12-10T00:00:00.000Z",
       updatedAt: "2026-12-11T00:00:00.000Z",
@@ -86,6 +90,16 @@ describe("表示", () => {
     // 内容は Markdown として出す。見出しはカードの中の段階（h3）
     expect(await screen.findByRole("heading", { level: 3, name: "やったこと" })).toBeTruthy();
     expect(screen.getByText("書いた").tagName).toBe("STRONG");
+    // 添付した画像は内容の下に並べ、押すと新しいタブで元の大きさを開く（#75 の PR 2）
+    const images = screen.getByRole("list", { name: "提出された画像" });
+    const first = within(images).getByRole("img", { name: "提出された画像 1枚目（全2枚）" });
+    expect(first.getAttribute("src")).toBe("/api/submission-images/img-1");
+    expect(first.getAttribute("loading")).toBe("lazy");
+    const link = first.closest("a")!;
+    expect(link.getAttribute("href")).toBe("/api/submission-images/img-1");
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(within(images).getAllByRole("img")).toHaveLength(2);
     expect(screen.getByRole("link", { name: "承認待ちへ戻る" }).getAttribute("href")).toBe(
       "/admin/submissions",
     );

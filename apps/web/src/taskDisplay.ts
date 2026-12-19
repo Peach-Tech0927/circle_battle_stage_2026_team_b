@@ -110,6 +110,8 @@ export function conflictMessage(body: ConflictBody): string {
       return body.status
         ? `いまの状態（${progressStatusLabels[body.status]}）では、この操作はできません。`
         : "いまの状態では、この操作はできません。";
+    case "edit_conflict":
+      return "ほかの画面で、提出した内容が変わっていました。";
     default:
       return "ほかの操作で状態が変わったため、操作できませんでした。";
   }

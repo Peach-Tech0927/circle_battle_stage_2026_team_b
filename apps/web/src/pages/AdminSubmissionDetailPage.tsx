@@ -10,6 +10,7 @@ import { LoadError, Loading } from "../components/LoadState";
 import { LazyMarkdown } from "../components/LazyMarkdown";
 import { PageTitle } from "../components/PageTitle";
 import { Points } from "../components/Points";
+import { SubmissionImages } from "../components/SubmissionImages";
 import { UserLink } from "../components/UserLink";
 import { displayName, formatDateTime } from "../format";
 import { isId } from "../ids";
@@ -101,9 +102,13 @@ function SubmissionDetail({ progressId }: { progressId: string }) {
 
           <Card title="提出の内容">
             {data.submission ? (
-              <div className="w-full rounded-2xl bg-sand-50 px-4 py-3">
-                <LazyMarkdown>{data.submission.body}</LazyMarkdown>
-              </div>
+              <>
+                <div className="w-full rounded-2xl bg-sand-50 px-4 py-3">
+                  <LazyMarkdown>{data.submission.body}</LazyMarkdown>
+                </div>
+                {/* 添付した画像（#75 の PR 2）。押すと新しいタブで元の大きさを開く */}
+                <SubmissionImages images={data.submission.images} label="提出された画像" />
+              </>
             ) : (
               <p className="text-ink-muted">表示できる提出物はありません。</p>
             )}

@@ -16,7 +16,7 @@ import { type DrizzleD1Database, drizzle } from "drizzle-orm/d1";
 import { alias } from "drizzle-orm/sqlite-core";
 import { Hono } from "hono";
 import { jsonBodyLimit } from "../body-limit";
-import { pointEntries, progress, submissions, tasks, users } from "../db/schema";
+import { pointEntries, progress, submissionImages, submissions, tasks, users } from "../db/schema";
 import { displayName, notifyMemberApproved, runAfterResponse } from "../discord/notify";
 import type { AppEnv } from "../env";
 import { optionalJson } from "../json-body";
@@ -30,6 +30,7 @@ import {
 import { participantCountSql } from "./member-tasks";
 import { closedReasonsOf } from "./recruitment";
 import { resetReviewNotification } from "./review-notify";
+import { deleteImageObjectsAfterResponse } from "./submission-images";
 
 // 運営の承認・非承認・承認の取り消しと、運営が見る一覧（#11、#28 の 3・4 節）。
 // どの書き込みも「いまの状態がこれなら変える」という条件付きにし、1 件も変わらなかったら成功にしない。
@@ -37,6 +38,7 @@ import { resetReviewNotification } from "./review-notify";
 // 逆の順にすると、状態を先に変えたせいで「承認待ちのときだけ」の条件で台帳に 1 行も入らなくなるため。
 // サイトで提出するタスク（#75）の承認は、運営が見ていた提出物の版（submissionRevision）がいまの版と同じときだけ通す。
 // 非承認（と、メンバーの無効化）で外すときは、同じ batch で、外す UPDATE の直前に同じ条件で提出物を消す。
+// 添付した画像（PR 2）の行も、提出物より前に同じ条件で DELETE … RETURNING で消し、外せたら返ってきた行の分だけ応答のあとに R2 から消す。
 
 type Db = DrizzleD1Database;
 
@@ -455,62 +457,74 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
   .get("/progress/:progressId/submission", async (c) => {
     const progressId = c.req.param("progressId");
     const db = drizzle(c.env.DB);
-    // 1 本の SQL で読む。あとで batch に入れても列を取り違えないよう、同じ名前の列には別名を付ける
-    const [row] = await db
-      .select({
-        progressId: sql<string>`${progress.id}`.as("progress_id"),
-        status: sql<"in_progress" | "submitted" | "completed" | "released">`${progress.status}`.as(
-          "progress_status",
-        ),
-        joinedAt: sql<string>`${progress.createdAt}`.as("joined_at"),
-        submittedAt: sql<string>`${progress.updatedAt}`.as("submitted_at"),
-        user: {
-          id: sql<string>`${users.id}`.as("user_id"),
-          githubUsername: users.githubUsername,
-          name: users.name,
-          avatarUrl: users.avatarUrl,
-        },
-        task: {
-          id: sql<string>`${tasks.id}`.as("task_id"),
-          title: tasks.title,
-          type: tasks.type,
-          rewardPoints: tasks.rewardPoints,
-          submissionMethod: tasks.submissionMethod,
-        },
-        body: submissions.body,
-        revision: submissions.revision,
-        submissionCreatedAt: sql<string | null>`${submissions.createdAt}`.as(
-          "submission_created_at",
-        ),
-        submissionUpdatedAt: sql<string | null>`${submissions.updatedAt}`.as(
-          "submission_updated_at",
-        ),
-        grantId: sql<string | null>`${grants.id}`.as("grant_id"),
-        grantPoints: sql<number | null>`${grants.points}`.as("grant_points"),
-        grantCreatedAt: sql<string | null>`${grants.createdAt}`.as("grant_created_at"),
-      })
-      .from(progress)
-      .innerJoin(users, eq(users.id, progress.userId))
-      .innerJoin(tasks, eq(tasks.id, progress.taskId))
-      .leftJoin(
-        submissions,
-        and(
-          eq(submissions.progressId, progress.id),
-          inArray(progress.status, ["submitted", "completed"]),
-        ),
-      )
-      // 有効な付与は 1 つの進捗に多くても 1 行なので、左結合しても行は増えない
-      .leftJoin(
-        grants,
-        and(
-          eq(grants.progressId, progress.id),
-          eq(grants.reason, "task"),
-          eq(progress.status, "completed"),
-          notReversed(db, grants),
-        ),
-      )
-      .where(eq(progress.id, progressId))
-      .limit(1);
+    // 提出物と画像を同じ batch（1 つのトランザクション）で読む。batch で列を取り違えないよう、同じ名前の列には別名を付ける
+    const [[row], images] = await db.batch([
+      db
+        .select({
+          progressId: sql<string>`${progress.id}`.as("progress_id"),
+          status: sql<
+            "in_progress" | "submitted" | "completed" | "released"
+          >`${progress.status}`.as("progress_status"),
+          joinedAt: sql<string>`${progress.createdAt}`.as("joined_at"),
+          submittedAt: sql<string>`${progress.updatedAt}`.as("submitted_at"),
+          user: {
+            id: sql<string>`${users.id}`.as("user_id"),
+            githubUsername: users.githubUsername,
+            name: users.name,
+            avatarUrl: users.avatarUrl,
+          },
+          task: {
+            id: sql<string>`${tasks.id}`.as("task_id"),
+            title: tasks.title,
+            type: tasks.type,
+            rewardPoints: tasks.rewardPoints,
+            submissionMethod: tasks.submissionMethod,
+          },
+          body: submissions.body,
+          revision: submissions.revision,
+          submissionCreatedAt: sql<string | null>`${submissions.createdAt}`.as(
+            "submission_created_at",
+          ),
+          submissionUpdatedAt: sql<string | null>`${submissions.updatedAt}`.as(
+            "submission_updated_at",
+          ),
+          grantId: sql<string | null>`${grants.id}`.as("grant_id"),
+          grantPoints: sql<number | null>`${grants.points}`.as("grant_points"),
+          grantCreatedAt: sql<string | null>`${grants.createdAt}`.as("grant_created_at"),
+        })
+        .from(progress)
+        .innerJoin(users, eq(users.id, progress.userId))
+        .innerJoin(tasks, eq(tasks.id, progress.taskId))
+        .leftJoin(
+          submissions,
+          and(
+            eq(submissions.progressId, progress.id),
+            inArray(progress.status, ["submitted", "completed"]),
+          ),
+        )
+        // 有効な付与は 1 つの進捗に多くても 1 行なので、左結合しても行は増えない
+        .leftJoin(
+          grants,
+          and(
+            eq(grants.progressId, progress.id),
+            eq(grants.reason, "task"),
+            eq(progress.status, "completed"),
+            notReversed(db, grants),
+          ),
+        )
+        .where(eq(progress.id, progressId))
+        .limit(1),
+      // 添付した画像（#75）。並びの順に。提出物を返さない状態（取り下げ・外れた）では使わない
+      db
+        .select({
+          id: submissionImages.id,
+          contentType: submissionImages.contentType,
+          byteSize: submissionImages.byteSize,
+        })
+        .from(submissionImages)
+        .where(eq(submissionImages.progressId, progressId))
+        .orderBy(asc(submissionImages.position)),
+    ]);
     if (!row) return c.json({ ok: false, error: "not_found" }, 404);
     const {
       body,
@@ -529,7 +543,13 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
         revision !== null &&
         submissionCreatedAt !== null &&
         submissionUpdatedAt !== null
-          ? { body, revision, createdAt: submissionCreatedAt, updatedAt: submissionUpdatedAt }
+          ? {
+              body,
+              images,
+              revision,
+              createdAt: submissionCreatedAt,
+              updatedAt: submissionUpdatedAt,
+            }
           : null,
       grant:
         grantId !== null && grantPoints !== null && grantCreatedAt !== null
@@ -649,7 +669,7 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
       const now = new Date().toISOString();
 
       try {
-        const [, , released, [state]] = await db.batch([
+        const [, removedImages, , released, [state]] = await db.batch([
           // 本人あての通知（#61）。外したあとでは前の状態が分からないので、外す UPDATE の前に同じ条件で作る
           releasedNotification(db, {
             notificationId: crypto.randomUUID(),
@@ -657,6 +677,19 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
             adminId: admin.id,
             now,
           }),
+          // 添付した画像の行（#75）を、提出物より前に同じ条件で消す。外せない要求では消えない
+          db
+            .delete(submissionImages)
+            .where(
+              inArray(
+                submissionImages.progressId,
+                db
+                  .select({ id: progress.id })
+                  .from(progress)
+                  .where(releasableProgress(progressId, admin.id)),
+              ),
+            )
+            .returning({ id: submissionImages.id, progressId: submissionImages.progressId }),
           // 提出物（#75）も、外す UPDATE の直前に同じ条件で消す。外せない要求（完了している・自分の分など）では消えない
           db
             .delete(submissions)
@@ -688,6 +721,7 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
           ),
         ]);
         if (released.length > 0) {
+          deleteImageObjectsAfterResponse(c, removedImages);
           return c.json(
             adminRejectResponseSchema.parse({ ok: true, progressId, status: "released" }),
             200,

@@ -158,6 +158,7 @@ describe("POST …/participation/submission（判定をお願いする）", () =
     ).json()) as MemberTaskDetail;
     expect(detail.submission).toEqual({
       body: "内容",
+      images: [],
       revision: 1,
       createdAt: row?.createdAt,
       updatedAt: row?.updatedAt,
@@ -553,6 +554,7 @@ describe("GET /api/admin/progress/:progressId/submission（提出物の詳細）
       },
       submission: {
         body: "内容",
+        images: [],
         revision: 1,
         createdAt: row?.createdAt,
         updatedAt: row?.updatedAt,

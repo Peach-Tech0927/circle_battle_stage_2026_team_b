@@ -6,8 +6,9 @@ import {
 import { and, asc, eq, exists, inArray, isNotNull, isNull, ne } from "drizzle-orm";
 import { type DrizzleD1Database, drizzle } from "drizzle-orm/d1";
 import { Hono } from "hono";
-import { progress, sessions, submissions, users } from "../db/schema";
+import { progress, sessions, submissionImages, submissions, users } from "../db/schema";
 import type { AppEnv } from "../env";
+import { deleteImageObjectsAfterResponse } from "../tasks/submission-images";
 
 // 運営のメンバーの管理（/api/admin/members）。誰でも GitHub でログインしてメンバーになれるので、
 // 運営が「無効」にして外せるようにする。無効な人はログインできず、持っているセッションも使えない（auth/session.ts の loadUser）。
@@ -56,7 +57,8 @@ export const adminMemberRoutes = new Hono<AppEnv>()
   })
 
   // 無効化。同じ batch で、その人のセッションをすべて消し、参加中・承認待ちの参加を外す（理由は admin）。
-  // 外す参加の提出物（#75）も、外す UPDATE の直前に同じ条件で消す。
+  // 外す参加の提出物（#75）も、外す UPDATE の直前に同じ条件で消す。添付した画像の行は、提出物より前に同じ条件で消し、
+  // 無効にできたら、消した行の分だけ応答のあとに R2 から消す。
   // 台帳（獲得したポイント）と、完了・外れた参加の記録（完了の提出物も）は残す
   .post("/:userId/disable", async (c) => {
     // requireAdmin を通っているので必ずログイン済み。型の上で null を外すために確かめる
@@ -68,7 +70,7 @@ export const adminMemberRoutes = new Hono<AppEnv>()
 
     try {
       // batch は 1 つのトランザクションで順に流れるので、途中にほかの書き込みは入らない
-      const [disabled, , , , [state]] = await db.batch([
+      const [disabled, , removedImages, , , [state]] = await db.batch([
         // 自分自身とすでに無効な人は、条件で断る
         db
           .update(users)
@@ -78,7 +80,25 @@ export const adminMemberRoutes = new Hono<AppEnv>()
         db
           .delete(sessions)
           .where(and(eq(sessions.userId, userId), isDisabledTarget(db, userId, admin.id))),
-        // isDisabledTarget は users の UPDATE のあとでだけ真になるので、この削除は users の UPDATE より後に置く
+        // isDisabledTarget は users の UPDATE のあとでだけ真になるので、画像・提出物の削除は users の UPDATE より後に置く
+        db
+          .delete(submissionImages)
+          .where(
+            inArray(
+              submissionImages.progressId,
+              db
+                .select({ id: progress.id })
+                .from(progress)
+                .where(
+                  and(
+                    eq(progress.userId, userId),
+                    inArray(progress.status, ["in_progress", "submitted"]),
+                    isDisabledTarget(db, userId, admin.id),
+                  ),
+                ),
+            ),
+          )
+          .returning({ id: submissionImages.id, progressId: submissionImages.progressId }),
         db.delete(submissions).where(
           inArray(
             submissions.progressId,
@@ -108,6 +128,7 @@ export const adminMemberRoutes = new Hono<AppEnv>()
       ]);
       const [member] = disabled;
       if (member) {
+        deleteImageObjectsAfterResponse(c, removedImages);
         return c.json(adminMemberActionResponseSchema.parse({ ok: true, member }), 200);
       }
       const failure: Failure = !state

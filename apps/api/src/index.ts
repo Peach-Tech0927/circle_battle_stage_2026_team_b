@@ -6,6 +6,7 @@ import { loadUser, requireAdmin, sameOriginOnly } from "./auth/session";
 import type { AppEnv } from "./env";
 import { authRateLimit, writeRateLimit } from "./rate-limit";
 import { taskRoutes } from "./tasks/routes";
+import { submissionImageRoutes } from "./tasks/submission-image-routes";
 import { adminTaskRoutes } from "./tasks/admin-routes";
 import { adminApprovalRoutes } from "./tasks/admin-approval-routes";
 import { rankingRoutes, timelineRoutes } from "./points/routes";
@@ -57,6 +58,8 @@ const api = new Hono<AppEnv>()
   .route("/device", deviceRoutes)
   .route("/admin", adminRoutes)
   .route("/tasks", taskRoutes)
+  // 提出物に添付した画像の読み出し（#75）。本人と運営だけが読める。ログインの確認はルートの中で付けている
+  .route("/submission-images", submissionImageRoutes)
   .route("/ranking", rankingRoutes)
   .route("/timeline", timelineRoutes)
   .route("/me", meRoutes)
