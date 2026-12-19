@@ -114,6 +114,23 @@ test("スキップリンクを押すと本文（main）へフォーカスが移�
   expect(document.activeElement).toBe(within(main).getByRole("link", { name: "今週" }));
 });
 
+test("ログアウトが 429（操作が多すぎる）なら、少し待つよう案内する", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  mockApi({
+    ...rankingRoutes,
+    "POST /api/auth/logout": () =>
+      Response.json({ ok: false, error: "rate_limited" }, { status: 429 }),
+  });
+  renderApp("/ranking");
+  await screen.findByRole("heading", { level: 1, name: "ランキング" });
+
+  await userEvent.click(screen.getByRole("button", { name: "ログアウト" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toBe(
+    "ログアウトできませんでしたまだログインしたままです。操作が多すぎます。少し待ってからもう一度お試しください。",
+  );
+});
+
 test("ログアウトに失敗したら決まった文だけを出し（内部のエラーは出さない）、別のページへ移ると消す。戻っても出し直さない", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   mockApi({

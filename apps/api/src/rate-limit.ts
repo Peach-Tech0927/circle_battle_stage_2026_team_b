@@ -56,9 +56,9 @@ export const writeRateLimit = createMiddleware<AppEnv>(async (c, next) => {
  * （理由の文は apps/web/src/pages/LoginPage.tsx）。loadUser より前に置き、超えた要求では DB を読まない。
  *
  * IP は Cloudflare が付ける CF-Connecting-IP で見る。本番では Cloudflare が必ず付け直すので、利用者が書き換えたり外したりはできない。
- * 手元（vite + @cloudflare/vite-plugin の Miniflare）でも、接続元の IP（127.0.0.1 など）が入る。
- * 無いのは、それ以外の想定外の経路だけなので、素通しにはせず固定のキー（"ip:unknown"）でまとめて数える
- * （ヘッダーを外せば制限を逃れられる、という抜け道を作らないため）
+ * 手元（vite + @cloudflare/vite-plugin の Miniflare）でも、Miniflare の入口が、接続元の IP が分かればこのヘッダーを付ける。
+ * 無い要求は、素通しにはせず固定のキー（"ip:unknown"）でまとめて数える
+ * （ヘッダーを外せば制限を逃れられる、という抜け道を作らないため。手元で無かったとしても、全員で 1 つの枠になるだけで止まりはしない）
  */
 export const authRateLimit = createMiddleware<AppEnv>(async (c, next) => {
   // HEAD も GET のルートで処理されるので、同じく数える
