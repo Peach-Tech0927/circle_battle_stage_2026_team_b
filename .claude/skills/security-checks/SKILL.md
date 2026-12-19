@@ -119,9 +119,9 @@ description: "このリポジトリの変更や差分を、セキュリティの
 
 ### 量の制限
 
-- レート制限は `apps/api/src/rate-limit.ts`（Workers の Rate Limiting バインディング。上限は `apps/web/wrangler.jsonc` の `ratelimits`）。書き込みはログイン中の人ごとに 60 秒 30 回、`/api/auth/login`・`/api/auth/callback` は IP（`CF-Connecting-IP`）ごとに 60 秒 10 回。数え方は拠点ごとのおおよその値なので、厳密な上限が要るもの（ポイントの付与の回数など）は、これに頼らず書き込みの条件で守る。
+- レート制限は `apps/api/src/rate-limit.ts`（Workers の Rate Limiting バインディング。上限は `apps/web/wrangler.jsonc` の `ratelimits`）。書き込みはログイン中の人ごとに 60 秒 30 回（ログアウトと全端末ログアウトは対象外。盗まれたセッションで枠を埋められても、持ち主が締め出せるように）、`/api/auth/login`・`/api/auth/callback` は IP（`CF-Connecting-IP`）ごとに、別々に 60 秒 30 回。数え方は拠点ごとのおおよその値なので、厳密な上限が要るもの（ポイントの付与の回数など）は、これに頼らず書き込みの条件で守る。
 - `writeRateLimit` の位置（`loadUser`・`requireAdmin` のあと、ルートより前）と、`authRateLimit` が IP の無い要求を素通しにせず固定のキーで数えていることが崩れていないかを見る。バインディングが無いとき・例外のときに素通しなのは、障害で全員が止まらないための決まり。
-- レート制限は行が増える速さを抑えるだけ。新しい書き込みの API を足すときは、繰り返し呼ばれて行が無制限に増えないか（参加 ⇔ 辞退の往復で `released` の行が増える、など）を見る。利用者の操作で外部に送る通知は、`claimReviewNotification`（`apps/api/src/tasks/review-notify.ts`）のように間引く。
+- レート制限は行が増える速さを抑えるだけ。新しい書き込みの API を足すときは、繰り返し呼ばれて行が無制限に増えないか（参加 ⇔ 辞退の往復で `released` の行が増える、など）を見る。利用者の操作で外部に送る通知は、`claimReviewNotification`（`apps/api/src/tasks/review-notify.ts`）のように間引く（運営が非承認にした・承認を取り消したあとの出し直しは、間引きを解いて送る）。
 - 本文を読む新しいルートに `jsonBodyLimit`（`apps/api/src/body-limit.ts`）が付いているか。付け方は `hono-patterns` の 4 節。一覧 API の件数の上限も合わせて見る。
 
 ### 外部への fetch と Webhook
