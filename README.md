@@ -393,16 +393,16 @@ Workers の Rate Limiting バインディングで、短いあいだに同じ人
 
 どれもログインが必要です（未ログインは 401）。運営もメンバーとして参加できます。ルートは `apps/api/src/tasks/routes.ts`、参加と状態の変更は `apps/api/src/tasks/participation.ts` にあります。
 
-| 操作                   | API                                                  | 押せる状態                         | 成功したとき                                                                         |
-| ---------------------- | ---------------------------------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------ |
-| 一覧                   | `GET /api/tasks`                                     | —                                  | `{ items, truncated }`。タスクを新しい順に 200 件まで                                |
-| 詳細                   | `GET /api/tasks/:taskId`                             | —                                  | タスク 1 件と、運営に外された知らせ `adminRelease`                                   |
-| やります / 挑戦する    | `POST /api/tasks/:taskId/participation`              | 未参加（外れたあとも可）で、募集中 | 201。自分の進捗（`in_progress`）                                                     |
-| 判定をお願いする       | `POST /api/tasks/:taskId/participation/submission`   | 参加中                             | 自分の進捗（`submitted`）                                                            |
-| 提出した内容を直す     | `PUT /api/tasks/:taskId/participation/submission`    | 承認待ち（サイトで提出するタスク） | 提出物（`revision` が 1 増える）                                                     |
-| 判定の依頼を取り下げる | `DELETE /api/tasks/:taskId/participation/submission` | 承認待ち                           | 自分の進捗（`in_progress`）                                                          |
-| 辞退する               | `DELETE /api/tasks/:taskId/participation`            | 参加中・承認待ち                   | 自分の進捗（`released`・本人）                                                       |
-| クイズに答える         | `POST /api/tasks/:taskId/participation/quiz-answers` | 参加中（クイズのタスク）           | `{ passed, correctCount, questionCount, progress }`。全問正解なら完了（`completed`） |
+| 操作                   | API                                                  | 押せる状態                         | 成功したとき                                          |
+| ---------------------- | ---------------------------------------------------- | ---------------------------------- | ----------------------------------------------------- |
+| 一覧                   | `GET /api/tasks`                                     | —                                  | `{ items, truncated }`。タスクを新しい順に 200 件まで |
+| 詳細                   | `GET /api/tasks/:taskId`                             | —                                  | タスク 1 件と、運営に外された知らせ `adminRelease`    |
+| やります / 挑戦する    | `POST /api/tasks/:taskId/participation`              | 未参加（外れたあとも可）で、募集中 | 201。自分の進捗（`in_progress`）                      |
+| 判定をお願いする       | `POST /api/tasks/:taskId/participation/submission`   | 参加中                             | 自分の進捗（`submitted`）                             |
+| 提出した内容を直す     | `PUT /api/tasks/:taskId/participation/submission`    | 承認待ち（サイトで提出するタスク） | 提出物（`revision` が 1 増える）                      |
+| 判定の依頼を取り下げる | `DELETE /api/tasks/:taskId/participation/submission` | 承認待ち                           | 自分の進捗（`in_progress`）                           |
+| 辞退する               | `DELETE /api/tasks/:taskId/participation`            | 参加中・承認待ち                   | 自分の進捗（`released`・本人）                        |
+| クイズに答える         | `POST /api/tasks/:taskId/participation/quiz-answers` | 参加中（クイズのタスク）           | 採点の結果と自分の進捗。全問正解なら完了              |
 
 - 一覧・詳細は `packages/shared` の `memberTaskSchema` の形で返します。タスクの項目に加えて、参加人数 `participantCount`（参加中・承認待ち・完了の合計）、募集の状態 `recruitmentStatus`（`open` / `closed`）とその理由 `closedReasons`（`manual` 手動で終了 / `deadline_passed` 締め切りを過ぎた / `capacity_reached` 満員）、自分の外れていない進捗 `myProgress`（参加の API が返すのと同じ形。外れたあと・未参加なら `null`）が入ります。
 - 詳細だけは `memberTaskDetailSchema` の形で、`adminRelease`（`{ releasedAt, note }` か `null`）を足して返します。自分のそのタスクでの直近の参加が運営に外されたもの（非承認・参加から外す・メンバーの無効化）で、外されてから 720 時間（30 日）以内のときだけ入ります。参加し直すと消え、そのあと自分で辞退しても戻りません。`note` は運営が書いた理由（なければ `null`）で、本人以外には返しません（一覧・`/api/users/:userId`・運営の API にも出しません）。
