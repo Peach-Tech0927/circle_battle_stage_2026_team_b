@@ -230,11 +230,14 @@ export type AdminReturn = z.infer<typeof adminReturnSchema>;
  * メンバー向けのタスクの詳細（GET /api/tasks/:taskId）の応答。一覧と共通の memberTaskSchema に adminRelease と adminReturn を足したもの。
  * adminRelease は「その人のそのタスクでの直近の参加が運営に外されたもので、外されてから 30 日以内」のときだけ入り、ほかは null。
  * adminReturn は「本人が参加中で、その参加が差し戻されたことがある」ときだけ、最後の差し戻しの内容が入る。承認待ち・完了のあいだは null。
+ * approvalReversedAt は「本人の承認待ちが、運営の承認の取り消しで戻ったもの」のときだけ、取り消された日時が入る（#78）。
+ * 取り下げて依頼し直すと null に戻る。
  * 一覧（GET /api/tasks）には足さない（理由を返す場所を詳細だけにするため）
  */
 export const memberTaskDetailSchema = memberTaskSchema.extend({
   adminRelease: adminReleaseSchema.nullable(),
   adminReturn: adminReturnSchema.nullable(),
+  approvalReversedAt: z.string().nullable(),
 });
 export type MemberTaskDetail = z.infer<typeof memberTaskDetailSchema>;
 
@@ -534,6 +537,8 @@ export const timelineItemSchema = z.object({
   user: publicUserSchema,
   /** task はタスク完了、encounter は出会い。画面が表示を分けるのに使う */
   reason: z.enum(GRANT_REASONS),
+  /** どのタスクの分か。画面がタスクへのリンクにする。出会いの行と、タスクに結び付かない修正では null */
+  taskId: z.string().nullable(),
   /** 付与した時点のタスク名。出会いでは「◯◯ さんと会った」（◯◯ は付与した時点の相手の表示名） */
   taskTitle: z.string(),
   points: z.number().int(),
@@ -562,6 +567,8 @@ export const publicHistoryItemSchema = z.object({
   id: z.string(),
   /** task はタスク完了、encounter は出会い。本人用（myHistoryItemSchema）では全部の理由に広げる */
   reason: z.enum(GRANT_REASONS),
+  /** どのタスクの分か。画面がタスクへのリンクにする。出会いの行と、タスクに結び付かない修正では null */
+  taskId: z.string().nullable(),
   taskTitle: z.string(),
   points: z.number().int(),
   createdAt: z.string(),

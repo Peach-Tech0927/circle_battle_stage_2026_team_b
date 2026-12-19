@@ -8,7 +8,12 @@ import { tasks } from "../db/schema";
 import type { AppEnv } from "../env";
 import { limitList } from "../list-limit";
 import { displayName, notifyAdminReviewRequested, runAfterResponse } from "../discord/notify";
-import { adminReleaseSince, selectAdminRelease, selectAdminReturn } from "./admin-release";
+import {
+  adminReleaseSince,
+  selectAdminRelease,
+  selectAdminReturn,
+  selectApprovalReversed,
+} from "./admin-release";
 import { memberTasksQuery, selectMemberTasks, toMemberTasks } from "./member-tasks";
 import { join, type ParticipationError, transition } from "./participation";
 import { claimReviewNotification } from "./review-notify";
@@ -78,7 +83,7 @@ export const taskRoutes = new Hono<AppEnv>()
     return c.json(response, 200);
   })
 
-  // タスク詳細。運営に外された参加・差し戻しの知らせ（adminRelease・adminReturn）は、
+  // タスク詳細。運営に外された参加・差し戻し・承認の取り消しの知らせ（adminRelease・adminReturn・approvalReversedAt）は、
   // ログイン中の本人のこのタスクの分だけを読む（#65・#78）
   .get("/:taskId", async (c) => {
     const taskId = c.req.param("taskId");
@@ -86,10 +91,11 @@ export const taskRoutes = new Hono<AppEnv>()
     const now = new Date().toISOString();
     const db = drizzle(c.env.DB);
     // 同じ batch（1 つのトランザクション）で読み、あいだに非承認や参加し直しが入って、食い違った組を返さないようにする
-    const [taskRows, [adminRelease], [adminReturn]] = await db.batch([
+    const [taskRows, [adminRelease], [adminReturn], [approvalReversed]] = await db.batch([
       memberTasksQuery(db, userId, taskId),
       selectAdminRelease(db, userId, taskId, adminReleaseSince(now)),
       selectAdminReturn(db, userId, taskId),
+      selectApprovalReversed(db, userId, taskId),
     ]);
     const [task] = toMemberTasks(taskRows, now);
 
@@ -101,6 +107,7 @@ export const taskRoutes = new Hono<AppEnv>()
       ...task,
       adminRelease: adminRelease ?? null,
       adminReturn: adminReturn ?? null,
+      approvalReversedAt: approvalReversed?.reversedAt ?? null,
     });
     return c.json(response, 200);
   })

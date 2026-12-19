@@ -14,6 +14,7 @@ import { ButtonLink } from "../components/Button";
 import { Card } from "../components/Card";
 import { LoadError, LoadMore, Loading } from "../components/LoadState";
 import { Notice } from "../components/Notice";
+import { EntryTaskTitle } from "../components/EntryTaskTitle";
 import { PageTitle } from "../components/PageTitle";
 import { PointStanding } from "../components/PointStanding";
 import { Points } from "../components/Points";
@@ -166,7 +167,14 @@ function UserHistoryList({ userId, first }: { userId: string; first: Page<Public
             <div className="flex min-w-0 flex-col gap-1">
               {/* 出会いの taskTitle は「△△ さんと会った」（付与した時点の相手の名前）なので、そのまま出す */}
               <p className="break-all">
-                {item.reason === "encounter" ? item.taskTitle : `『${item.taskTitle}』をクリア`}
+                {item.reason === "encounter" ? (
+                  item.taskTitle
+                ) : (
+                  <>
+                    <EntryTaskTitle item={item} />
+                    をクリア
+                  </>
+                )}
               </p>
               <p className="text-xs text-ink-muted">
                 <time dateTime={item.createdAt}>{formatDateTime(item.createdAt)}</time>

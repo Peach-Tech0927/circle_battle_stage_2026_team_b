@@ -181,6 +181,25 @@ function AdminReturnNotice({ returned }: { returned: AdminReturn }) {
   );
 }
 
+/**
+ * 承認が取り消されて承認待ちに戻ったことの知らせ（#78）。戻ったままの承認待ちのあいだだけ API が日時を返す。
+ * 取り消しに理由の欄はないので、外されたとき（AdminReleaseNotice）と同じく、運営に確認してもらう
+ */
+function ApprovalReversedNotice({ reversedAt }: { reversedAt: string }) {
+  return (
+    <Notice kind="info" title="運営が承認を取り消しました" live={false}>
+      <div className="flex flex-col gap-2">
+        <p>
+          取り消された日: <time dateTime={reversedAt}>{formatMonthDay(reversedAt)}</time>
+        </p>
+        <p>
+          付いていたポイントは差し引かれ、承認待ちに戻っています。理由は運営に確認してください。
+        </p>
+      </div>
+    </Notice>
+  );
+}
+
 /** 新しく参加できないときの理由 */
 function cannotJoinMessage(task: MemberTask): string {
   return recruitmentLabel(task) === "満員"
@@ -463,6 +482,14 @@ function TaskDetail({ taskId }: { taskId: string }) {
             取り組んだ成果は Discord
             で提出してください。提出したら「判定をお願いする」を押すと、運営が確認します。
           </p>
+        )}
+        {/* 締め切りは参加の受け付けの期限で、参加中の人の判定の依頼は止めない。締め切りのあるタスクでは、過ぎる前から書いておく */}
+        {my?.status === "in_progress" &&
+          (task.closesAt !== null || recruitmentLabel(task) === "募集終了") && (
+            <p>締め切りや募集の終了のあとでも、参加中の人は判定をお願いできます。</p>
+          )}
+        {my?.status === "submitted" && task.approvalReversedAt !== null && (
+          <ApprovalReversedNotice reversedAt={task.approvalReversedAt} />
         )}
         {my?.status === "submitted" && <p>運営の確認を待っています。</p>}
         {my?.status === "completed" && <p>運営に承認されました。お疲れさまでした。</p>}

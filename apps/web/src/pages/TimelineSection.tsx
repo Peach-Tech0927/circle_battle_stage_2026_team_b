@@ -1,6 +1,7 @@
 import { type TimelineItem, type TimelineResponse, timelineResponseSchema } from "@app/shared";
 import { client, responseError } from "../api";
 import { Card } from "../components/Card";
+import { EntryTaskTitle } from "../components/EntryTaskTitle";
 import { LoadError, LoadMore, Loading } from "../components/LoadState";
 import { Points } from "../components/Points";
 import { UserLink } from "../components/UserLink";
@@ -76,9 +77,15 @@ function TimelineList({ first }: { first: Page<TimelineItem> }) {
               <UserLink user={item.user} />
               {/* 出会いの taskTitle は「△△ さんと会った」（付与した時点の相手の名前）なので、そのまま続ける */}
               <span className="break-all">
-                {item.reason === "encounter"
-                  ? `さんが ${item.taskTitle}`
-                  : `さんが『${item.taskTitle}』をクリア`}
+                {item.reason === "encounter" ? (
+                  `さんが ${item.taskTitle}`
+                ) : (
+                  <>
+                    さんが
+                    <EntryTaskTitle item={item} />
+                    をクリア
+                  </>
+                )}
               </span>
               <span className="ml-1 rounded-full bg-pink-100 px-2.5 py-0.5 font-num text-sm font-semibold text-pink-800">
                 <Points value={item.points} signed />

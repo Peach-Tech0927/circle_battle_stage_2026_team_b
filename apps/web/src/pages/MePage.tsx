@@ -24,6 +24,7 @@ import { Button } from "../components/Button";
 import { Card } from "../components/Card";
 import { ConfirmAction } from "../components/ConfirmAction";
 import { LoadError, LoadMore, Loading } from "../components/LoadState";
+import { EntryTaskTitle } from "../components/EntryTaskTitle";
 import { PageTitle } from "../components/PageTitle";
 import { PointStanding } from "../components/PointStanding";
 import { Points } from "../components/Points";
@@ -195,7 +196,9 @@ function MyHistoryRow({ item }: { item: MyHistoryItem }) {
           {item.reason === "reversal" && <Badge tone="neutral">取り消し</Badge>}
           {reversedGrant && <Badge tone="neutral">取り消し済み</Badge>}
           {item.reason === "adjustment" && <Badge tone="neutral">運営による修正</Badge>}
-          <span className="break-all">{encounter ? item.taskTitle : `『${item.taskTitle}』`}</span>
+          <span className="break-all">
+            {encounter ? item.taskTitle : <EntryTaskTitle item={item} />}
+          </span>
         </p>
         {item.reason === "reversal" && (
           <p className="text-sm text-ink-muted">

@@ -2,7 +2,7 @@ import { ADMIN_RELEASED_TASKS_LIMIT } from "@app/shared";
 import { and, desc, eq, gte, isNotNull, ne, notExists, sql } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
 import { alias } from "drizzle-orm/sqlite-core";
-import { progress, tasks } from "../db/schema";
+import { pointEntries, progress, tasks } from "../db/schema";
 
 // 運営に外された参加を、外された本人に知らせるための読み取り（#65）。
 // 対象は「その人のそのタスクでの直近の参加（progress の行）が運営に外されたもの（released・admin）で、外されてから 30 日以内」。
@@ -75,6 +75,28 @@ export function selectAdminReturn(db: Db, userId: string, taskId: string) {
         eq(progress.userId, userId),
         eq(progress.status, "in_progress"),
         isNotNull(progress.returnedAt),
+      ),
+    )
+    .limit(1);
+}
+
+/**
+ * タスクの詳細の approvalReversedAt。本人の承認待ちが、承認の取り消しで戻ったものなら 1 行返す（#78）。
+ * 取り消しは、台帳の行の created_at と進捗の updated_at に同じ日時を書く（admin-approval-routes.ts の reverseStatements）ので、
+ * 2 つが同じなら、取り消しのあとに状態が変わっていない。取り下げて依頼し直すと updated_at が変わり、出なくなる
+ */
+export function selectApprovalReversed(db: Db, userId: string, taskId: string) {
+  return db
+    .select({ reversedAt: progress.updatedAt })
+    .from(progress)
+    .innerJoin(pointEntries, eq(pointEntries.progressId, progress.id))
+    .where(
+      and(
+        eq(progress.taskId, taskId),
+        eq(progress.userId, userId),
+        eq(progress.status, "submitted"),
+        eq(pointEntries.reason, "reversal"),
+        eq(pointEntries.createdAt, progress.updatedAt),
       ),
     )
     .limit(1);

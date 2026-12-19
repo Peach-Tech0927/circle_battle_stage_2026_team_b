@@ -11,6 +11,7 @@ function item(id: string, taskTitle = `タスク${id}`): TimelineItem {
     id,
     user: publicUser(`u${id}`, `ユーザー${id}`),
     reason: "task",
+    taskId: null,
     taskTitle,
     points: 10,
     createdAt: "2026-12-19T09:30:00.000Z",
@@ -258,4 +259,25 @@ test("読み直しで最初のページが繰り上がり、まだ読んでい�
       .getAllByRole("listitem")
       .map((li) => within(li).getByRole("link").textContent),
   ).toEqual(["ユーザーt4", "ユーザーt3", "ユーザーt2", "ユーザーt1"]);
+});
+
+test("タスク名は、そのタスクへのリンクになる。出会いの行はリンクにしない", async () => {
+  mockApi({
+    "GET /api/timeline": () =>
+      Response.json({
+        items: [
+          { ...item("1", "README を書く"), taskId: "t1" },
+          { ...item("2", "りんご さんと会った"), reason: "encounter" },
+        ],
+        nextCursor: null,
+      }),
+  });
+  renderSection();
+
+  const link = await screen.findByRole("link", { name: "『README を書く』" });
+  expect(link.getAttribute("href")).toBe("/tasks/t1");
+  const [task, encounter] = within(list()).getAllByRole("listitem");
+  expect(task!.textContent).toContain("さんが『README を書く』をクリア");
+  // 出会いの行のリンクは、ユーザーの名前だけ
+  expect(within(encounter!).getAllByRole("link")).toHaveLength(1);
 });
