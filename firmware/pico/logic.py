@@ -294,8 +294,8 @@ def is_valid_key(key):
 RECORDED = "recorded"
 DUPLICATE = "duplicate"
 IGNORED = "ignored"
-REJECTED = "rejected"  # 4xx。やり直しても通らないので列から外す
-RETRY_LATER = "retry"  # 通信の失敗・5xx・読めない応答など。列に残す
+REJECTED = "rejected"  # 429 以外の 4xx。やり直しても通らないので列から外す
+RETRY_LATER = "retry"  # 通信の失敗・5xx・429・読めない応答など。列に残す
 
 
 def truncate_utf8(text, max_bytes):
@@ -329,7 +329,10 @@ def classify_response(status, body):
     HTTP の番号と本文から、次にすることを (種類, 名前か理由) で返す。
     200 でも本文が読めない・result が分からないときは、間に入った機器（ログイン画面を出す Wi-Fi など）の応答かもしれないので、
     列に残してやり直す（サーバーに届いていた場合も、送り直しは duplicate になるだけ）。3xx も同じ。
+    429（送りすぎ。サーバーのレート制限）は、待てば通るので列に残す。Retry-After は読まず、いつもの間隔でやり直す。
     """
+    if status == 429:
+        return (RETRY_LATER, status)
     if 400 <= status < 500:
         return (REJECTED, status)
     if status != 200:

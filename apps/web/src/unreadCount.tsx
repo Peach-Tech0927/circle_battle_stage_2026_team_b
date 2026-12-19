@@ -57,6 +57,11 @@ type UnreadCountState = {
    * 成功したら「既読にできた」に入れる（失敗したら外し、操作の前の表示に戻る）
    */
   markAllRead: (ids: readonly string[]) => Promise<MarkAllReadResult>;
+  /**
+   * 件数を取り直す。ページを移ったとき・タブへ戻ったとき以外に、新しい通知が届いたと分かったときに呼ぶ
+   * （ホームのお祝いのカードが、出会いの付与を受け取ったとき）。既読の操作の途中なら何もしない（終わったときに取り直す）
+   */
+  refreshCount: () => void;
 };
 
 const UnreadCountContext = createContext<UnreadCountState | null>(null);
@@ -76,7 +81,8 @@ function withAll(set: ReadonlySet<string>, ids: Iterable<string>): Set<string> {
 /**
  * 未読の件数を取り、アプリ全体から使えるようにする。App の中（ルーターとログイン状態の内側）に置く。
  * 取り直すとき: ログイン中の人が決まった・替わったとき、ページを移ったとき（location.key）、タブが見える状態に戻ったとき、
- * 進行中の既読の操作が 0 になったとき。一定の間隔では取り直さない。未ログインのあいだは取りに行かない
+ * 進行中の既読の操作が 0 になったとき、refreshCount を呼ばれたとき（ホームのお祝いのカードが出会いの付与を受け取ったとき）。
+ * ベルの件数のために一定の間隔では取り直さない。未ログインのあいだは取りに行かない
  */
 export function UnreadCountProvider({ children }: { children: ReactNode }) {
   const { me } = useAuth();
@@ -282,6 +288,10 @@ export function UnreadCountProvider({ children }: { children: ReactNode }) {
     [endOp, onUnauthorized, startOp, updateMarks],
   );
 
+  const refreshCount = useCallback(() => {
+    if (ops.current === 0) refresh();
+  }, [refresh]);
+
   const value = useMemo(
     () => ({
       count,
@@ -289,8 +299,9 @@ export function UnreadCountProvider({ children }: { children: ReactNode }) {
         marks.pending.has(id) || marks.allPending.has(id) || marks.done.has(id),
       markRead,
       markAllRead,
+      refreshCount,
     }),
-    [count, marks, markRead, markAllRead],
+    [count, marks, markRead, markAllRead, refreshCount],
   );
   return <UnreadCountContext value={value}>{children}</UnreadCountContext>;
 }

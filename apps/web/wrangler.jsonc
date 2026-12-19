@@ -37,5 +37,17 @@
       "namespace_id": "44002",
       "simple": { "limit": 30, "period": 60 },
     },
+    {
+      // 名札デバイスの API（/api/device/*）を、鍵を確かめる前に IP ごとに 60 秒 120 回まで（鍵を間違えた要求の繰り返しを止める）
+      "name": "DEVICE_IP_RATE_LIMITER",
+      "namespace_id": "44003",
+      "simple": { "limit": 120, "period": 60 },
+    },
+    {
+      // 名札デバイスの API を、鍵を確かめたあとにデバイスごとに 60 秒 30 回まで
+      "name": "DEVICE_RATE_LIMITER",
+      "namespace_id": "44004",
+      "simple": { "limit": 30, "period": 60 },
+    },
   ],
 }
