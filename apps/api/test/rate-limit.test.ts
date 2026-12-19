@@ -3,7 +3,11 @@ import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import wranglerConfig from "../../web/wrangler.jsonc?raw";
 import { app } from "../src/index";
-import { AUTH_RATE_LIMITER, WRITE_RATE_LIMITER } from "../src/rate-limit";
+import {
+  AUTH_RATE_LIMITER,
+  RATE_LIMIT_RETRY_AFTER_SECONDS,
+  WRITE_RATE_LIMITER,
+} from "../src/rate-limit";
 import { login, loginAsAdmin, loginAsMember } from "./helpers";
 
 // レート制限（#44、src/rate-limit.ts）。テストの env には Rate Limiting のバインディングが無いので、
@@ -313,7 +317,7 @@ describe("wrangler.jsonc の設定", () => {
 
   test("上限はどちらも 60 秒 30 回で、namespace_id は重ならない整数", () => {
     for (const r of config.ratelimits) {
-      expect(r.simple).toEqual({ limit: 30, period: 60 });
+      expect(r.simple).toEqual({ limit: 30, period: RATE_LIMIT_RETRY_AFTER_SECONDS });
       expect(r.namespace_id).toMatch(/^\d+$/);
     }
     expect(new Set(config.ratelimits.map((r) => r.namespace_id)).size).toBe(

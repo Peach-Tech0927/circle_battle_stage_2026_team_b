@@ -17,6 +17,8 @@ export const REVIEW_NOTIFY_INTERVAL_MS = 10 * 60 * 1000;
  * いま判定を依頼した行の submit_notified_at だけを now にする。条件付きの 1 文なので、同時に来ても取れるのは 1 つだけ。
  * 辞退して参加し直すと別の行になるが、条件は同じ人・同じタスクの全部の行で見るので、すり抜けられない。
  * updated_at は変えない（判定を依頼した日時として、運営の一覧に出ているため）。
+ * 行がまだ判定待ち（submitted）のときだけ取る。この関数は応答のあとに走るので、その前に運営が非承認にして間引きの記録を消していたら、
+ * 外れた行に記録を入れ直さない（入れ直すと、出し直しの通知がまた間引かれる）。
  * 時刻の意味は「送る権利を取った日時」。送信に失敗しても戻さない（失敗が続いても、間隔より短くは送らない）。
  * 日時はどれも toISOString() の形（UTC・ミリ秒付き）なので、文字列のまま大小を比べられる
  */
@@ -29,7 +31,7 @@ export async function claimReviewNotification(
   const row = await db
     .prepare(
       `UPDATE progress SET submit_notified_at = ?1
-       WHERE id = ?2 AND task_id = ?3 AND user_id = ?4
+       WHERE id = ?2 AND task_id = ?3 AND user_id = ?4 AND status = 'submitted'
          AND NOT EXISTS (
            SELECT 1 FROM progress p
            WHERE p.task_id = ?3 AND p.user_id = ?4 AND p.submit_notified_at > ?5)

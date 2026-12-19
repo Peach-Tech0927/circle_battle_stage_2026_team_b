@@ -259,6 +259,11 @@ describe("判定の依頼の通知の間引き（同じ人・同じタスクで 
     if (!row) throw new Error("進捗がありません");
     const target = { progressId: row.id, taskId: task.id, userId: member.user.id };
     const now = new Date();
+    // 判定待ちでない行では取れない（応答のあと、運営が先に非承認にしていた場合に、外れた行へ記録を入れ直さないため）
+    expect(await claimReviewNotification(env.DB, target, now)).toBe(false);
+    await env.DB.prepare("UPDATE progress SET status = 'submitted' WHERE id = ?1")
+      .bind(row.id)
+      .run();
     const results = await Promise.all(
       Array.from({ length: 5 }, () => claimReviewNotification(env.DB, target, now)),
     );
@@ -311,13 +316,22 @@ describe("運営が非承認にした・承認を取り消した直後の出し�
     expect((await post("submit", task.id, member.cookie)).status).toBe(200);
     expect(spy).toHaveBeenCalledTimes(2);
 
-    // 外した行の updated_at は非承認の日時に変わる（非承認の文の変更）。間引きの解除では、ほかの行の updated_at を変えない
+    // 間引きの解除は submit_notified_at だけを変える。外した行は released のままで、参加し直した行の updated_at は依頼の日時のまま
+    const resubmittedAt = await env.DB.prepare(
+      "SELECT updated_at FROM progress WHERE task_id = ?1 AND user_id = ?2 AND status = 'submitted'",
+    )
+      .bind(task.id, member.user.id)
+      .first<{ updated_at: string }>();
     const rows = await env.DB.prepare(
       "SELECT id, status, updated_at FROM progress WHERE task_id = ?1 AND user_id = ?2",
     )
       .bind(task.id, member.user.id)
       .all<{ id: string; status: string; updated_at: string }>();
-    expect(rows.results.find((r) => r.id === rejectedId)?.updated_at).not.toBe(before?.updated_at);
+    expect(rows.results.find((r) => r.id === rejectedId)?.status).toBe("released");
+    expect(rows.results.find((r) => r.id !== rejectedId)?.updated_at).toBe(
+      resubmittedAt?.updated_at,
+    );
+    expect(before?.updated_at).toBeTruthy();
   });
 
   test("承認の取り消しの直後に取り下げて依頼し直すと送る", async () => {
