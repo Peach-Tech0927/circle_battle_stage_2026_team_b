@@ -50,6 +50,7 @@ test("「もっと見る」で 401 なら、ボタンの代わりにログイン
               {
                 id: "1",
                 user: publicUser("a", "あおい"),
+                reason: "task",
                 taskTitle: "README を書く",
                 points: 10,
                 createdAt: "2026-12-19T09:30:00.000Z",

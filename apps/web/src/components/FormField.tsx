@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-// フォームの入力欄の枠と、エラーの扱い。タスクの作成（AdminTaskNewPage）と、お知らせの作成・編集（AdminNotificationFormPage）で同じものを使う。
+// フォームの入力欄の枠と、エラーの扱い。タスクの作成（AdminTaskNewPage）、お知らせの作成・編集（AdminNotificationFormPage）、デバイスの登録（AdminDevicesPage）で同じものを使う。
 // 入力欄そのものの見た目（inputClass・borderFor）は formStyles.ts、「残り◯文字」は RemainingCount.tsx にある。
 
 /** 入力内容に誤りがあったときの、要約の本文 */

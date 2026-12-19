@@ -33,9 +33,13 @@ function RankMark({ rank }: { rank: number }) {
   );
 }
 
-export function WeekRankingPanel() {
+/**
+ * refreshKey を変えると読み直す。ホームのお祝いで出会いのポイントが届いた・取り消されたときに使う。
+ * 読み直すあいだと、読み直しに失敗したときは、前の内容を出したままにする（useLoad）
+ */
+export function WeekRankingPanel({ refreshKey = 0 }: { refreshKey?: number }) {
   const me = useMe();
-  const { state } = useLoad(fetchWeekRanking);
+  const { state } = useLoad(fetchWeekRanking, refreshKey);
 
   return (
     <aside

@@ -1,5 +1,17 @@
-import { POINT_PAGE_SIZE, type RankingPeriod, type TaskStatus } from "@app/shared";
-import { type SQL, and, asc, desc, eq, exists, gte, lt, notExists, sql } from "drizzle-orm";
+import { GRANT_REASONS, POINT_PAGE_SIZE, type RankingPeriod, type TaskStatus } from "@app/shared";
+import {
+  type SQL,
+  and,
+  asc,
+  desc,
+  eq,
+  exists,
+  gte,
+  inArray,
+  lt,
+  notExists,
+  sql,
+} from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
 import { alias } from "drizzle-orm/sqlite-core";
 import { pointEntries, progress, tasks, users } from "../db/schema";
@@ -22,9 +34,9 @@ const reversalExists = (db: Db) =>
     .from(reversals)
     .where(eq(reversals.reversesEntryId, pointEntries.id));
 
-/** 有効な獲得: タスク完了の付与で、取り消されていないもの */
+/** 有効な獲得: タスク完了か出会いの付与で、取り消されていないもの */
 const isValidGrant = (db: Db) =>
-  and(eq(pointEntries.reason, "task"), notExists(reversalExists(db)));
+  and(inArray(pointEntries.reason, GRANT_REASONS), notExists(reversalExists(db)));
 
 /** ほかの人に見せてよいユーザーの列 */
 const publicUserColumns = {
@@ -65,9 +77,16 @@ const afterCursor = (cursor: Cursor | undefined): SQL | undefined =>
 
 /** 1 件多く読んだ結果を 1 ページ分に切り、続きがあれば次のカーソルを付ける */
 export function toPage<T extends Cursor>(rows: T[]) {
-  const items = rows.slice(0, POINT_PAGE_SIZE);
+  return toPageBy(rows, POINT_PAGE_SIZE, (row) => row);
+}
+
+/**
+ * toPage の、件数とカーソルの元の列を選べる版。台帳以外の一覧（運営の出会いの一覧は met_at と id で 50 件ずつ）で使う
+ */
+export function toPageBy<T>(rows: T[], size: number, cursorOf: (row: T) => Cursor) {
+  const items = rows.slice(0, size);
   const last = items.at(-1);
-  const nextCursor = rows.length > POINT_PAGE_SIZE && last ? encodeCursor(last) : null;
+  const nextCursor = rows.length > size && last ? encodeCursor(cursorOf(last)) : null;
   return { items, nextCursor };
 }
 
@@ -165,7 +184,7 @@ export function selectStanding(db: Db, userId: string, week: WeekRange) {
 // ---- タイムライン・獲得履歴 ----
 
 /**
- * タイムライン。全員の有効な獲得を新しい順に 1 ページ分（判定用に 1 件多く読む）。
+ * タイムライン。全員の有効な獲得（タスク完了と出会い）を新しい順に 1 ページ分（判定用に 1 件多く読む）。
  * 台帳と users の両方の id を選ぶので、db.batch には入れない（selectActiveTasks の注意を参照）
  */
 export function selectTimeline(db: Db, cursor: Cursor | undefined) {
@@ -173,6 +192,8 @@ export function selectTimeline(db: Db, cursor: Cursor | undefined) {
     .select({
       id: pointEntries.id,
       user: publicUserColumns,
+      // isValidGrant で絞っているので task か encounter だけが入る。応答のスキーマ（GRANT_REASONS）でも確かめる
+      reason: pointEntries.reason,
       taskTitle: pointEntries.taskTitle,
       points: pointEntries.points,
       createdAt: pointEntries.createdAt,
@@ -184,11 +205,13 @@ export function selectTimeline(db: Db, cursor: Cursor | undefined) {
     .limit(POINT_PAGE_SIZE + 1);
 }
 
-/** ほかの人に見せる獲得履歴。有効な獲得だけ */
+/** ほかの人に見せる獲得履歴。有効な獲得（タスク完了と出会い）だけ */
 export function selectPublicHistory(db: Db, userId: string, cursor: Cursor | undefined) {
   return db
     .select({
       id: pointEntries.id,
+      // isValidGrant で絞っているので task か encounter だけが入る。応答のスキーマ（GRANT_REASONS）でも確かめる
+      reason: pointEntries.reason,
       taskTitle: pointEntries.taskTitle,
       points: pointEntries.points,
       createdAt: pointEntries.createdAt,
@@ -199,7 +222,12 @@ export function selectPublicHistory(db: Db, userId: string, cursor: Cursor | und
     .limit(POINT_PAGE_SIZE + 1);
 }
 
-/** 本人に見せる獲得履歴。取り消しの行や取り消された付与も含め、見分けられる項目を付ける */
+/**
+ * 本人に見せる獲得履歴。取り消しの行や取り消された付与も含め、見分けられる項目を付ける。
+ * reversedReason は取り消しの行だけに入れる、取り消した付与の理由。取り消しの行は元の付与の encounter_id か progress_id を
+ * 写している（CHECK でどちらか一方だけ）ので、元の行を引かずに encounter_id の有無で決める。
+ * /api/me/summary では db.batch に入れるので、ほかの列と名前が重ならない別名を付ける（selectActiveTasks の注意を参照）
+ */
 export function selectMyHistory(db: Db, userId: string, cursor: Cursor | undefined) {
   return db
     .select({
@@ -210,6 +238,11 @@ export function selectMyHistory(db: Db, userId: string, cursor: Cursor | undefin
       createdAt: pointEntries.createdAt,
       reversed: exists(reversalExists(db)).mapWith(Boolean),
       reversesEntryId: pointEntries.reversesEntryId,
+      reversedReason: sql<
+        "task" | "encounter" | null
+      >`case when ${pointEntries.reason} = 'reversal' then (case when ${pointEntries.encounterId} is not null then 'encounter' else 'task' end) end`.as(
+        "reversed_reason",
+      ),
     })
     .from(pointEntries)
     .where(and(eq(pointEntries.userId, userId), afterCursor(cursor)))

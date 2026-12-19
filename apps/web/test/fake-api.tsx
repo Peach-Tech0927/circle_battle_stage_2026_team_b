@@ -47,6 +47,10 @@ export function mockApi(routes: Record<string, Handler>) {
     if (!handler && key === "GET /api/auth/me") return Response.json({ user: me });
     // お知らせの未読の件数も、ログイン中はヘッダーのベルがどのページでも読むので、用意がなければ 0 件として答える
     if (!handler && key === UNREAD_COUNT_KEY) return Response.json({ count: 0 });
+    // ホームは開いているあいだお祝いを聞くので、用意がなければ「お祝いはない」と答える（お祝いは EncounterCelebration.test.tsx で確かめる）
+    if (!handler && key === "GET /api/me/encounter-grants") {
+      return Response.json({ items: [], hasMore: false });
+    }
     if (!handler) throw new Error(`テストで用意していない API が呼ばれました: ${key}`);
     // 本物の fetch と同じく、signal が中止されたら（期限切れなど）応答を待たずに失敗する
     const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);

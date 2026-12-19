@@ -63,6 +63,24 @@
   /* 白い面を浮かせる影。soft はふだん、lift は押せる面に乗ったとき */
   --shadow-soft: 0 1px 2px rgb(120 40 80 / 0.06), 0 8px 24px rgb(120 40 80 / 0.06);
   --shadow-lift: 0 2px 4px rgb(120 40 80 / 0.06), 0 14px 32px rgb(120 40 80 / 0.12);
+
+  /*
+   * ホームのお祝いの紙吹雪（EncounterCelebration）。上から 1.5 秒ほどで降って消える。
+   * 動きを減らす設定の人には、使う側で motion-safe: を付けて出さない。
+   * 降り始めるまでの待ちのあいだも最初の形（カードの上の縁の外で、隠れている）でいるよう both にする。
+   * 降り終わったら最後の形（透明）のまま残る
+   */
+  --animate-confetti: confetti-fall 1.5s ease-in both;
+  @keyframes confetti-fall {
+    from {
+      transform: translateY(0) rotate(0deg);
+      opacity: 1;
+    }
+    to {
+      transform: translateY(14rem) rotate(600deg);
+      opacity: 0;
+    }
+  }
 }
 
 @layer base {

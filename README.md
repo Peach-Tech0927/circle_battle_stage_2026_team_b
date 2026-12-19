@@ -612,7 +612,7 @@ WHERE closes_at IS NOT NULL
 
 - Cloudflare に本番用の D1 を作り、`apps/web/wrangler.jsonc` の `database_id` をその ID に置き換える
 - 本番の D1 にマイグレーションを適用する（ローカル用の `pnpm db:migrate:local` では本番には反映されない）
-- 行の入った本番の D1（`--remote`）に、表を作り直すマイグレーション（0004・0007・0011 など）を初めて当てる前は、`wrangler d1 export` で控えを取り、その写しの DB で試してから当てる。リモートへの適用の経路（SQL の全文を 1 回で送る）で、途中で失敗したときに全体が取り消されるかは未検証（テストで確かめたのは、テスト用の仕組みが 1 回の batch で流す場合だけ）
+- 行の入った本番の D1（`--remote`）に、表を作り直すマイグレーション（0004・0007・0011・0012 など）を初めて当てる前は、`wrangler d1 export` で控えを取り、その写しの DB で試してから当てる。リモートへの適用の経路（SQL の全文を 1 回で送る）で、途中で失敗したときに全体が取り消されるかは未検証（テストで確かめたのは、テスト用の仕組みが 1 回の batch で流す場合だけ）
 - 本番用の OAuth App を作り、`GITHUB_CLIENT_ID`・`GITHUB_CLIENT_SECRET`・`ADMIN_GITHUB_IDS` を Cloudflare に登録する
 - `apps/web/wrangler.jsonc` の `ratelimits` の `namespace_id` が、本番のアカウントのほかの Worker の値と重なっていないか確かめる（「レート制限」）
 - Discord 通知を使うなら、`DISCORD_MEMBER_WEBHOOK_URL`・`DISCORD_ADMIN_WEBHOOK_URL` を `wrangler secret put` で登録する（「Discord 通知の設定」）
