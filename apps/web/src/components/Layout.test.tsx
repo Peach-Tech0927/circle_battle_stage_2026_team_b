@@ -106,6 +106,7 @@ test("メンバー画面では、メンバー用のナビを出し、運営の�
 });
 
 test.each([
+  ["/admin", "運営画面"],
   ["/admin/tasks", "タスク"],
   ["/admin/no-such-page", "ページが見つかりません"],
 ])("運営画面（%s）では、ロゴは運営のホーム（/admin）へ移る", async (path, heading) => {

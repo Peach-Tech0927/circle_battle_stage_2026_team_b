@@ -15,7 +15,7 @@ function weekRanking(entries: RankingResponse["entries"]): RankingResponse {
 const emptyTimeline = () => Response.json({ items: [], nextCursor: null });
 
 test("ホームには、あいさつの帯を出さず、自分の数字（/api/me/summary）も読まない", async () => {
-  // /api/me/summary は用意しない。呼ばれたら mockApi が例外にする
+  // /api/me/summary は用意しない。読んでいないことは、下の callsTo で確かめる
   const fetchMock = mockApi({
     "GET /api/timeline": emptyTimeline,
     "GET /api/ranking": () => Response.json(weekRanking([])),
