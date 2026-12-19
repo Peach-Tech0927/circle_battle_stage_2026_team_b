@@ -259,6 +259,22 @@ URL は `https://discord.com/api/webhooks/（ID）/（トークン）` の形で
 - 週は日本時間の月曜 0:00 から次の月曜 0:00 の手前までです（`apps/api/src/points/week.ts`）。
 - 続きを取るときは、応答の `nextCursor` をそのまま `cursor` に渡します。`nextCursor` が `null` なら続きはありません。
 
+## 運営のタスク API
+
+運営がタスクを作成・編集・削除するための API です。URL は `/api/admin/` 以下で、運営以外は断られます（未ログインは 401、メンバーは 403）。入力の形は `packages/shared/src/index.ts` の `createTaskSchema`・`updateTaskSchema`、応答の形は `taskSchema` にあり、ルートは `apps/api/src/tasks/admin-routes.ts`、編集の書き込みは `apps/api/src/tasks/task-edit.ts` にあります。
+
+| URL                               | すること                                                                           |
+| --------------------------------- | ---------------------------------------------------------------------------------- |
+| `POST /api/admin/tasks`           | 作成。全項目と種類（`type`）が必要。締め切りはいまより後だけ。201 で作ったタスク   |
+| `PATCH /api/admin/tasks/:taskId`  | 編集（部分更新）。送った項目だけを変え、省いた項目は変えない。200 で編集後のタスク |
+| `DELETE /api/admin/tasks/:taskId` | 削除。台帳に 1 行でも記録があれば消さない（409 `has_point_entries`）。204          |
+
+- 編集では、定員（`capacity`）と締め切り（`closesAt`）に `null` を送ると「なし」に戻ります。何も送らない `{}`、知らない項目、種類（`type`。作成後は変えられない）は 400 `invalid_input` です。
+- 成長タスクは定員・締め切りを持てません。編集では、送った値と DB の今の値を合わせた結果で確かめます（成長タスクに定員だけを送ると 400）。
+- 編集では締め切りを過去にもできます（その場で締め切る操作）。作成の「締め切りはいまより後だけ」は編集には当てはまりません。
+- 編集は「今の値を読む → 確かめる → 読んだときの更新日時（`updatedAt`）のままなら書く」の順に行います。あいだに別の編集が入っていたら何も変えずに 409 `edit_conflict`、タスクが消されていたら 404 `not_found` を返します。守るのはこのサーバーの中の「読む → 書く」のあいだだけで、古い画面から送られた編集は見分けません。
+- 編集のたびに `updatedAt` は必ず前の値より進みます（同じミリ秒なら 1 ミリ秒後にします）。
+
 ## 運営の承認 API
 
 運営が判定の依頼（承認待ち）を承認・非承認し、間違えた承認を取り消すための API です。URL は `/api/admin/` 以下で、運営以外は断られます（未ログインは 401、メンバーは 403）。応答の形は `packages/shared/src/index.ts` の `adminSubmissionsResponseSchema` などにあり、ルートは `apps/api/src/tasks/admin-approval-routes.ts` にあります。

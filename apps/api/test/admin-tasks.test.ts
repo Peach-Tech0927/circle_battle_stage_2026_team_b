@@ -2,7 +2,7 @@ import type { Task } from "@app/shared";
 import { env } from "cloudflare:workers";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import {
   insertGrant,
   insertProgress,
@@ -13,8 +13,9 @@ import {
   send,
   sendJson,
 } from "./helpers";
+import { freezeTime } from "./points-helpers";
 import { MAX_BODY_BYTES } from "../src/body-limit";
-import { progress } from "../src/db/schema";
+import { progress, tasks } from "../src/db/schema";
 import { isForeignKeyError } from "../src/tasks/admin-routes";
 
 // 運営用のタスク API（/api/admin/tasks）の作成・編集・削除
@@ -477,6 +478,187 @@ describe("PATCH /api/admin/tasks/:taskId（編集）", () => {
     const res = await sendJson("PATCH", `/api/admin/tasks/${task.id}`, withLimits, cookie);
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ ...withLimits, type: "contribution" });
+  });
+});
+
+describe("PATCH /api/admin/tasks/:taskId（部分更新）", () => {
+  /** API を通さずに DB の行を読む。省いた項目が変わっていないかを全項目で確かめるため */
+  async function rowOf(taskId: string) {
+    const [row] = await drizzle(env.DB).select().from(tasks).where(eq(tasks.id, taskId));
+    return row;
+  }
+
+  test("1 項目だけ送ると、その項目と更新日時だけが変わり、ほかの項目はそのまま", async () => {
+    const { cookie } = await loginAsAdmin();
+    const task = await createTask(cookie);
+    const before = await rowOf(task.id);
+    const res = await sendJson(
+      "PATCH",
+      `/api/admin/tasks/${task.id}`,
+      { title: "新しい名前" },
+      cookie,
+    );
+    expect(res.status).toBe(200);
+    const after = await rowOf(task.id);
+    expect(after).toEqual({ ...before, title: "新しい名前", updatedAt: after?.updatedAt });
+    expect(await res.json()).toEqual(after);
+    // 定員と締め切りが入ったタスクで、省いた定員・締め切りが null にならない
+    expect(after).toMatchObject({ capacity: 3, closesAt: validInput.closesAt });
+  });
+
+  test.each([
+    ["定員", { capacity: null }],
+    ["締め切り", { closesAt: null }],
+  ])("%sに null を送ると「なし」に戻り、ほかの項目はそのまま", async (_, override) => {
+    const { cookie } = await loginAsAdmin();
+    const task = await createTask(cookie);
+    const before = await rowOf(task.id);
+    const res = await sendJson("PATCH", `/api/admin/tasks/${task.id}`, override, cookie);
+    expect(res.status).toBe(200);
+    const after = await rowOf(task.id);
+    expect(after).toEqual({ ...before, ...override, updatedAt: after?.updatedAt });
+  });
+
+  test("何も送らない {} は 400 で、タスクは変わらない", async () => {
+    const { cookie } = await loginAsAdmin();
+    const task = await createTask(cookie);
+    const before = await rowOf(task.id);
+    const res = await sendJson("PATCH", `/api/admin/tasks/${task.id}`, {}, cookie);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ ok: false, error: "invalid_input" });
+    expect(await rowOf(task.id)).toEqual(before);
+  });
+
+  test.each([
+    { type: "growth" },
+    { foo: "x" },
+    { title: "x", type: "growth" },
+    { title: "x", foo: 1 },
+  ])("知らない項目や type（%o）は 400 で、タスクは変わらない", async (body) => {
+    const { cookie } = await loginAsAdmin();
+    const task = await createTask(cookie);
+    const before = await rowOf(task.id);
+    const res = await sendJson("PATCH", `/api/admin/tasks/${task.id}`, body, cookie);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ ok: false, error: "invalid_input" });
+    expect(await rowOf(task.id)).toEqual(before);
+  });
+
+  test.each([
+    ["定員", { capacity: 5 }, ["capacity"]],
+    ["締め切り", { closesAt: daysLater(7) }, ["closesAt"]],
+  ])("成長タスクに%sだけを送ると、今の値と合わせて確かめて 400", async (_, body, paths) => {
+    const { cookie } = await loginAsAdmin();
+    const task = await createTask(cookie, growthInput);
+    const before = await rowOf(task.id);
+    const res = await sendJson("PATCH", `/api/admin/tasks/${task.id}`, body, cookie);
+    expect(res.status).toBe(400);
+    const resBody = (await res.json()) as { error: string; issues: { path: string[] }[] };
+    expect(resBody.error).toBe("invalid_input");
+    expect(resBody.issues.map((issue) => issue.path[0])).toEqual(paths);
+    expect(await rowOf(task.id)).toEqual(before);
+  });
+
+  test.each([
+    ["定員", { capacity: null }],
+    ["締め切り", { closesAt: null }],
+  ])(
+    "成長タスクに%sの null だけを送るのは 200（今の値と合わせても「なし」のまま）",
+    async (_, body) => {
+      const { cookie } = await loginAsAdmin();
+      const task = await createTask(cookie, growthInput);
+      const res = await sendJson("PATCH", `/api/admin/tasks/${task.id}`, body, cookie);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ type: "growth", capacity: null, closesAt: null });
+    },
+  );
+
+  test("成長タスクでも、タイトルだけなら編集できる（今の定員・締め切りは null のまま）", async () => {
+    const { cookie } = await loginAsAdmin();
+    const task = await createTask(cookie, growthInput);
+    const res = await sendJson(
+      "PATCH",
+      `/api/admin/tasks/${task.id}`,
+      { title: "毎日の練習" },
+      cookie,
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      title: "毎日の練習",
+      type: "growth",
+      capacity: null,
+      closesAt: null,
+    });
+  });
+
+  test("1 項目だけでも、締め切りは過去にできる（その場で締め切る）", async () => {
+    const { cookie } = await loginAsAdmin();
+    const task = await createTask(cookie);
+    const past = new Date(Date.now() - DAY).toISOString();
+    const res = await sendJson("PATCH", `/api/admin/tasks/${task.id}`, { closesAt: past }, cookie);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ closesAt: past, capacity: 3 });
+  });
+
+  test("定員は今の参加人数より少なくもでき、満員として募集が止まる", async () => {
+    // 定員を参加人数より減らすことを断る決まりはない（満員として新しい参加が止まるだけ）
+    const { cookie } = await loginAsAdmin();
+    const task = await createTask(cookie);
+    const m1 = await loginAsMember();
+    const m2 = await loginAsMember();
+    await insertProgress(task.id, m1.user.id);
+    await insertProgress(task.id, m2.user.id);
+    const res = await sendJson("PATCH", `/api/admin/tasks/${task.id}`, { capacity: 1 }, cookie);
+    expect(res.status).toBe(200);
+    const detail = await send("GET", `/api/tasks/${task.id}`, cookie);
+    expect(await detail.json()).toMatchObject({
+      participantCount: 2,
+      closedReasons: ["capacity_reached"],
+    });
+  });
+
+  test("ない ID は 1 項目だけでも 404", async () => {
+    const { cookie } = await loginAsAdmin();
+    const res = await sendJson("PATCH", `/api/admin/tasks/${missingId}`, { title: "x" }, cookie);
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ ok: false, error: "not_found" });
+  });
+
+  test("更新日時は、同じミリ秒に続けて編集しても前の値より進む", async () => {
+    const { cookie } = await loginAsAdmin();
+    const task = await createTask(cookie);
+    freezeTime(task.updatedAt);
+    try {
+      const first = await sendJson(
+        "PATCH",
+        `/api/admin/tasks/${task.id}`,
+        { title: "1 回目" },
+        cookie,
+      );
+      const firstTask = (await first.json()) as Task;
+      const second = await sendJson(
+        "PATCH",
+        `/api/admin/tasks/${task.id}`,
+        { title: "2 回目" },
+        cookie,
+      );
+      const secondTask = (await second.json()) as Task;
+      expect(firstTask.updatedAt > task.updatedAt).toBe(true);
+      expect(secondTask.updatedAt > firstTask.updatedAt).toBe(true);
+      expect(Date.parse(secondTask.updatedAt) - Date.parse(task.updatedAt)).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("更新日時が未来になっていても、編集すると前の値より進む", async () => {
+    const { cookie } = await loginAsAdmin();
+    const task = await createTask(cookie);
+    const future = "2999-01-01T00:00:00.000Z";
+    await drizzle(env.DB).update(tasks).set({ updatedAt: future }).where(eq(tasks.id, task.id));
+    const res = await sendJson("PATCH", `/api/admin/tasks/${task.id}`, { title: "x" }, cookie);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ updatedAt: "2999-01-01T00:00:00.001Z" });
   });
 });
 
