@@ -228,7 +228,7 @@ export type NotificationValues = {
 
 /**
  * 通知の行を DB に直接 1 行入れる（#61）。一覧・件数・既読のテストの下ごしらえ用。
- * 既定は全員向けのお知らせ。本人あての種類（approved など）は recipientId と taskId を渡す
+ * 既定は全員向けのお知らせ。本人あての種類（approved など）は recipientId と taskId を渡す（encounter_granted は recipientId だけ）
  */
 export async function insertNotification({
   kind = "announcement",
@@ -253,7 +253,7 @@ export async function insertNotification({
       points:
         points !== undefined
           ? points
-          : kind === "task_published" || kind === "approved"
+          : kind === "task_published" || kind === "approved" || kind === "encounter_granted"
             ? 10
             : kind === "reversed"
               ? -10

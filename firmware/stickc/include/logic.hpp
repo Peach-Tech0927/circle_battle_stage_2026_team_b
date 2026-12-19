@@ -157,8 +157,8 @@ enum class SendOutcome {
   Recorded,     // 200 recorded
   Duplicate,    // 200 duplicate
   Ignored,      // 200 ignored（reason に理由）
-  Rejected,     // 4xx。やり直しても通らないので列から外す
-  RetryLater,   // 通信の失敗・5xx・読めない応答など。列に残す
+  Rejected,     // 429 以外の 4xx。やり直しても通らないので列から外す
+  RetryLater,   // 通信の失敗・5xx・429・読めない応答など。列に残す
 };
 
 struct SendResult {
@@ -175,7 +175,7 @@ constexpr size_t kMaxPeerNameBytes = 120;
  * HTTP の番号と本文から、次にすることを決める。
  * 200 でも本文が読めない・result が分からないときは、間に入った機器（ログイン画面を出す Wi-Fi など）の応答かもしれないので、
  * 列に残してやり直す（サーバーに届いていた場合も、送り直しは duplicate になるだけ）。
- * 3xx も同じ理由でやり直す。
+ * 3xx も同じ理由でやり直す。429（送りすぎ）も、待てば通るのでやり直す（ほかの 4xx は列から外す）。
  */
 SendResult classifyResponse(int httpStatus, const std::string& body);
 
