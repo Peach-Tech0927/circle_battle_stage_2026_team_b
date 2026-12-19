@@ -7,10 +7,15 @@ import {
   myHistoryResponseSchema,
   mySummaryResponseSchema,
 } from "@app/shared";
-import { client, responseError } from "../api";
+import { useRef, useState } from "react";
+import { client, responseError, UnauthorizedError } from "../api";
+import { useAuth } from "../auth";
+import { ActionResult, type ActionResultValue } from "../components/ActionResult";
 import { Avatar } from "../components/Avatar";
 import { Badge } from "../components/Badge";
+import { Button } from "../components/Button";
 import { Card } from "../components/Card";
+import { ConfirmAction } from "../components/ConfirmAction";
 import { LoadError, LoadMore, Loading } from "../components/LoadState";
 import { PageTitle } from "../components/PageTitle";
 import { PointStanding } from "../components/PointStanding";
@@ -21,6 +26,7 @@ import { type Page, usePagedList } from "../usePagedList";
 import { useLoad } from "../useLoad";
 
 // マイページ（/me）。自分のポイントと順位、取り組み中のタスク、獲得履歴（取り消しも含む）を出す。
+// いちばん下に、すべての端末からのログアウトを置く。
 
 async function fetchSummary(): Promise<MySummaryResponse> {
   const res = await client.api.me.summary.$get();
@@ -105,6 +111,8 @@ function MeContent({ data }: { data: MySummaryResponse }) {
       <Card title="獲得履歴">
         <MyHistoryList first={data.history} />
       </Card>
+
+      <LogoutAllSection />
     </>
   );
 }
@@ -166,5 +174,78 @@ function MyHistoryRow({ item }: { item: MyHistoryItem }) {
         {formatSignedPoints(item.points)}
       </p>
     </li>
+  );
+}
+
+/**
+ * すべての端末からのログアウト。この端末もログアウトするので、確認を挟んでから送る。
+ * 成功するとログイン状態が「ログアウトした」になり、ログイン必須のページの決まり（App.tsx の RequireUser）で
+ * 戻り先（next）を付けずにログイン画面へ移る。失敗したら、ログインしたまま結果の表示（ActionResult）で知らせる
+ */
+function LogoutAllSection() {
+  const { logoutAll } = useAuth();
+  const [confirming, setConfirming] = useState<{ opener: HTMLElement } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<ActionResultValue | null>(null);
+  /** 同じ描画のうちに 2 回押されても止められるよう、state ではなく ref で見る */
+  const pending = useRef(false);
+
+  async function run() {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setResult(null);
+    try {
+      await logoutAll();
+    } catch (e) {
+      // 利用者には決まった文だけを見せ、詳しい原因は開発者ツールに残す
+      console.error("すべての端末からのログアウトに失敗しました", e);
+      setConfirming(null);
+      setResult(
+        e instanceof UnauthorizedError
+          ? { kind: "unauthorized" }
+          : {
+              kind: "error",
+              title: "ログアウトできませんでした",
+              message: "まだログインしたままです。もう一度お試しください。",
+            },
+      );
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card title="すべての端末からログアウト">
+      <ActionResult result={result} />
+      <p className="text-ink-muted">
+        ほかの端末やブラウザでログインしたままになっているときに使います。この端末もログアウトします。
+      </p>
+      {/* 確認のあいだも残し（押せない状態にする）、やめたらここへフォーカスを戻す */}
+      <Button
+        variant="outline"
+        onClick={(e) => {
+          if (pending.current || confirming) return;
+          setResult(null);
+          setConfirming({ opener: e.currentTarget });
+        }}
+        aria-disabled={busy || confirming !== null}
+      >
+        すべての端末からログアウト
+      </Button>
+      {confirming && (
+        <ConfirmAction
+          question="すべての端末からログアウトしますか？"
+          detail={<p>この端末もログアウトします。</p>}
+          confirmLabel="すべての端末からログアウトする"
+          size="md"
+          opener={confirming.opener}
+          busy={busy}
+          onConfirm={() => void run()}
+          onCancel={() => setConfirming(null)}
+        />
+      )}
+    </Card>
   );
 }
