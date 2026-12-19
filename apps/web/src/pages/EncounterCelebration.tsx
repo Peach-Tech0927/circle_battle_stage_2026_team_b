@@ -8,7 +8,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { client, responseError } from "../api";
 import { useMe } from "../auth";
 import { Button } from "../components/Button";
-import { displayName, formatSignedPoints } from "../format";
+import { Points } from "../components/Points";
+import { displayName } from "../format";
 import { usePolling } from "../usePolling";
 
 // ホームのお祝いのカード。運営が出会いのポイントを付けたら、5 秒以内にあいさつの上へ出す（docs/encounter-design.html の「メンバー: ホームのお祝い」）。
@@ -224,7 +225,7 @@ export function EncounterCelebration({
               </p>
               <p>
                 <span className="inline-block rounded-full bg-white px-3 py-1 font-num text-xl font-semibold text-pink-800">
-                  {formatSignedPoints(total)}
+                  <Points value={total} signed />
                 </span>
               </p>
             </>
