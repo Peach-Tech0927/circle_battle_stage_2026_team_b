@@ -128,6 +128,35 @@ describe("POST /api/admin/progress/:progressId/reject の本文（理由）", ()
     }
   });
 
+  test("JSON の Content-Type だけ付いて本文がゼロバイトなら、本文なしと同じく理由なしで通る", async () => {
+    const { admin, progressRow } = await setUp();
+    const res = await request(rejectPath(progressRow.id), {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: admin.cookie },
+    });
+    expect(res.status).toBe(200);
+    const after = (await db.select().from(progress).where(eq(progress.id, progressRow.id)))[0];
+    expect(after).toMatchObject({
+      status: "released",
+      releasedReason: "admin",
+      releasedNote: null,
+    });
+  });
+
+  test("JSON の Content-Type で本文が空白だけなら、400 invalid_json で外さない", async () => {
+    const { admin, progressRow } = await setUp();
+    const res = await request(rejectPath(progressRow.id), {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: admin.cookie },
+      body: " \n ",
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ ok: false, error: "invalid_json" });
+    expect(
+      (await db.select().from(progress).where(eq(progress.id, progressRow.id)))[0]?.status,
+    ).toBe("in_progress");
+  });
+
   test("JSON として読めない本文は 400 invalid_json で、外さない", async () => {
     const { admin, progressRow } = await setUp();
     const res = await request(rejectPath(progressRow.id), {

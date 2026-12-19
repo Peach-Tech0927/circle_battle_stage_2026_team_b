@@ -9,7 +9,7 @@ import type { AppEnv } from "../env";
 import { limitList } from "../list-limit";
 import { displayName, notifyAdminReviewRequested, runAfterResponse } from "../discord/notify";
 import { adminReleaseSince, selectAdminRelease } from "./admin-release";
-import { selectMemberTasks } from "./member-tasks";
+import { memberTasksQuery, selectMemberTasks, toMemberTasks } from "./member-tasks";
 import { join, type ParticipationError, transition } from "./participation";
 
 /**
@@ -76,10 +76,12 @@ export const taskRoutes = new Hono<AppEnv>()
     const userId = userIdOf(c);
     const now = new Date().toISOString();
     const db = drizzle(c.env.DB);
-    const [[task], [adminRelease]] = await Promise.all([
-      selectMemberTasks(db, userId, now, taskId),
+    // 同じ batch（1 つのトランザクション）で読み、あいだに非承認や参加し直しが入って、食い違った組を返さないようにする
+    const [taskRows, [adminRelease]] = await db.batch([
+      memberTasksQuery(db, userId, taskId),
       selectAdminRelease(db, userId, taskId, adminReleaseSince(now)),
     ]);
+    const [task] = toMemberTasks(taskRows, now);
 
     if (!task) {
       return c.json({ ok: false, error: "not_found" }, 404);
