@@ -1,3 +1,4 @@
+import { APP_NAME } from "@app/shared";
 import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
@@ -34,6 +35,17 @@ const rankingRoutes = {
       entries: [],
     }),
 };
+
+/** ホーム（/）が読む API（みんなの獲得は空、今週のランキングは rankingRoutes から） */
+const homeRoutes = {
+  ...rankingRoutes,
+  "GET /api/timeline": () => Response.json({ items: [], nextCursor: null }),
+};
+
+/** ヘッダーのロゴ（アプリ名を名前にしたリンク）の行き先 */
+function logoHref() {
+  return screen.getByRole("link", { name: APP_NAME }).getAttribute("href");
+}
 
 /** 運営のナビで、いまのページ（aria-current="page"）になっているリンクの名前 */
 function currentAdminLinks() {
@@ -91,6 +103,39 @@ test("メンバー画面では、メンバー用のナビを出し、運営の�
   renderApp("/ranking");
   expect(await screen.findByRole("navigation", { name: "メイン" })).toBeTruthy();
   expect(screen.queryByRole("navigation", { name: "運営" })).toBeNull();
+});
+
+test.each([
+  ["/admin/tasks", "タスク"],
+  ["/admin/no-such-page", "ページが見つかりません"],
+])("運営画面（%s）では、ロゴは運営のホーム（/admin）へ移る", async (path, heading) => {
+  mockApi(adminRoutes);
+  renderApp(path);
+  await screen.findByRole("heading", { level: 1, name: heading });
+  expect(logoHref()).toBe("/admin");
+});
+
+test.each([
+  ["/", "ホーム"],
+  ["/tasks", "タスク"],
+])(
+  "運営の人でも、メンバー画面（%s）では、ロゴはメンバー画面のホーム（/）へ移る",
+  async (path, heading) => {
+    mockApi({ ...adminRoutes, ...homeRoutes });
+    renderApp(path);
+    await screen.findByRole("heading", { level: 1, name: heading });
+    // 運営の人として表示できていることを、画面の切り替えのリンクで確かめる
+    expect(screen.getByRole("link", { name: "運営画面へ" })).toBeTruthy();
+    expect(logoHref()).toBe("/");
+  },
+);
+
+test("メンバーのホームでは、ロゴはホーム（/）へ移る", async () => {
+  mockApi(homeRoutes);
+  renderApp("/");
+  await screen.findByRole("heading", { level: 1, name: "ホーム" });
+  expect(screen.queryByRole("link", { name: "運営画面へ" })).toBeNull();
+  expect(logoHref()).toBe("/");
 });
 
 test("スキップリンクを押すと本文（main）へフォーカスが移り、次の Tab で本文の最初の操作へ進む。URL は変えない", async () => {
