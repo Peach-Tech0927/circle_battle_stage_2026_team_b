@@ -253,6 +253,15 @@ function ParticipantRow({
                 承認する
               </ActionButton>
             )}
+            {participant.status === "submitted" && (
+              <ActionButton
+                variant="outline"
+                actions={actions}
+                target={{ kind: "sendBack", id: participant.progressId, label }}
+              >
+                差し戻す
+              </ActionButton>
+            )}
             {/* 承認待ちの人には「非承認」、判定の依頼が来ていない参加中の人には「参加から外す」と出す（呼ぶ API は同じ） */}
             {participant.status === "submitted" && (
               <ActionButton

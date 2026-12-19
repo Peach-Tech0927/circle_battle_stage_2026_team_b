@@ -204,12 +204,26 @@ export const adminReleaseSchema = z.object({
 export type AdminRelease = z.infer<typeof adminReleaseSchema>;
 
 /**
- * メンバー向けのタスクの詳細（GET /api/tasks/:taskId）の応答。一覧と共通の memberTaskSchema に adminRelease を足したもの。
+ * 判定の依頼が差し戻されたことの知らせ（タスクの詳細の adminReturn、#78）。差し戻された本人にだけ返す。
+ * 差し戻した運営の名前は含めない
+ */
+export const adminReturnSchema = z.object({
+  /** 差し戻された日時（ISO 8601, UTC。progress.returned_at） */
+  returnedAt: z.string(),
+  /** 運営が書いた、直してほしい点 */
+  note: z.string(),
+});
+export type AdminReturn = z.infer<typeof adminReturnSchema>;
+
+/**
+ * メンバー向けのタスクの詳細（GET /api/tasks/:taskId）の応答。一覧と共通の memberTaskSchema に adminRelease と adminReturn を足したもの。
  * adminRelease は「その人のそのタスクでの直近の参加が運営に外されたもので、外されてから 30 日以内」のときだけ入り、ほかは null。
+ * adminReturn は「本人が参加中で、その参加が差し戻されたことがある」ときだけ、最後の差し戻しの内容が入る。承認待ち・完了のあいだは null。
  * 一覧（GET /api/tasks）には足さない（理由を返す場所を詳細だけにするため）
  */
 export const memberTaskDetailSchema = memberTaskSchema.extend({
   adminRelease: adminReleaseSchema.nullable(),
+  adminReturn: adminReturnSchema.nullable(),
 });
 export type MemberTaskDetail = z.infer<typeof memberTaskDetailSchema>;
 
@@ -765,6 +779,22 @@ export const adminRejectResponseSchema = z.object({
   status: z.literal("released"),
 });
 
+/**
+ * POST /api/admin/progress/:progressId/return の本文。非承認と違い、reason は必須
+ * （参加は続くので、何を直せばよいかが分からないと本人が先へ進めない）。整え方と上限は非承認の理由と同じ
+ */
+export const adminReturnBodySchema = z.strictObject(
+  { reason: releasedNoteText.pipe(z.string("直してほしい点を入力してください")) },
+  "本文は { reason } の形で指定してください",
+);
+
+/** POST /api/admin/progress/:progressId/return の応答 */
+export const adminReturnResponseSchema = z.object({
+  ok: z.literal(true),
+  progressId: z.string(),
+  status: z.literal("in_progress"),
+});
+
 /** POST /api/admin/point-entries/:entryId/reverse の応答 */
 export const adminReverseResponseSchema = z.object({
   ok: z.literal(true),
@@ -855,6 +885,7 @@ export type AdminReverseResponse = z.infer<typeof adminReverseResponseSchema>;
  *   rejected       … 承認待ちの参加が非承認になった（本人あて）
  *   removed        … 参加中の参加から運営に外された（本人あて）
  *   reversed       … 承認が取り消された（本人あて）
+ *   returned       … 判定の依頼が差し戻された（本人あて。参加は続いている）
  */
 export const NOTIFICATION_KINDS = [
   "announcement",
@@ -863,6 +894,7 @@ export const NOTIFICATION_KINDS = [
   "rejected",
   "removed",
   "reversed",
+  "returned",
 ] as const;
 export const notificationKindSchema = z.enum(NOTIFICATION_KINDS);
 export type NotificationKind = z.infer<typeof notificationKindSchema>;

@@ -1,4 +1,9 @@
-import { RELEASED_NOTE_MAX, adminApproveResponseSchema, adminRejectBodySchema } from "@app/shared";
+import {
+  RELEASED_NOTE_MAX,
+  adminApproveResponseSchema,
+  adminRejectBodySchema,
+  adminReturnBodySchema,
+} from "@app/shared";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { client, failureOf, type LoadFailure, RATE_LIMITED_MESSAGE } from "../api";
 import type { ActionResultValue } from "../components/ActionResult";
@@ -9,7 +14,7 @@ import { RemainingCount } from "../components/RemainingCount";
 import { formatPoints, formatSignedPoints } from "../format";
 
 // 運営画面（承認画面 AdminSubmissionsPage、参加者の画面 AdminParticipantsPage、メンバーの画面 AdminMembersPage）で共通の道具。
-// 承認・非承認・取り消し・メンバーの無効化と解除・タスクの募集の終了と再開と削除の呼び出しと結果の文、読み直しの世代管理をまとめる。
+// 承認・差し戻し・非承認・取り消し・メンバーの無効化と解除・タスクの募集の終了と再開と削除の呼び出しと結果の文、読み直しの世代管理をまとめる。
 // 結果の表示（ActionResult）と確認（ConfirmAction）、日時とポイントの書き方（format.ts）、名前（UserLink）は、メンバーの画面と共通のものを使う。
 
 /**
@@ -61,6 +66,7 @@ export function useLatestLoad<T>(fetcher: () => Promise<T>) {
 
 export type ActionKind =
   | "approve"
+  | "sendBack"
   | "reject"
   | "reverse"
   | "disable"
@@ -87,6 +93,7 @@ const isRemove = (target: ActionTarget) => target.kind === "reject" && target.wo
 
 const successTitles: Record<ActionKind, string> = {
   approve: "承認しました",
+  sendBack: "差し戻しました",
   reject: "非承認にしました",
   reverse: "承認を取り消しました",
   disable: "無効にしました",
@@ -106,6 +113,9 @@ function successMessage(target: ActionTarget): string {
     const points = target.points === undefined ? "" : `（${formatSignedPoints(target.points)}）`;
     return `${target.label}を承認しました${points}。`;
   }
+  if (target.kind === "sendBack") {
+    return `${target.label}を差し戻し、参加中に戻しました。直してほしい点は、本人の画面に表示されます。`;
+  }
   if (target.kind === "reject") return `${target.label}を非承認にしました。`;
   if (target.kind === "disable") {
     return `${target.label}を無効にしました。ログイン中のセッションを切り、参加中・承認待ちのタスクから外しました。`;
@@ -122,6 +132,7 @@ function successMessage(target: ActionTarget): string {
 
 const failureTitles: Record<ActionKind, string> = {
   approve: "承認できませんでした",
+  sendBack: "差し戻せませんでした",
   reject: "非承認にできませんでした",
   reverse: "承認を取り消せませんでした",
   disable: "無効にできませんでした",
@@ -159,7 +170,7 @@ function failureMessage(status: number, error: string | undefined): string {
     case "edit_conflict":
       return "ほかの運営が同時に編集しました。もう一度お試しください。";
     case "invalid_input":
-      // 非承認の理由は送る前に同じスキーマで確かめているので、ふつうは出ない
+      // 差し戻し・非承認の理由は送る前に同じスキーマで確かめているので、ふつうは出ない
       return "メンバーに伝える理由を受け付けられませんでした。理由を見直して、もう一度お試しください。";
   }
   if (status === 429) return RATE_LIMITED_MESSAGE;
@@ -168,11 +179,16 @@ function failureMessage(status: number, error: string | undefined): string {
   return "処理に失敗しました。もう一度お試しください。";
 }
 
-/** 操作の API を呼ぶ。reason は非承認でメンバーに伝える理由（整えたあとの値。なければ null） */
+/** 操作の API を呼ぶ。reason は差し戻し・非承認でメンバーに伝える理由（整えたあとの値。非承認では、なければ null） */
 function callApi(kind: ActionKind, id: string, reason: string | null) {
   switch (kind) {
     case "approve":
       return client.api.admin.progress[":progressId"].approve.$post({ param: { progressId: id } });
+    case "sendBack":
+      return client.api.admin.progress[":progressId"].return.$post({
+        param: { progressId: id },
+        json: { reason: reason ?? "" },
+      });
     case "reject":
       return client.api.admin.progress[":progressId"].reject.$post({
         param: { progressId: id },
@@ -199,7 +215,8 @@ function callApi(kind: ActionKind, id: string, reason: string | null) {
 
 /**
  * 確認を挟む操作の、問いかけ・補足・確定ボタンの文。承認とメンバーの解除、募集の終了と再開はあとで取り消せるので確認しない。
- * 確認を挟む 4 つはどれも運営の画面からは元に戻せないか、戻しても元どおりにならないので、確定ボタンを赤くする（danger）。
+ * 確認を挟む操作のうち、差し戻しのほかは、運営の画面からは元に戻せないか、戻しても元どおりにならないので、確定ボタンを赤くする（danger）。
+ * 差し戻しは参加が続き、本人がまた依頼できるので赤くしない。確認を開くのは、直してほしい点を書いてもらうため。
  * 補足には、元に戻せるかどうかを書く
  */
 function confirmTexts(target: ActionTarget) {
@@ -221,6 +238,15 @@ function confirmTexts(target: ActionTarget) {
       danger: true,
     };
   }
+  if (target.kind === "sendBack") {
+    return {
+      question: `${target.label}を差し戻しますか？`,
+      detail:
+        "参加中に戻ります。参加は続くので、満員や締め切り後でも、直してからもう一度判定をお願いできます。",
+      confirmLabel: "差し戻しを確定する",
+      danger: false,
+    };
+  }
   if (target.kind === "reject") {
     const remove = isRemove(target);
     return {
@@ -228,8 +254,9 @@ function confirmTexts(target: ActionTarget) {
         ? `${target.label}を参加から外しますか？`
         : `${target.label}を非承認にしますか？`,
       // 非承認の進捗は外れ（released）になり、運営の API では戻せない。メンバーは募集中なら参加し直せる
-      detail:
-        "参加が取り消されます。運営からは元に戻せません。続けるには、メンバーが参加し直す必要があります。",
+      detail: `参加が取り消されます。運営からは元に戻せません。続けるにはメンバーが参加し直す必要があり、満員や締め切り後だと参加し直せません。${
+        remove ? "" : "直して出し直してもらうときは、「差し戻す」を使ってください。"
+      }`,
       confirmLabel: remove ? "参加から外す" : "非承認を確定する",
       danger: true,
     };
@@ -339,7 +366,7 @@ export function useAdminAction(
 
   /**
    * 確認で「確定する」が押されたとき。応答が返るまで確認は開いたままにし、「送信中…」を出す。
-   * reason は非承認でメンバーに伝える理由（RejectConfirm が確かめて整えた値。なければ null）
+   * reason は差し戻し・非承認でメンバーに伝える理由（ReasonConfirm が確かめて整えた値。なければ null）
    */
   function confirm(reason: string | null = null) {
     if (!confirming || pending.current) return;
@@ -418,8 +445,10 @@ export function RowConfirm({ ids, actions }: { ids: string[]; actions: RowAction
   if (!confirming || !ids.includes(confirming.id)) return null;
   const texts = confirmTexts(confirming);
   if (!texts) return null;
-  // 非承認（参加から外すも）は、メンバーに伝える理由を書ける。確認を閉じると部品ごと消えるので、書きかけも消える
-  if (confirming.kind === "reject") return <RejectConfirm texts={texts} actions={actions} />;
+  // 差し戻しと非承認（参加から外すも）は、メンバーに伝える理由を書ける。確認を閉じると部品ごと消えるので、書きかけも消える
+  if (confirming.kind === "sendBack" || confirming.kind === "reject") {
+    return <ReasonConfirm kind={confirming.kind} texts={texts} actions={actions} />;
+  }
   return (
     <ConfirmAction
       question={texts.question}
@@ -435,26 +464,31 @@ export function RowConfirm({ ids, actions }: { ids: string[]; actions: RowAction
 }
 
 /**
- * 非承認・「参加から外す」の確認。確認の中に、メンバーに伝える理由（任意）の入力欄を置く（#65）。
- * 確定を押したら、送る前に API と同じスキーマ（adminRejectBodySchema）で確かめる。200 文字を超えるなどで通らなければ、
+ * 差し戻し・非承認・「参加から外す」の確認。確認の中に、メンバーに伝える理由の入力欄を置く（#65・#78）。
+ * 差し戻しでは、何を直せばよいかが分からないと本人が先へ進めないので必須、ほかは任意。
+ * 確定を押したら、送る前に API と同じスキーマで確かめる。空のまま・200 文字を超えるなどで通らなければ、
  * 送らずに欄にエラーを付けてフォーカスを移す（maxLength で黙って切らない。maxLength は UTF-16 で数えるのでスキーマとずれる）。
  * 送信中は readOnly にする（disabled にするとフォーカスが外れる）。Enter は改行にしたいので form にはしない
  */
-function RejectConfirm({
+function ReasonConfirm({
+  kind,
   texts,
   actions,
 }: {
+  kind: "sendBack" | "reject";
   texts: NonNullable<ReturnType<typeof confirmTexts>>;
   actions: RowActions;
 }) {
   const id = useId();
+  const required = kind === "sendBack";
   const [value, setValue] = useState("");
   const [error, setError] = useState<string | undefined>(undefined);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   function confirm() {
     if (actions.busy) return;
-    const parsed = adminRejectBodySchema.safeParse({ reason: value });
+    const schema = required ? adminReturnBodySchema : adminRejectBodySchema;
+    const parsed = schema.safeParse({ reason: value });
     if (!parsed.success) {
       setError(parsed.error.issues[0]?.message ?? "理由を見直してください");
       inputRef.current?.focus();
@@ -480,10 +514,12 @@ function RejectConfirm({
     >
       <div className="flex w-full flex-col gap-2">
         <label htmlFor={id} className="font-bold text-ink">
-          メンバーに伝える理由（任意、200 文字まで）
+          {required
+            ? "直してほしい点（必須、200 文字まで）"
+            : "メンバーに伝える理由（任意、200 文字まで）"}
         </label>
         <p id={`${id}-hint`} className="text-sm text-ink-muted">
-          理由はメンバーの画面に表示されます。
+          {required ? "メンバーの画面に表示されます。" : "理由はメンバーの画面に表示されます。"}
         </p>
         <textarea
           id={id}
@@ -496,6 +532,7 @@ function RejectConfirm({
             // 直し始めたら、エラーは消す
             setError(undefined);
           }}
+          aria-required={required || undefined}
           aria-describedby={describedBy}
           aria-invalid={error ? true : undefined}
           className={`${inputClass} ${borderFor(error)}`}

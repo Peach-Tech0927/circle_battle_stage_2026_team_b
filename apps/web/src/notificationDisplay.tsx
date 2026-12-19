@@ -12,6 +12,7 @@ export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
   rejected: "非承認",
   removed: "参加の取り消し",
   reversed: "承認の取り消し",
+  returned: "差し戻し",
 };
 
 /**
@@ -35,6 +36,7 @@ function PointsSuffix({ text, speech }: { text: string; speech: string }) {
  *   rejected       … 『タスク名』は非承認になりました
  *   removed        … 『タスク名』の参加から外されました
  *   reversed       … 『タスク名』の承認が取り消されました（−10pt）
+ *   returned       … 『タスク名』の判定の依頼が差し戻されました
  */
 export function NotificationHeadline({
   item,
@@ -68,6 +70,8 @@ export function NotificationHeadline({
       return <>『{title}』は非承認になりました</>;
     case "removed":
       return <>『{title}』の参加から外されました</>;
+    case "returned":
+      return <>『{title}』の判定の依頼が差し戻されました</>;
   }
 }
 

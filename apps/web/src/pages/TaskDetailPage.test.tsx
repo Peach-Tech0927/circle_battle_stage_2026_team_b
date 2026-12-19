@@ -614,3 +614,23 @@ describe("運営に取り消された参加の知らせ（#65）", () => {
     expect(screen.queryByText("運営がこの参加を取り消しました")).toBeNull();
   });
 });
+
+describe("差し戻しの知らせ（#78）", () => {
+  const returned = { returnedAt: "2026-12-18T15:05:00.000Z", note: "集合写真を\n足してください" };
+
+  test("参加中なら、差し戻された日・直してほしい点（改行を保つ）・次にすることを出す", async () => {
+    await openWith(taskDetail({ myProgress: inProgress, adminReturn: returned }));
+    const card = myCard();
+    expect(within(card).getByText("運営が判定の依頼を差し戻しました")).toBeTruthy();
+    expect(within(card).getByText(/差し戻された日/).textContent).toBe("差し戻された日: 12月19日");
+    expect(within(card).getByText(/集合写真を/).textContent).toBe("集合写真を\n足してください");
+    expect(within(card).getByText(/参加は続いています/)).toBeTruthy();
+    expect(button("判定をお願いする")).not.toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  test("差し戻されていなければ出さない", async () => {
+    await openWith(taskDetail({ myProgress: inProgress }));
+    expect(screen.queryByText("運営が判定の依頼を差し戻しました")).toBeNull();
+  });
+});

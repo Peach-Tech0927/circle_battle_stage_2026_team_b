@@ -82,7 +82,7 @@ export function AdminSubmissionsPage() {
     <>
       <PageTitle title="承認待ち">
         メンバーから判定の依頼が届いた参加の一覧です。Discord
-        で提出物を確認してから、承認か非承認を選びます。
+        で提出物を確認してから、承認・差し戻し・非承認を選びます。直せば承認できるものは、差し戻してください。
       </PageTitle>
 
       <ActionResult result={result} />
@@ -186,6 +186,13 @@ function SubmissionRow({ item, mine, actions }: RowProps<AdminSubmission>) {
               }}
             >
               承認する
+            </ActionButton>
+            <ActionButton
+              variant="outline"
+              actions={actions}
+              target={{ kind: "sendBack", id: item.progressId, label }}
+            >
+              差し戻す
             </ActionButton>
             <ActionButton
               variant="text"

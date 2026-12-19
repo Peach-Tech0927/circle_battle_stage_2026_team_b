@@ -124,7 +124,7 @@ test("状態ごとに出せる操作だけを出し、完了には付けたポ�
   // 参加中の人は「参加から外す」、承認待ちの人は「非承認にする」（呼ぶ API は同じ）
   expect(buttonNames("桃 花子")).toEqual(["参加から外す"]);
   expect(rowOf("梅 次郎").textContent).toContain("承認待ち");
-  expect(buttonNames("梅 次郎")).toEqual(["承認する", "非承認にする"]);
+  expect(buttonNames("梅 次郎")).toEqual(["承認する", "差し戻す", "非承認にする"]);
   // ポイントと日時は、メンバー画面と同じ書き方。ポイントは読み上げでは「25ポイント」
   expect(visibleText(rowOf("桜 三郎"))).toContain("25pt（2026年12月3日 09:00 に承認）");
   expect(spokenText(rowOf("桜 三郎"))).toContain("25ポイント（2026年12月3日 09:00 に承認）");
@@ -165,7 +165,7 @@ test("参加中の人は「参加から外す」で確認してから外し（AP
   expect(document.activeElement).toBe(within(group).getByText(question));
   expect(
     within(group).getByText(
-      "参加が取り消されます。運営からは元に戻せません。続けるには、メンバーが参加し直す必要があります。",
+      "参加が取り消されます。運営からは元に戻せません。続けるにはメンバーが参加し直す必要があり、満員や締め切り後だと参加し直せません。",
     ),
   ).toBeTruthy();
   // 「参加から外す」でも、メンバーに伝える理由を書ける（#65）
