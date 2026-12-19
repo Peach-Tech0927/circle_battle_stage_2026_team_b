@@ -109,8 +109,9 @@ ADMIN_GITHUB_IDS=
 | 「ログインの途中で時間が経ちすぎたか…」           | ログイン開始から 10 分以上経ったか、別のタブから戻った。もう一度「GitHub でログイン」を押す                   |
 | 「ログインの処理に失敗しました」                  | ユーザーやセッションを DB に保存できなかった。`pnpm db:migrate:local` を済ませたか確かめる                    |
 | 「このアカウントは無効になっています」            | 運営がそのメンバーを無効にしている（「メンバーの無効化」）。運営の画面の「メンバー」で有効に戻せる            |
+| 「操作が多すぎます…」                             | ログインの開始と戻りを 1 分に 10 回より多く開いた（「レート制限」）。1 分ほど待ってからやり直す               |
 
-ログインページの文は利用者向けなので、設定の直し方は出しません。どの理由で失敗したかは、URL の `login_error`（`not_configured`・`github_failed`・`server_error`・`disabled` など）で分かります。
+ログインページの文は利用者向けなので、設定の直し方は出しません。どの理由で失敗したかは、URL の `login_error`（`not_configured`・`github_failed`・`server_error`・`disabled`・`rate_limited` など）で分かります。
 
 ## Discord 通知の設定
 
@@ -140,6 +141,10 @@ URL は `https://discord.com/api/webhooks/（ID）/（トークン）` の形で
 - 本番では `apps/web` で `pnpm exec wrangler secret put DISCORD_MEMBER_WEBHOOK_URL` を実行し、聞かれたら URL を貼り付けます（運営向けも同様）。`wrangler.jsonc` の `vars` には書きません。
 - 通知は送りっぱなしです。応答を返したあとに送り（`waitUntil`）、5 秒で打ち切ります。失敗しても再送せず、承認も取り消しません（獲得はタイムラインと履歴に残るため）。失敗したときは、URL を含めずに HTTP の状態コードかエラーの種類だけをログに出します。
 - 承認の取り消し・非承認と、同時に押されて 409 になった承認では送りません。
+- 運営向けの通知は、同じ人・同じタスクについて 10 分に 1 回までに間引きます（判定の依頼と取り下げを繰り返して、通知が大量に届かないように）。間引いても判定の依頼そのものは成功します。間隔は `apps/api/src/tasks/review-notify.ts` の `REVIEW_NOTIFY_INTERVAL_MS` です。
+  - 送る前に、`progress.submit_notified_at`（送る権利を取った日時）を、同じ人・同じタスクのどの行にも 10 分以内の値が無いときだけ書く、条件付きの 1 文で書き込みます。書けたときだけ送るので、同時に依頼が来ても送るのは 1 回です。辞退して参加し直しても（別の行になっても）すり抜けられません。
+  - 送信に失敗しても日時は戻しません（失敗した通知を、10 分以内に送り直すことはありません）。Webhook の URL が未設定のときは日時も書きません。
+  - メンバー向けの通知（承認されたとき）は間引きません。
 - 送る処理は `apps/api/src/discord/notify.ts` にあります。
 
 ## 画面の構成
@@ -195,7 +200,27 @@ URL は `https://discord.com/api/webhooks/（ID）/（トークン）` の形で
 - GitHub のアカウントがあれば誰でもログインしてメンバーになれます。関係のない人は、運営が無効にして外します（「メンバーの無効化」）。
 - GitHub の表示名は、ログインのたびに整えてから保存します（`packages/shared` の `sanitizeProfileName`）。制御文字と、文字の向きを変える制御文字を取り除き、空や見えない文字だけになったら `NULL` にします（画面ではユーザー名を出します）。
 - 本文（JSON）を受け取る API には、`validator("json")` より前に `jsonBodyLimit`（`apps/api/src/body-limit.ts`）を付けます。64KB を超える本文は 413（`{ ok: false, error: "payload_too_large" }`）で断ります（Content-Length で分かるときは、本文を読まずに断ります）。
+- 書き込みの API と、ログインの開始・戻りには、レート制限がかかっています（「レート制限」）。
 - セキュリティヘッダー（Content-Security-Policy など）は、画面と静的ファイルには `apps/web/public/_headers`、`/api` には `apps/api/src/index.ts` の `secureHeaders` で付けます。外から読み込むもの（フォント・画像など）を増やしたら、`_headers` の Content-Security-Policy にも足してください。`_headers` は Cloudflare の静的アセットが読むファイルで、`pnpm dev` では効きません（`pnpm build` のあとの `vite preview` では効きます）。
+
+### レート制限
+
+Workers の Rate Limiting バインディングで、短いあいだに同じ人（同じ IP）から来る要求の数を抑えます（#44）。処理は `apps/api/src/rate-limit.ts`、上限は `apps/web/wrangler.jsonc` の `ratelimits` にあります。
+
+| 対象                                                            | 数え方                       | 上限          | 超えたとき                                 |
+| --------------------------------------------------------------- | ---------------------------- | ------------- | ------------------------------------------ |
+| 書き込み（`/api/*` の POST・PATCH・PUT・DELETE）                | ログイン中の人ごと           | 60 秒に 30 回 | 429 `{ ok: false, error: "rate_limited" }` |
+| ログインの開始と戻り（`/api/auth/login`・`/api/auth/callback`） | IP（`CF-Connecting-IP`）ごと | 60 秒に 10 回 | `/login?login_error=rate_limited` へ戻す   |
+
+- そのほかの GET は数えません。
+- 書き込みは、`loadUser` と `requireAdmin` のあとで数えます。未ログインの書き込みは数えず、今までどおり 401 を返します（運営の API に運営でない人が書き込んだときの 403 も同じ）。運営もメンバーと同じ上限です。
+- 429 には `Retry-After: 60` を付けます。画面は、どの操作でも「操作が多すぎます。少し待ってからもう一度お試しください。」と出します（`apps/web/src/api.ts` の `RATE_LIMITED_MESSAGE`）。
+- `CF-Connecting-IP` は、本番では Cloudflare が必ず付け直すので、利用者は書き換えも削除もできません。手元の `pnpm dev` でも接続元の IP（`127.0.0.1` など）が入ります。無い要求は、素通しにせず 1 つの枠（`ip:unknown`）でまとめて数えます。
+- 数え方は Cloudflare の拠点ごとのおおよその値です。上限を少し超えて通ることがあり、厳密な上限ではありません（連打や、参加と辞退の往復を抑えるためのものです）。
+- バインディングが無い環境（API のテストなど）では制限しません。判定が例外を投げたときもログに残して通します（レート制限の障害で全員の操作が止まらないように）。
+- 手元の `pnpm dev` では、Cloudflare には問い合わせず、手元（Miniflare）で数えます。本番の回数とは共有しません。上限は本番と同じなので、手元で 1 分に 30 回より多く書き込むと 429 になります。
+- `namespace_id` は、Cloudflare のアカウントの中で、ほかの Worker の値と重ならない整数にします（同じ値のバインディングどうしは回数を共有します）。本番のアカウントで重なるときは `wrangler.jsonc` の値を変えます。
+- 参加と辞退を繰り返すと `progress` の外れた（`released`）行が増えていきます。レート制限は増える速さを抑えるだけで、行の掃除はしていません。
 
 ### セッション
 
@@ -333,7 +358,7 @@ URL は `https://discord.com/api/webhooks/（ID）/（トークン）` の形で
 - 参加などの操作の応答は自分の進捗（`myProgressSchema`）だけです。画面は、成功したら詳細を読み直して参加人数や募集の状態を更新します。
 - 募集中かどうかは、一覧・詳細も参加の API も、運営の参加者の API（`closedReasons`）も `closedReasonsOf`（`apps/api/src/tasks/recruitment.ts`）で決めます。参加の SQL の条件（`participation.ts`）と食い違わないことは `apps/api/test/member-tasks.test.ts` で確かめています。片方を変えたら、もう片方も合わせます。
 - 募集終了・締め切り・満員で止まるのは新しい参加だけです。参加済みの人の判定依頼・取り下げ・辞退は続けられます。
-- 判定依頼が成功すると（取り下げてから依頼し直したときも）、運営向けの Discord チャンネルに通知を送ります（「Discord 通知の設定」）。409 で状態が変わらなかったときは送りません。
+- 判定依頼が成功すると（取り下げてから依頼し直したときも）、運営向けの Discord チャンネルに通知を送ります（「Discord 通知の設定」）。ただし同じ人・同じタスクでは 10 分に 1 回までです。409 で状態が変わらなかったときは送りません。
 - 断るときは `{ "ok": false, "error": "…" }` を返します。404 は `not_found`。409 は `already_participating`（参加中・承認待ち。`status` つき）、`already_completed`（完了済み）、`not_recruiting`（募集していない。`closedReasons` つき）、`not_participating`（参加していない）、`invalid_transition`（いまの状態ではできない操作。`status` つき）です。
 
 ## コマンド
@@ -415,6 +440,7 @@ const list = await send("GET", "/api/tasks", member.cookie);
 - 進捗の行は、メンバーの API（`/api/tasks/:taskId/participation` など）で作るほか、`helpers.ts` の `insertProgress` で DB に直接入れることもできます（完了など、メンバーの API だけでは作れない状態から始めるとき）。台帳の行は、承認・取り消しの API で作るほか、`insertGrant`（付与）、`insertReversal`（取り消し）で直接入れることもできます。`insertGrant` と `insertReversal` は、最後の引数で `createdAt`（日時）を指定できます。一覧の上限（200 件）を試すときのように多くの行が要るときは、`insertMany` でまとめて入れます（D1 のバインド変数の上限に収まるよう分けて、1 回の batch で流します）。
 - 日時で結果が変わる API（ランキングなど）は、`points-helpers.ts` の `freezeTime` で「いま」を固定して試します。`login()` より先に呼びます（セッションの期限が「いま」から決まるため）。
 - テスト用の bindings には Discord の Webhook の URL を入れていないので、承認のテストから通知は送られません。通知を試すときは、`apps/api/test/discord-approval-notify.test.ts` のように、リクエストごとに URL を足した env を渡し、`globalThis.fetch` を `vi.spyOn` で差し替えます。本物の Discord には送らないでください。
+- テスト用の bindings にはレート制限のバインディングも入れていないので、ふだんのテストでは制限されません。制限を試すときは、`apps/api/test/rate-limit.test.ts` のように、呼ばれたキーを記録する偽のバインディング（`WRITE_RATE_LIMITER`・`AUTH_RATE_LIMITER`）を env に足して渡します。
 - テストの設定は `apps/api/vitest.config.ts` にあります。`apps/web/wrangler.jsonc` の `compatibility_date` などを変えたときは、こちらも合わせます。
 
 ### 画面のテストの書き方
@@ -535,6 +561,7 @@ WHERE closes_at IS NOT NULL
 - 本番の D1 にマイグレーションを適用する（ローカル用の `pnpm db:migrate:local` では本番には反映されない）
 - 行の入った本番の D1（`--remote`）に、表を作り直すマイグレーション（0004・0007 など）を初めて当てる前は、`wrangler d1 export` で控えを取り、その写しの DB で試してから当てる。リモートへの適用の経路（SQL の全文を 1 回で送る）で、途中で失敗したときに全体が取り消されるかは未検証（テストで確かめたのは、テスト用の仕組みが 1 回の batch で流す場合だけ）
 - 本番用の OAuth App を作り、`GITHUB_CLIENT_ID`・`GITHUB_CLIENT_SECRET`・`ADMIN_GITHUB_IDS` を Cloudflare に登録する
+- `apps/web/wrangler.jsonc` の `ratelimits` の `namespace_id` が、本番のアカウントのほかの Worker の値と重なっていないか確かめる（「レート制限」）
 - Discord 通知を使うなら、`DISCORD_MEMBER_WEBHOOK_URL`・`DISCORD_ADMIN_WEBHOOK_URL` を `wrangler secret put` で登録する（「Discord 通知の設定」）
 - 独自ドメインで出すなら、Cloudflare の Always Use HTTPS を有効にする（http で届いたリクエストでは、セッションの Cookie が `__Host-` の名前にならず、その保護が効かないため）。ドメインが決まったら HSTS も付ける（`apps/api/src/index.ts` と `apps/web/public/_headers`）
 

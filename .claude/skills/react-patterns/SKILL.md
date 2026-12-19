@@ -58,7 +58,7 @@ description: "apps/web（React 19 + react-router + Tailwind v4 + index.css の�
 画面を開いたときの読み込みは `useLoad` に任せる。理由は、読み込み中・失敗・401 の区別と「古い応答で上書きしない」をまとめて引き受けてくれるから。
 
 - 読み込み関数は部品の外に置くか、`useCallback` で依存（期間や ID）が変わったときだけ作り直す。毎回新しい関数を渡すと読み込みが止まらない。
-- 失敗した応答は `if (!res.ok) throw responseError(res.status)` で例外にし、成功したら `packages/shared` の zod スキーマで `parse` する。こうすると 401 が `LoadError` / `LoadMore` で「ログインし直す」案内に変わる。
+- 失敗した応答は `if (!res.ok) throw responseError(res.status)` で例外にし、成功したら `packages/shared` の zod スキーマで `parse` する。こうすると 401 が `LoadError` / `LoadMore` で「ログインし直す」案内に変わる。書き込みの操作の結果では、429（レート制限）のとき `RATE_LIMITED_MESSAGE`（`apps/web/src/api.ts`）を出す（`TaskDetailPage` の操作、`adminApproval.tsx` の `failureMessage` が手本）。
 - 404 を「見つかりません」として出したいときは、例外にせず値で返す（`UserPage` の `{ found: false }`、`TaskDetailPage` の `not_found`）。
 - 上限で切った一覧（応答の `truncated` が true）の案内は、一覧と同じ描画で一覧のすぐ下に `<p className="text-sm text-ink-muted">` で出す。後から差し込まない（`Notice` は `role="status"` を持つので使わない）。文は並び順に合わせ、件数は `LIST_LIMIT` から組む（`TasksPage` の「新しい 200 件までを表示しています。」、`RankingPage` の「上位 200 人までを表示しています。」）。
 - 型の上で出てこない状態コード（401・403・500）を比べるときは `const status: number = res.status;` と広げてから比べる。

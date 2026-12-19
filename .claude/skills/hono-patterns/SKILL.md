@@ -53,18 +53,21 @@ packages/shared/src/index.ts  画面と API で共有する zod スキーマ・�
 
 ## 3. middleware
 
-すでにあるものを使う。自分で認証や Origin の確認を書かない。どれも `apps/api/src/auth/session.ts` にある。
+すでにあるものを使う。自分で認証や Origin の確認、レート制限を書かない。レート制限の 2 つは `apps/api/src/rate-limit.ts`、ほかは `apps/api/src/auth/session.ts` にある。
 
-| 名前             | すること                                                                               | 付け方                               |
-| ---------------- | -------------------------------------------------------------------------------------- | ------------------------------------ |
-| `sameOriginOnly` | GET/HEAD/OPTIONS 以外で、Origin が自分のサイトでなければ 403 `bad_origin`（CSRF 対策） | `api` 全体に付け済み                 |
-| `loadUser`       | Cookie のセッションから `c.var.user` を入れる                                          | `api` 全体に付け済み                 |
-| `requireUser`    | 未ログインなら 401 `unauthorized`                                                      | ルート群の先頭で `.use(requireUser)` |
-| `requireAdmin`   | 未ログイン 401、運営でなければ 403 `forbidden`。運営かどうかは毎回 DB の値で見る       | `/api/admin/*` に付け済み            |
+| 名前             | すること                                                                                                    | 付け方                                                      |
+| ---------------- | ----------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `sameOriginOnly` | GET/HEAD/OPTIONS 以外で、Origin が自分のサイトでなければ 403 `bad_origin`（CSRF 対策）                      | `api` 全体に付け済み                                        |
+| `loadUser`       | Cookie のセッションから `c.var.user` を入れる                                                               | `api` 全体に付け済み                                        |
+| `requireUser`    | 未ログインなら 401 `unauthorized`                                                                           | ルート群の先頭で `.use(requireUser)`                        |
+| `requireAdmin`   | 未ログイン 401、運営でなければ 403 `forbidden`。運営かどうかは毎回 DB の値で見る                            | `/api/admin/*` に付け済み                                   |
+| `authRateLimit`  | `/api/auth/login`・`/api/auth/callback` を IP ごとに数え、超えたら `/login?login_error=rate_limited` へ戻す | 2 つのパスに `loadUser` より前で付け済み                    |
+| `writeRateLimit` | ログイン中の人の POST・PATCH・PUT・DELETE を人ごとに数え、超えたら 429 `rate_limited`（`Retry-After: 60`）  | `api` 全体に、`requireAdmin` のあと・ルートより前で付け済み |
 
 - 画面でボタンを隠すだけでは守れない。権限は必ず API で確かめる。
 - 「本人の分しか操作できない」「運営は自分の分を承認できない」のような条件は、middleware ではなく書き込みの WHERE に入れる（`ne(progress.userId, adminId)` など）。確認と書き込みのあいだに状態が変わる隙をなくすため。
 - 新しい middleware は `createMiddleware<AppEnv>` で作る。
+- レート制限は Workers の Rate Limiting バインディング（`WRITE_RATE_LIMITER`・`AUTH_RATE_LIMITER`、`apps/web/wrangler.jsonc` の `ratelimits`）。新しい書き込みのルートは何もしなくても数えられる。未ログインの書き込みは数えない（ルートの 401 が先）。バインディングが無い環境（テスト）と、判定が例外を投げたときは素通し。制限を試すテストは `apps/api/test/rate-limit.test.ts` のように偽のバインディングを env に足す。
 
 ## 4. リクエストの検証
 
@@ -114,7 +117,7 @@ packages/shared/src/index.ts  画面と API で共有する zod スキーマ・�
 - ルートは `new Hono<AppEnv>().use(...).get(...).post(...)` のように**メソッドチェーンで続けて書く**。`const r = new Hono(); r.get(...)` と文を分けると、`typeof` にルートが残らず hc から見えなくなる。
 - `index.ts` で `export type AppType = typeof app;`。画面は `import type { AppType } from "@app/api"` で型だけを読む（`apps/web/src/api.ts`）。API のコードを画面のバンドルに入れないため、値として import しない。
 - `c.json(body, status)` のステータスは数値リテラルで書く。hc はステータスごとに応答の型を分けるので、`res.status === 201` で絞れる。
-- middleware が返す 401/403 はルートの型に出てこない。画面では `const status: number = res.status;` と広げてから比べる（`AdminTaskNewPage.tsx`、`UserPage.tsx`）。失敗は `apps/web/src/api.ts` の `responseError(status)` で例外にし、`failureOf` で 401 と通信の失敗を分ける。
+- middleware が返す 401/403/429 はルートの型に出てこない。画面では `const status: number = res.status;` と広げてから比べる（`AdminTaskNewPage.tsx`、`UserPage.tsx`）。失敗は `apps/web/src/api.ts` の `responseError(status)` で例外にし、`failureOf` で 401・429（`rate_limited`）と通信の失敗を分ける。
 - 画面で受け取った応答も、shared のスキーマで `parse` してから使う（`userProfileResponseSchema.parse(await res.json())`）。
 - クエリは hc が `URLSearchParams` で組み立てるので、`query` には生の値を渡してよい。
 
@@ -150,6 +153,7 @@ Discord への通知（`apps/api/src/discord/notify.ts`）が見本。外部に�
 
 - 応答を返したあとに送るものは `runAfterResponse(c, promise)` に渡す。中で `c.executionCtx.waitUntil` を呼び、テストのように executionCtx がない場面でも落ちない。`waitUntil` を直接呼ばない。
 - 送るのは、DB の書き込みが実際に成功し、状態が変わったときだけ。409 で何も変わらなかった操作では送らない。
+- 利用者の操作の繰り返しで何度も送れる通知は、間引く。判定の依頼の運営向け通知は、`apps/api/src/tasks/review-notify.ts` の `claimReviewNotification` が「同じ人・同じタスクのどの行にも 10 分以内の `submit_notified_at` が無い」ことを条件に、条件付きの 1 文で送る権利を取り、取れたときだけ送る（同時に来ても 1 回だけ。送信に失敗しても戻さない）。`updated_at` のように意味のある日時は、権利の記録で変えない。
 - `signal: AbortSignal.timeout(ms)` で必ず打ち切る。`redirect: "manual"` にして 3xx を失敗として扱う（`"error"` は互換性フラグがないと使えない）。
 - fetch はモジュールの読み込み時に取り出して持たない。呼ぶときに `fetch(...)` を引く（workerd で Illegal invocation になり、テストの `vi.spyOn` も効かなくなる）。差し替えたいときは `postToDiscord` のように引数で受け取る。
 - Webhook の URL やトークンは秘密。ログにも例外のメッセージにも出さない。失敗のログには種類（`error.name`）や HTTP のステータスだけを残す。

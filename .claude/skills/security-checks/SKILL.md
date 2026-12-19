@@ -119,7 +119,9 @@ description: "このリポジトリの変更や差分を、セキュリティの
 
 ### 量の制限
 
-- レート制限の仕組みがあるかを確かめる。なければ、新しい書き込みの API を足すときに、繰り返し呼ばれて行が無制限に増えないか（参加 ⇔ 辞退の往復で `released` の行が増える、など）を見る。仕組みを足すなら、新しいパッケージや Cloudflare の機能を入れる前に相談する。
+- レート制限は `apps/api/src/rate-limit.ts`（Workers の Rate Limiting バインディング。上限は `apps/web/wrangler.jsonc` の `ratelimits`）。書き込みはログイン中の人ごとに 60 秒 30 回、`/api/auth/login`・`/api/auth/callback` は IP（`CF-Connecting-IP`）ごとに 60 秒 10 回。数え方は拠点ごとのおおよその値なので、厳密な上限が要るもの（ポイントの付与の回数など）は、これに頼らず書き込みの条件で守る。
+- `writeRateLimit` の位置（`loadUser`・`requireAdmin` のあと、ルートより前）と、`authRateLimit` が IP の無い要求を素通しにせず固定のキーで数えていることが崩れていないかを見る。バインディングが無いとき・例外のときに素通しなのは、障害で全員が止まらないための決まり。
+- レート制限は行が増える速さを抑えるだけ。新しい書き込みの API を足すときは、繰り返し呼ばれて行が無制限に増えないか（参加 ⇔ 辞退の往復で `released` の行が増える、など）を見る。利用者の操作で外部に送る通知は、`claimReviewNotification`（`apps/api/src/tasks/review-notify.ts`）のように間引く。
 - 本文を読む新しいルートに `jsonBodyLimit`（`apps/api/src/body-limit.ts`）が付いているか。付け方は `hono-patterns` の 4 節。一覧 API の件数の上限も合わせて見る。
 
 ### 外部への fetch と Webhook
@@ -163,7 +165,7 @@ description: "このリポジトリの変更や差分を、セキュリティの
 - GitHub アカウントがあれば誰でもメンバーになれ、外す手段がなかった。ユーザーを止める仕組みがログインと `loadUser` の両方で効いているかを確かめる。
 - セキュリティヘッダーがどこにも付いていなかった。`_headers` と `apiSecureHeaders` の両方が残っているか、読み込み先を増やした変更で CSP を足しているかを確かめる。
 - 本文の大きさに上限がなかった。本文を読むルートに `jsonBodyLimit` が付いているかを確かめる（`hono-patterns` の 4 節）。
-- レート制限がなく、参加と辞退の往復で行が増え続けた。書き込みの API で行が無制限に増えないかを確かめる。
+- レート制限がなく、参加と辞退の往復で行が増え続け、判定の依頼と取り下げの往復で運営向けの Discord 通知を大量に送れた（#44 でレート制限と通知の間引きを足した。行の掃除はしていない）。書き込みの API で行が無制限に増えないか、通知を繰り返し送らせられないかを確かめる。
 - 問題がなかったところ（守りの手本として使える）: admin のルートすべての 403、Origin チェック + SameSite=Lax、state + PKCE、セッション固定化の対策、条件付き書き込み + batch、strictObject による mass assignment の防止、Discord の無害化。
 
 ## 報告の形
