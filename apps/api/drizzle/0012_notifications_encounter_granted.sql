@@ -14,7 +14,9 @@
 -- 4. seq は値をそのまま写す（users.notifications_read_seq の境界と、続きのカーソルが seq を使うため）。
 --    AUTOINCREMENT の続き番号（sqlite_sequence）は、写した最大の seq ではなく、古い表の値を引き継ぐ。いちばん新しい通知を消したあとは
 --    古い表の値のほうが大きく、写した最大の seq から振り直すと、消した番号が使い回されて「その番号まで既読」の人に新しい通知が既読に見えるため。
---    古い表に続き番号が無い（一度も行を入れていない）ときは、新しい表にも作らない。名前を変えると sqlite_sequence の名前も書き換わる。
+--    sqlite_sequence には直接書かない（本番の D1 で書き込めるかを確かめられていないため）。代わりに、古い表の続き番号が写した最大の seq より
+--    大きいときだけ、その番号で仮の行（id = __seq_placeholder）を新しい表に入れてすぐ消す。AUTOINCREMENT は、入れたことのある最大の番号を覚える。
+--    名前を変えると sqlite_sequence の名前も書き換わる。
 -- 5. 生成された CHECK は "__new_notifications"."kind" のように表の名前付きで書かれる。SQLite の版によっては名前を変えたときに
 --    書き換わらず失敗する（0004 の注意書きの 3）ので、表の名前を付けない書き方にしている。
 -- 6. 表を消すと索引も消えるので、名前を変えたあとに 0009 と同じ文で作り直す。
@@ -42,8 +44,8 @@ CREATE TABLE `__new_notifications` (
 );
 --> statement-breakpoint
 INSERT INTO `__new_notifications`("seq", "id", "kind", "recipient_id", "task_id", "title", "body", "points", "created_by", "created_at", "updated_at") SELECT "seq", "id", "kind", "recipient_id", "task_id", "title", "body", "points", "created_by", "created_at", "updated_at" FROM `notifications`;--> statement-breakpoint
-DELETE FROM `sqlite_sequence` WHERE `name` = '__new_notifications';--> statement-breakpoint
-INSERT INTO `sqlite_sequence`(`name`, `seq`) SELECT '__new_notifications', `seq` FROM `sqlite_sequence` WHERE `name` = 'notifications';--> statement-breakpoint
+INSERT INTO `__new_notifications`("seq", "id", "kind", "recipient_id", "task_id", "title", "body", "points", "created_by", "created_at", "updated_at") SELECT s.`seq`, '__seq_placeholder', 'announcement', NULL, NULL, '-', '-', NULL, NULL, '', '' FROM `sqlite_sequence` AS s WHERE s.`name` = 'notifications' AND s.`seq` > (SELECT coalesce(max(`seq`), 0) FROM `notifications`);--> statement-breakpoint
+DELETE FROM `__new_notifications` WHERE `id` = '__seq_placeholder';--> statement-breakpoint
 CREATE UNIQUE INDEX `__new_notifications_id_unique` ON `__new_notifications` (`id`);--> statement-breakpoint
 CREATE TABLE `__new_notification_reads` (
 	`user_id` text NOT NULL,
