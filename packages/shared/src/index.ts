@@ -759,3 +759,114 @@ export type AdminRecentGrantsResponse = z.infer<typeof adminRecentGrantsResponse
 export type AdminApproveResponse = z.infer<typeof adminApproveResponseSchema>;
 export type AdminRejectResponse = z.infer<typeof adminRejectResponseSchema>;
 export type AdminReverseResponse = z.infer<typeof adminReverseResponseSchema>;
+
+// ---- お知らせ（#61。ベルに入る通知と、運営が手で書くお知らせ） ----
+
+/**
+ * 通知の種類。DB の CHECK（notifications_kind_values）もこの一覧から作る。
+ *   announcement   … 運営が手で書くお知らせ（全員向け）
+ *   task_published … 新しいタスクの公開（全員向け。open で作ったときだけ）
+ *   approved       … 承認された（本人あて）
+ *   rejected       … 承認待ちの参加が非承認になった（本人あて）
+ *   removed        … 参加中の参加から運営に外された（本人あて）
+ *   reversed       … 承認が取り消された（本人あて）
+ */
+export const NOTIFICATION_KINDS = [
+  "announcement",
+  "task_published",
+  "approved",
+  "rejected",
+  "removed",
+  "reversed",
+] as const;
+export const notificationKindSchema = z.enum(NOTIFICATION_KINDS);
+export type NotificationKind = z.infer<typeof notificationKindSchema>;
+
+/** お知らせのタイトルの上限（文字数）。DB の CHECK（notifications_title_length）と同じ */
+export const NOTIFICATION_TITLE_MAX = 50;
+/** お知らせの本文の上限（文字数）。DB の CHECK（notifications_body_length）と同じ */
+export const NOTIFICATION_BODY_MAX = 3000;
+/** 通知の一覧の 1 ページの件数 */
+export const NOTIFICATION_PAGE_SIZE = 20;
+/** 未読の件数の上限。応答の count がこの値なら「この件数以上」を表す */
+export const UNREAD_COUNT_CAP = 100;
+
+/**
+ * 運営が書くお知らせの入力（POST /api/admin/notifications、PATCH /api/admin/notifications/:id）。
+ * 作成と編集で同じ形（編集もタイトルと本文の両方が必須の置き換え）。
+ * 文字の決まりはタスクのタイトル・説明と同じ（taskText。タイトルは 1 行、本文は改行とタブを許す）
+ */
+export const announcementInputSchema = z.strictObject({
+  title: taskText("タイトル", NOTIFICATION_TITLE_MAX, false),
+  body: taskText("本文", NOTIFICATION_BODY_MAX, true),
+});
+export type AnnouncementInput = z.infer<typeof announcementInputSchema>;
+
+/**
+ * 通知の一覧の続きを取るためのカーソル。最後に受け取った行の通し番号（seq）を 10 進の文字列にしたもの。
+ * 画面は中身を解釈せず、応答の nextCursor をそのまま次のリクエストに渡す
+ */
+export const notificationCursorSchema = z
+  .string()
+  .regex(/^[1-9][0-9]{0,15}$/, "カーソルが正しくありません")
+  // 16 桁は 2^53 を超えうるので、安全に扱える整数かも確かめる
+  .refine((value) => Number.isSafeInteger(Number(value)), "カーソルが正しくありません");
+
+/** GET /api/notifications のクエリ。cursor を省くと最初のページ */
+export const notificationPageQuerySchema = z.object({
+  cursor: notificationCursorSchema.optional(),
+});
+
+/**
+ * メンバー向けの一覧（GET /api/notifications）の 1 件。
+ * 書いた運営（created_by）・宛先（recipient_id）・通し番号（seq）・本文は返さない。
+ * 運営向けの adminAnnouncementSchema から extend しない（運営向けに項目が増えても、ここへ自動で混ざらないようにするため）
+ */
+export const notificationItemSchema = z.object({
+  id: z.string(),
+  kind: notificationKindSchema,
+  /** announcement はお知らせのタイトル。それ以外は、出来事の時点のタスク名 */
+  title: z.string(),
+  /** task_published は配点、approved は付与した点数、reversed は差し引いた点数（マイナス）。ほかは null */
+  points: z.number().int().nullable(),
+  /** どのタスクの通知か。announcement は null */
+  taskId: z.string().nullable(),
+  createdAt: z.string(),
+  read: z.boolean(),
+});
+
+/** GET /api/notifications の応答。新しい順。nextCursor が null なら続きはない */
+export const notificationListResponseSchema = z.object({
+  items: z.array(notificationItemSchema),
+  nextCursor: z.string().nullable(),
+});
+
+/** GET /api/notifications/unread-count の応答。UNREAD_COUNT_CAP で切る */
+export const unreadCountResponseSchema = z.object({
+  count: z.number().int().min(0).max(UNREAD_COUNT_CAP),
+});
+
+/** GET /api/notifications/:id の応答（手で書いたお知らせだけ）。書いた運営は返さない */
+export const announcementDetailSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  body: z.string(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  read: z.boolean(),
+});
+
+/** 運営向けのお知らせの作成・編集の応答 */
+export const adminAnnouncementSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  body: z.string(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
+export type NotificationItem = z.infer<typeof notificationItemSchema>;
+export type NotificationListResponse = z.infer<typeof notificationListResponseSchema>;
+export type UnreadCountResponse = z.infer<typeof unreadCountResponseSchema>;
+export type AnnouncementDetail = z.infer<typeof announcementDetailSchema>;
+export type AdminAnnouncement = z.infer<typeof adminAnnouncementSchema>;
