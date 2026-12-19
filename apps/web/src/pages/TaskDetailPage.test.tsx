@@ -548,3 +548,57 @@ describe("別のタスクへの移動", () => {
     ]);
   });
 });
+
+describe("運営に取り消された参加の知らせ（#65）", () => {
+  // 日本時間では 12月19日 00:05
+  const release = {
+    releasedAt: "2026-12-18T15:05:00.000Z",
+    note: "提出物が\n見つかりませんでした",
+  };
+
+  test("見出し・取り消された日・運営からのコメント（改行を保つ）・続け方を出す。live region にはしない", async () => {
+    await openWith(taskDetail({ adminRelease: release }));
+    const card = myCard();
+    const title = within(card).getByText("運営がこの参加を取り消しました");
+    expect(title).toBeTruthy();
+    expect(within(card).getByText(/取り消された日/).textContent).toBe("取り消された日: 12月19日");
+    expect(within(card).getByText("運営からのコメント")).toBeTruthy();
+    expect(within(card).getByText(/提出物が/).textContent).toBe("提出物が\n見つかりませんでした");
+    expect(within(card).getByText("続けるには、もう一度参加してください。")).toBeTruthy();
+    expect(within(card).queryByText("理由は運営に確認してください。")).toBeNull();
+    // 開いたときに出ているものなので、読み上げの通知にはしない
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    // 参加し直せる
+    expect(button("やります")).not.toBeNull();
+  });
+
+  test("理由がなければ、運営に確認するよう案内する", async () => {
+    await openWith(taskDetail({ adminRelease: { ...release, note: null } }));
+    const card = myCard();
+    expect(within(card).getByText("理由は運営に確認してください。")).toBeTruthy();
+    expect(within(card).queryByText("運営からのコメント")).toBeNull();
+  });
+
+  test("参加し直せない（募集終了・満員）なら、続け方は出さない", async () => {
+    await openWith(
+      taskDetail({
+        adminRelease: release,
+        recruitmentStatus: "closed",
+        closedReasons: ["capacity_reached"],
+      }),
+    );
+    expect(screen.getByText("運営がこの参加を取り消しました")).toBeTruthy();
+    expect(screen.queryByText("続けるには、もう一度参加してください。")).toBeNull();
+  });
+
+  test("知らせがなければ出さない", async () => {
+    await openWith(taskDetail());
+    expect(screen.queryByText("運営がこの参加を取り消しました")).toBeNull();
+  });
+
+  test("参加中なら、知らせが届いていても出さない", async () => {
+    await openWith(taskDetail({ myProgress: inProgress, adminRelease: release }));
+    expect(screen.queryByText("運営がこの参加を取り消しました")).toBeNull();
+  });
+});
