@@ -4,7 +4,7 @@ import { Link } from "react-router";
 // ボタンの見た目。
 // 塗り（solid）= いちばん大事な操作、アウトライン（outline）= その次、テキスト（text）= 補助的な操作。
 // 塗りボタンは 1 画面に 1 つまでが目安。
-// 危険（danger）= 確認の中の、取り消せない操作の確定ボタン（非承認・承認の取り消し・メンバーの無効化）。ConfirmAction の danger で使う。
+// 危険（danger）= 確認の中の、取り消せない操作の確定ボタン（非承認・承認の取り消し・メンバーの無効化・出会いの取り消し）。ConfirmAction の danger で使う。
 
 type Variant = "solid" | "outline" | "text" | "danger";
 type Size = "lg" | "md" | "sm";

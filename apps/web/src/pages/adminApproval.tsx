@@ -225,7 +225,7 @@ function callApi(kind: ActionKind, id: string, reason: string | null) {
 /**
  * 確認を挟む操作の、問いかけ・補足・確定ボタンの文。
  * 承認・メンバーの解除・デバイスを有効に戻す は、あとで取り消せるので確認しない。
- * メンバーの無効化・非承認・承認の取り消しの 3 つは、運営の画面からは元に戻せないか、戻しても元どおりにならないので、
+ * メンバーの無効化・非承認・承認の取り消し・出会いの取り消しの 4 つは、運営の画面からは元に戻せないか、戻しても元どおりにならないので、
  * 確定ボタンを赤くする（danger）。補足には、元に戻せるかどうかを書く
  */
 function confirmTexts(target: ActionTarget) {
@@ -245,6 +245,7 @@ function confirmTexts(target: ActionTarget) {
           ? "まだポイントを付けていないので、ポイントは動きません。取り消しは元に戻せません。"
           : `ポイントを付けてあるので、2 人から ${target.points} ポイントずつ戻します。取り消しは元に戻せません。`,
       confirmLabel: "取り消しを確定する",
+      danger: true,
     };
   }
   if (target.kind === "grantEncounters") {

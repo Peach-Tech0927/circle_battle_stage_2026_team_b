@@ -14,6 +14,9 @@ const adminRoutes = {
   "GET /api/admin/submissions": () => Response.json({ items: [] }),
   "GET /api/admin/recent-grants": () => Response.json({ items: [] }),
   "GET /api/admin/members": () => Response.json({ items: [] }),
+  "GET /api/admin/devices": () => Response.json({ items: [] }),
+  "GET /api/admin/encounters": () =>
+    Response.json({ items: [], nextCursor: null, pendingCount: 0 }),
   "GET /api/tasks": () => Response.json({ items: [], truncated: false }),
 };
 
@@ -70,6 +73,8 @@ test("運営画面では、メンバー用のナビの代わりに運営のナ�
     ["承認待ち", "/admin/submissions"],
     ["タスク", "/admin/tasks"],
     ["メンバー", "/admin/members"],
+    ["デバイス", "/admin/devices"],
+    ["出会い", "/admin/encounters"],
   ]);
   expect(screen.queryByRole("navigation", { name: "メイン" })).toBeNull();
 });
@@ -80,6 +85,8 @@ test.each([
   ["/admin/tasks", "タスク"],
   ["/admin/tasks/new", "タスク"],
   ["/admin/members", "メンバー"],
+  ["/admin/devices", "デバイス"],
+  ["/admin/encounters", "出会い"],
 ])("運営のナビの現在地: %s では「%s」", async (path, current) => {
   mockApi(adminRoutes);
   renderApp(path);
