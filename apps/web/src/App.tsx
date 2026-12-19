@@ -10,6 +10,7 @@ import { AdminMembersPage } from "./pages/AdminMembersPage";
 import { AdminParticipantsPage } from "./pages/AdminParticipantsPage";
 import { AdminSubmissionsPage } from "./pages/AdminSubmissionsPage";
 import { AdminTaskNewPage } from "./pages/AdminTaskNewPage";
+import { AdminTasksPage } from "./pages/AdminTasksPage";
 import { LoginPage } from "./pages/LoginPage";
 import { MePage } from "./pages/MePage";
 import { MemberHomePage } from "./pages/MemberHomePage";
@@ -87,6 +88,7 @@ export function App() {
             {/* 運営用のページは、必ずこの中に足す（中に入れたものは、すべて運営チェックを通る） */}
             <Route path="/admin" element={<RequireAdmin />}>
               <Route index element={<AdminHomePage />} />
+              <Route path="tasks" element={<AdminTasksPage />} />
               <Route path="tasks/new" element={<AdminTaskNewPage />} />
               <Route path="submissions" element={<AdminSubmissionsPage />} />
               <Route path="tasks/:taskId/participants" element={<AdminParticipantsPage />} />

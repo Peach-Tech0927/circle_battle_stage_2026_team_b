@@ -10,7 +10,7 @@ import { Notice } from "./Notice";
 
 // 全ページ共通の枠。上にヘッダー（ロゴ、ページへのリンク、ログイン中の人、画面の切り替え、ログアウト）を置く。
 
-/** メンバー画面の主なページへのリンク 1 つ。いまのページはピンクで塗り、aria-current でも伝える */
+/** 主なページへのリンク 1 つ（メンバー画面・運営画面のナビ）。いまのページはピンクで塗り、aria-current でも伝える */
 function NavLink({ to, current, children }: { to: string; current: boolean; children: string }) {
   return (
     <li className="flex-1 lg:flex-none">
@@ -38,6 +38,11 @@ export function Layout() {
   const onTasks = useMatch("/tasks/*") !== null;
   const onRanking = useMatch("/ranking") !== null;
   const onMe = useMatch("/me") !== null;
+  // 運営画面のナビの現在地。タスクは、一覧・作成・参加者のどれでも「タスク」にいるものとする
+  const onAdminHome = useMatch("/admin") !== null;
+  const onAdminSubmissions = useMatch("/admin/submissions") !== null;
+  const onAdminTasks = useMatch("/admin/tasks/*") !== null;
+  const onAdminMembers = useMatch("/admin/members") !== null;
   // 横にランキングの小窓を並べるホーム・タスク一覧と、急上昇を 3 列に並べるランキングは広く、それ以外は読みやすい幅に絞る
   // （フックは毎回同じ順に呼ぶ必要があるので、|| でつながず先に呼んでおく）
   const onHome = useMatch("/") !== null;
@@ -72,24 +77,44 @@ export function Layout() {
             {inAdmin && <Badge>運営画面</Badge>}
           </div>
 
-          {/* メンバー画面の主なページへのリンク。運営画面では、運営用の操作の邪魔をしないよう出さない。
+          {/* 主なページへのリンク。メンバー画面ではメンバー用、運営画面では運営用のリンクを、同じ位置に同じ形で出す
+              （読み上げでは「メイン」と「運営」の名前で区別する）。
               lg より狭い画面ではヘッダーの 2 段目に横いっぱいで並べる。そのとき見た目はアカウントの操作が先になるが、
               キーボードで使う人の多い広い画面の並び（ロゴ → ナビ → アカウント）に、HTML の順を合わせている */}
-          {me && !inAdmin && (
+          {me && (
             <nav
-              aria-label="メイン"
+              aria-label={inAdmin ? "運営" : "メイン"}
               className="order-last w-full lg:order-none lg:mx-auto lg:w-auto"
             >
               <ul className="flex gap-1 rounded-full bg-white p-1 shadow-soft">
-                <NavLink to="/tasks" current={onTasks}>
-                  タスク
-                </NavLink>
-                <NavLink to="/ranking" current={onRanking}>
-                  ランキング
-                </NavLink>
-                <NavLink to="/me" current={onMe}>
-                  マイページ
-                </NavLink>
+                {inAdmin ? (
+                  <>
+                    <NavLink to="/admin" current={onAdminHome}>
+                      ホーム
+                    </NavLink>
+                    <NavLink to="/admin/submissions" current={onAdminSubmissions}>
+                      承認待ち
+                    </NavLink>
+                    <NavLink to="/admin/tasks" current={onAdminTasks}>
+                      タスク
+                    </NavLink>
+                    <NavLink to="/admin/members" current={onAdminMembers}>
+                      メンバー
+                    </NavLink>
+                  </>
+                ) : (
+                  <>
+                    <NavLink to="/tasks" current={onTasks}>
+                      タスク
+                    </NavLink>
+                    <NavLink to="/ranking" current={onRanking}>
+                      ランキング
+                    </NavLink>
+                    <NavLink to="/me" current={onMe}>
+                      マイページ
+                    </NavLink>
+                  </>
+                )}
               </ul>
             </nav>
           )}

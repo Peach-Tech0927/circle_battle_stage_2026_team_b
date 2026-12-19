@@ -68,9 +68,9 @@ function Participants({ taskId }: { taskId: string }) {
   return (
     <>
       <div>
-        <ButtonLink to="/admin/submissions" variant="text" size="sm" className="-ml-3">
+        <ButtonLink to="/admin/tasks" variant="text" size="sm" className="-ml-3">
           <span aria-hidden="true">←</span>
-          承認待ちの一覧へ
+          タスクの一覧へ
         </ButtonLink>
       </div>
 

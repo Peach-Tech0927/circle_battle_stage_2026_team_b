@@ -1,13 +1,5 @@
-import {
-  type MemberTask,
-  type MemberTaskList,
-  TASK_TYPE_LABELS,
-  TASK_TYPES,
-  type TaskType,
-  memberTaskListSchema,
-} from "@app/shared";
+import { type MemberTask, TASK_TYPE_LABELS, TASK_TYPES, type TaskType } from "@app/shared";
 import { Link, useSearchParams } from "react-router";
-import { client, responseError } from "../api";
 import { Badge } from "../components/Badge";
 import { LoadError, Loading } from "../components/LoadState";
 import { PageTitle } from "../components/PageTitle";
@@ -22,17 +14,12 @@ import {
   recruitmentLabel,
   recruitmentTone,
 } from "../taskDisplay";
+import { fetchTasks } from "../tasksApi";
 import { useLoad } from "../useLoad";
 
 // タスク一覧（/tasks）。種類ごとに分けて並べ、上のタブで 1 つの種類に絞れる。
 // 絞り込みは URL のクエリ（?type=growth）に持たせ、「戻る」や URL の共有で同じ表示に戻れるようにする。
 // 満員・募集終了のタスクも開けるよう、一覧には残す。
-
-async function fetchTasks(): Promise<MemberTaskList> {
-  const res = await client.api.tasks.$get();
-  if (!res.ok) throw responseError(res.status);
-  return memberTaskListSchema.parse(await res.json());
-}
 
 /** URL のクエリから絞り込む種類を読む。指定がないか、知らない値ならすべて（null） */
 function typeFrom(value: string | null): TaskType | null {

@@ -546,8 +546,8 @@ export function AdminTaskNewPage() {
   }
 
   function leave() {
-    // URL を直接開いたときは戻る先がないので、ホームへ移る
-    if (location.key === "default") navigate("/");
+    // URL を直接開いたときは戻る先がないので、運営画面のホームへ移る
+    if (location.key === "default") navigate("/admin");
     else navigate(-1);
   }
 

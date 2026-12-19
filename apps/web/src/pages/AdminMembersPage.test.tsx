@@ -25,9 +25,9 @@ const self: AdminMember = {
   isAdmin: true,
 };
 
-/** その人の行（li）。ヘッダーにもログイン中の名前が出るので、一覧の中から探す */
+/** その人の行（li）。ヘッダーにもログイン中の名前（とナビの一覧）が出るので、本文の一覧の中から探す */
 function rowOf(name: string): HTMLElement {
-  const li = within(screen.getByRole("list")).getAllByText(name)[0]?.closest("li");
+  const li = within(screen.getByRole("main")).getAllByText(name)[0]?.closest("li");
   if (!li) throw new Error(`${name} の行がありません`);
   return li;
 }

@@ -108,6 +108,10 @@ const buttonNames = (name: string) =>
 test("状態ごとに出せる操作だけを出し、完了には付けたポイントを出す。自分の分は操作できない", async () => {
   renderPage();
   expect(await screen.findByRole("heading", { name: "参加者: 紹介文を書く" })).toBeTruthy();
+  // 戻る先は、タスクの一覧
+  expect(screen.getByRole("link", { name: "タスクの一覧へ" }).getAttribute("href")).toBe(
+    "/admin/tasks",
+  );
 
   expect(rowOf("桃 花子").textContent).toContain("参加中");
   expect(buttonNames("桃 花子")).toEqual(["非承認にする"]);

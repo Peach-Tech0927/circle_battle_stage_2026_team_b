@@ -20,12 +20,13 @@ afterEach(() => {
 });
 
 function renderPage() {
-  // useNavigate などを使うので、ルーターの中に置く。「戻る」の行き先を確かめるため、ホームも置く
+  // useNavigate などを使うので、ルーターの中に置く。「戻る」の行き先を確かめるため、運営画面とメンバー画面のホームも置く
   render(
     <MemoryRouter initialEntries={["/admin/tasks/new"]}>
       <Routes>
         <Route path="/admin/tasks/new" element={<AdminTaskNewPage />} />
-        <Route path="/" element={<p>ホームの画面</p>} />
+        <Route path="/admin" element={<p>運営画面のホーム</p>} />
+        <Route path="/" element={<p>メンバー画面のホーム</p>} />
       </Routes>
     </MemoryRouter>,
   );
@@ -421,10 +422,10 @@ describe("残りの文字数", () => {
 });
 
 describe("戻る", () => {
-  test("何も入力していなければ、確かめずに戻る", async () => {
+  test("何も入力していなければ、確かめずに戻る。URL を直接開いていたら、運営画面のホームへ戻る", async () => {
     renderPage();
     await userEvent.click(screen.getByRole("button", { name: "戻る" }));
-    expect(screen.getByText("ホームの画面")).toBeTruthy();
+    expect(screen.getByText("運営画面のホーム")).toBeTruthy();
   });
 
   test("入力の途中なら確認を出し、問いかけの文に初期フォーカス。Esc で閉じて「戻る」へフォーカスを戻す", async () => {
@@ -456,7 +457,7 @@ describe("戻る", () => {
     await userEvent.type(screen.getByLabelText(/タイトル/), "部室");
     await userEvent.click(screen.getByRole("button", { name: "戻る" }));
     await userEvent.click(screen.getByRole("button", { name: "内容を消して戻る" }));
-    expect(screen.getByText("ホームの画面")).toBeTruthy();
+    expect(screen.getByText("運営画面のホーム")).toBeTruthy();
   });
 });
 
