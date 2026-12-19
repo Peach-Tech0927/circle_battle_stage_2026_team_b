@@ -1,5 +1,5 @@
 import type { TimelineItem, TimelineResponse } from "@app/shared";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { expect, test, vi } from "vitest";
@@ -10,6 +10,7 @@ function item(id: string, taskTitle = `タスク${id}`): TimelineItem {
   return {
     id,
     user: publicUser(`u${id}`, `ユーザー${id}`),
+    reason: "task",
     taskTitle,
     points: 10,
     createdAt: "2026-12-19T09:30:00.000Z",
@@ -201,4 +202,60 @@ test("画面を離れたあとに応答が届いても、警告や例外を出�
 
   expect(errors).not.toHaveBeenCalled();
   expect(warns).not.toHaveBeenCalled();
+});
+
+test("出会いの行は「◯◯ さんが △△ さんと会った」と出す", async () => {
+  mockApi({
+    "GET /api/timeline": () =>
+      Response.json({
+        items: [{ ...item("1", "りんご さんと会った"), reason: "encounter" }],
+        nextCursor: null,
+      } satisfies TimelineResponse),
+  });
+  renderSection();
+
+  const row = within(await screen.findByRole("list", { name: "みんなの獲得" })).getByRole(
+    "listitem",
+  );
+  expect(row.textContent).toContain("ユーザー1さんが りんご さんと会った+10pt");
+  expect(row.textContent).not.toContain("クリア");
+});
+
+test("まだだれも獲得していなければ、タスクと出会いのどちらでも並ぶことを書く", async () => {
+  mockApi({ "GET /api/timeline": () => Response.json({ items: [], nextCursor: null }) });
+  renderSection();
+  expect(
+    await screen.findByText(
+      "まだ、だれもポイントを獲得していません。タスクをクリアしたり、メンバーと会ったりすると、ここに表示されます。",
+    ),
+  ).toBeTruthy();
+});
+
+test("読み直しで最初のページが繰り上がり、まだ読んでいない古い行が入っても、先頭ではなく新しい順の位置に出す", async () => {
+  const at = (minute: number) => `2026-12-19T09:${String(minute).padStart(2, "0")}:00.000Z`;
+  const row = (id: string, minute: number) => ({ ...item(id), createdAt: at(minute) });
+  const page: { current: TimelineResponse } = {
+    current: { items: [row("t3", 30), row("t2", 20)], nextCursor: "c" },
+  };
+  mockApi({ "GET /api/timeline": () => Response.json(page.current) });
+  const { rerender } = render(
+    <MemoryRouter>
+      <TimelineSection refreshKey={0} />
+    </MemoryRouter>,
+  );
+  await screen.findByRole("list", { name: "みんなの獲得" });
+
+  // t3 が取り消され、最初のページに、まだ読んでいない t1 が繰り上がった。新しい獲得 t4 も届いた
+  page.current = { items: [row("t4", 40), row("t2", 20), row("t1", 10)], nextCursor: "c2" };
+  rerender(
+    <MemoryRouter>
+      <TimelineSection refreshKey={1} />
+    </MemoryRouter>,
+  );
+  await waitFor(() => expect(within(list()).getAllByRole("listitem")).toHaveLength(4));
+  expect(
+    within(list())
+      .getAllByRole("listitem")
+      .map((li) => within(li).getByRole("link").textContent),
+  ).toEqual(["ユーザーt4", "ユーザーt3", "ユーザーt2", "ユーザーt1"]);
 });

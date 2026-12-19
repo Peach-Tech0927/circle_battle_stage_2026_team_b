@@ -19,8 +19,20 @@ async function fetchTimeline(cursor?: string): Promise<TimelineResponse> {
 
 const fetchFirstPage = () => fetchTimeline();
 
-export function TimelineSection() {
-  const first = useLoad(fetchFirstPage);
+/** 新しい順（獲得した日時、同じなら ID の大きい順）。API の並びと同じ */
+function newestFirst(a: TimelineItem, b: TimelineItem): number {
+  if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? 1 : -1;
+  if (a.id === b.id) return 0;
+  return a.id < b.id ? 1 : -1;
+}
+
+/**
+ * refreshKey を変えると、最初のページを読み直す。ホームのお祝いで新しい出会いのポイントが届いたときに使う。
+ * 読み直すあいだも前の一覧を出したままにし（useLoad）、読み直した最初のページの新しい行を先頭に足す
+ * （「もっと見る」で足した行とフォーカスは残す）
+ */
+export function TimelineSection({ refreshKey = 0 }: { refreshKey?: number }) {
+  const first = useLoad(fetchFirstPage, refreshKey);
   return (
     <Card title="みんなの獲得">
       {first.state.status === "loading" && <Loading />}
@@ -36,22 +48,38 @@ export function TimelineSection() {
   );
 }
 
+/**
+ * usePagedList は最初のページを 1 回しか受け取らないので、読み直しで届いた最初のページのうち、
+ * まだ出していない行を描画のときに足し、API と同じ新しい順に並べる。足すのはふつう新しい獲得で先頭に来るが、
+ * 取り消しで最初のページが繰り上がると、まだ読んでいない古い行も入るので、並べ直して末尾に置く。
+ * 読み直しで消えた行（取り消された獲得）は、ここでは消さない
+ */
 function TimelineList({ first }: { first: Page<TimelineItem> }) {
   const list = usePagedList(first, fetchTimeline);
-  if (list.items.length === 0) {
+  const shown = new Set(list.items.map((item) => item.id));
+  const added = first.items.filter((item) => !shown.has(item.id));
+  const items = added.length === 0 ? list.items : [...added, ...list.items].sort(newestFirst);
+  if (items.length === 0) {
     return (
-      <p>まだ、だれもポイントを獲得していません。タスクをクリアすると、ここに表示されます。</p>
+      <p>
+        まだ、だれもポイントを獲得していません。タスクをクリアしたり、メンバーと会ったりすると、ここに表示されます。
+      </p>
     );
   }
   return (
     <>
       <ol aria-label="みんなの獲得" className="flex w-full flex-col gap-1">
-        {list.items.map((item) => (
+        {items.map((item) => (
           <li key={item.id} className="flex flex-col gap-1 rounded-2xl px-3 py-3 odd:bg-sand-50">
             {/* 読み上げでも「だれが・何を・何点」の順に伝わるよう、点数は文のすぐ後ろに置く */}
             <p className="flex flex-wrap items-center gap-x-1 gap-y-1">
               <UserLink user={item.user} />
-              <span className="break-all">さんが『{item.taskTitle}』をクリア</span>
+              {/* 出会いの taskTitle は「△△ さんと会った」（付与した時点の相手の名前）なので、そのまま続ける */}
+              <span className="break-all">
+                {item.reason === "encounter"
+                  ? `さんが ${item.taskTitle}`
+                  : `さんが『${item.taskTitle}』をクリア`}
+              </span>
               <span className="ml-1 rounded-full bg-pink-100 px-2.5 py-0.5 font-num text-sm font-semibold text-pink-800">
                 <Points value={item.points} signed />
               </span>

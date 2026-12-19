@@ -1,4 +1,11 @@
-import { RELEASED_NOTE_MAX, adminApproveResponseSchema, adminRejectBodySchema } from "@app/shared";
+import {
+  ENCOUNTER_POINTS,
+  RELEASED_NOTE_MAX,
+  adminApproveResponseSchema,
+  adminEncounterCancelResponseSchema,
+  adminEncounterGrantResponseSchema,
+  adminRejectBodySchema,
+} from "@app/shared";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { client, failureOf, type LoadFailure, RATE_LIMITED_MESSAGE } from "../api";
 import type { ActionResultValue } from "../components/ActionResult";
@@ -8,8 +15,10 @@ import { borderFor, inputClass } from "../components/formStyles";
 import { RemainingCount } from "../components/RemainingCount";
 import { formatPoints, formatSignedPoints } from "../format";
 
-// 運営画面（承認画面 AdminSubmissionsPage、参加者の画面 AdminParticipantsPage、メンバーの画面 AdminMembersPage）で共通の道具。
-// 承認・非承認・取り消し・メンバーの無効化と解除・タスクの募集の終了と再開と削除の呼び出しと結果の文、読み直しの世代管理をまとめる。
+// 運営画面（承認画面 AdminSubmissionsPage、参加者の画面 AdminParticipantsPage、メンバーの画面 AdminMembersPage、
+// デバイスの画面 AdminDevicesPage、出会いの画面 AdminEncountersPage）で共通の道具。
+// 承認・非承認・取り消し・メンバーの無効化と解除・タスクの募集の終了と再開と削除・デバイスの無効化と有効化・
+// 出会いの付与と取り消しの呼び出しと結果の文、読み直しの世代管理をまとめる。
 // 結果の表示（ActionResult）と確認（ConfirmAction）、日時とポイントの書き方（format.ts）、名前（UserLink）は、メンバーの画面と共通のものを使う。
 
 /**
@@ -67,10 +76,17 @@ export type ActionKind =
   | "enable"
   | "closeTask"
   | "reopenTask"
-  | "deleteTask";
+  | "deleteTask"
+  | "disableDevice"
+  | "enableDevice"
+  | "cancelEncounter"
+  | "grantEncounters";
 
 /**
- * 操作の対象。label は結果の文に使う（例: 「◯◯ さんの『タスク名』」、メンバーの無効化・解除では「◯◯ さん」、タスクの操作では「「タスク名」」）。
+ * 操作の対象。label は結果の文に使う（例: 「◯◯ さんの『タスク名』」、メンバーの無効化・解除では「◯◯ さん」、
+ * タスクの操作では「「タスク名」」、デバイスでは「『名前』」、出会いでは「◯◯ さんと △△ さんの出会い」）。
+ * points は、出会いの取り消しでは「付与済みなら 1 人あたりに戻す点数」（未付与なら省く）。
+ * count は、出会いの付与では確認のときは未付与の件数、結果のときは付けた件数。
  * wording が "remove" のときは、非承認（reject）を「参加から外す」という言葉で出す。
  * 判定の依頼が来ていない参加中の人に「非承認」と言うと、何を判定したのか分かりにくいため。呼ぶ API は非承認と同じ
  */
@@ -79,8 +95,12 @@ export type ActionTarget = {
   id: string;
   label: string;
   points?: number;
+  count?: number;
   wording?: "remove";
 };
+
+/** 出会いの付与は 1 件ずつの操作ではないので、行の ID の代わりにこの値を使う（確認を出す場所を見分けるため） */
+export const GRANT_ENCOUNTERS_ID = "grant-encounters";
 
 /** 参加から外す（参加中の人への非承認）か */
 const isRemove = (target: ActionTarget) => target.kind === "reject" && target.wording === "remove";
@@ -94,14 +114,37 @@ const successTitles: Record<ActionKind, string> = {
   closeTask: "募集を終了しました",
   reopenTask: "募集を再開しました",
   deleteTask: "タスクを削除しました",
+  disableDevice: "デバイスを無効にしました",
+  enableDevice: "デバイスを有効に戻しました",
+  cancelEncounter: "出会いを取り消しました",
+  grantEncounters: "ポイントを付けました",
 };
 
 function successTitle(target: ActionTarget): string {
-  return isRemove(target) ? "参加から外しました" : successTitles[target.kind];
+  if (isRemove(target)) return "参加から外しました";
+  // 別の運営が先に押していたなどで、付けるものがなかった
+  if (target.kind === "grantEncounters" && target.count === 0) {
+    return "付与する出会いはありませんでした";
+  }
+  return successTitles[target.kind];
 }
 
-function successMessage(target: ActionTarget): string {
+function successMessage(target: ActionTarget): string | undefined {
   if (isRemove(target)) return `${target.label}を参加から外しました。`;
+  if (target.kind === "disableDevice") {
+    return `${target.label}を無効にしました。このデバイスからの記録は入らず、相手のデバイスとしても数えません。`;
+  }
+  if (target.kind === "enableDevice") return `${target.label}を有効に戻しました。`;
+  if (target.kind === "cancelEncounter") {
+    const points =
+      target.points === undefined ? "" : `2 人から ${target.points} ポイントずつ戻しました。`;
+    return `${target.label}を取り消しました。${points}`;
+  }
+  if (target.kind === "grantEncounters") {
+    const count = target.count ?? 0;
+    if (count === 0) return "ほかの運営が先に付けた可能性があります。最新の一覧を表示しています。";
+    return `${count} 件の出会いに、${count * 2} 人分のポイントを付けました。`;
+  }
   if (target.kind === "approve") {
     const points = target.points === undefined ? "" : `（${formatSignedPoints(target.points)}）`;
     return `${target.label}を承認しました${points}。`;
@@ -129,6 +172,10 @@ const failureTitles: Record<ActionKind, string> = {
   closeTask: "募集を終了できませんでした",
   reopenTask: "募集を再開できませんでした",
   deleteTask: "タスクを削除できませんでした",
+  disableDevice: "デバイスを無効にできませんでした",
+  enableDevice: "デバイスを有効に戻せませんでした",
+  cancelEncounter: "出会いを取り消せませんでした",
+  grantEncounters: "ポイントを付けられませんでした",
 };
 
 function failureTitle(target: ActionTarget): string {
@@ -158,6 +205,8 @@ function failureMessage(status: number, error: string | undefined): string {
       return "ポイントの記録があるため削除できません。代わりに、募集を終了してください。";
     case "edit_conflict":
       return "ほかの運営が同時に編集しました。もう一度お試しください。";
+    case "already_cancelled":
+      return "この出会いはすでに取り消されています。最新の一覧を読み込み直しました。";
     case "invalid_input":
       // 非承認の理由は送る前に同じスキーマで確かめているので、ふつうは出ない
       return "メンバーに伝える理由を受け付けられませんでした。理由を見直して、もう一度お試しください。";
@@ -194,13 +243,24 @@ function callApi(kind: ActionKind, id: string, reason: string | null) {
       });
     case "deleteTask":
       return client.api.admin.tasks[":taskId"].$delete({ param: { taskId: id } });
+    case "disableDevice":
+      return client.api.admin.devices[":deviceId"].disable.$post({ param: { deviceId: id } });
+    case "enableDevice":
+      return client.api.admin.devices[":deviceId"].enable.$post({ param: { deviceId: id } });
+    case "cancelEncounter":
+      return client.api.admin.encounters[":encounterId"].cancel.$post({
+        param: { encounterId: id },
+      });
+    case "grantEncounters":
+      return client.api.admin.encounters.grant.$post();
   }
 }
 
 /**
- * 確認を挟む操作の、問いかけ・補足・確定ボタンの文。承認とメンバーの解除、募集の終了と再開はあとで取り消せるので確認しない。
- * 確認を挟む 4 つはどれも運営の画面からは元に戻せないか、戻しても元どおりにならないので、確定ボタンを赤くする（danger）。
- * 補足には、元に戻せるかどうかを書く
+ * 確認を挟む操作の、問いかけ・補足・確定ボタンの文。
+ * 承認・メンバーの解除・募集の終了と再開・デバイスを有効に戻す は、あとで取り消せるので確認しない。
+ * メンバーの無効化・非承認・承認の取り消し・タスクの削除・出会いの取り消しの 5 つは、運営の画面からは元に戻せないか、
+ * 戻しても元どおりにならないので、確定ボタンを赤くする（danger）。補足には、元に戻せるかどうかを書く
  */
 function confirmTexts(target: ActionTarget) {
   if (target.kind === "deleteTask") {
@@ -210,6 +270,32 @@ function confirmTexts(target: ActionTarget) {
         "参加中・承認待ちの参加と、このタスクのお知らせも消えます。元に戻せません。新しい参加を止めるだけなら、募集を終了してください。",
       confirmLabel: "削除を確定する",
       danger: true,
+    };
+  }
+  if (target.kind === "disableDevice") {
+    return {
+      question: `${target.label}を無効にしますか？`,
+      detail:
+        "無効にすると、このデバイスからの記録は入らず、相手のデバイスとしても数えません。持ち主の割り当ては残ります。あとで有効に戻せます。",
+      confirmLabel: "無効化を確定する",
+    };
+  }
+  if (target.kind === "cancelEncounter") {
+    return {
+      question: `${target.label}を取り消しますか？`,
+      detail:
+        target.points === undefined
+          ? "まだポイントを付けていないので、ポイントは動きません。取り消しは元に戻せません。"
+          : `ポイントを付けてあるので、2 人から ${target.points} ポイントずつ戻します。取り消しは元に戻せません。`,
+      confirmLabel: "取り消しを確定する",
+      danger: true,
+    };
+  }
+  if (target.kind === "grantEncounters") {
+    return {
+      question: `まだポイントを付けていない出会い ${target.count ?? 0} 件に、ポイントを付けますか？`,
+      detail: `1 件につき、2 人に ${ENCOUNTER_POINTS} ポイントずつ付きます。`,
+      confirmLabel: "付与を確定する",
     };
   }
   if (target.kind === "disable") {
@@ -254,10 +340,11 @@ type Confirming = { target: ActionTarget; opener: HTMLElement | null };
  * 承認・非承認・取り消しを行う。非承認と取り消しは、押した行の中に確認を出してから送る。
  * 確認を開いているあいだと応答を待つあいだは、ほかの操作を受け付けない（locked）。
  * onDone は、成功したときと、状態が変わっていた（409・404）ときに呼ばれる。画面はそこで一覧を読み直す。
+ * 成功したときは、応答の本文（JSON）も渡す（出会いの取り消しは、取り消したあとの出会いを返すので、画面がその行に反映する）。
  * onDone が Promise を返したら、それが終わるまでほかの操作を受け付けない（古い状態のボタンをもう一度押せないように）
  */
 export function useAdminAction(
-  onDone: (target: ActionTarget, ok: boolean) => void | Promise<void>,
+  onDone: (target: ActionTarget, ok: boolean, body?: unknown) => void | Promise<void>,
 ) {
   const [busy, setBusy] = useState(false);
   /** 応答を待っている操作。結果が出たら null（読み直しを待つあいだは、busy だけが残る） */
@@ -282,17 +369,25 @@ export function useAdminAction(
     try {
       const res = await callApi(target.kind, target.id, reason);
       if (res.ok) {
-        // 承認で付いた点数は、一覧を読んだ時点ではなく承認した時点の配点なので、応答の値を出す
+        const body: unknown = await res.json().catch(() => null);
+        // 承認で付いた点数は、一覧を読んだ時点ではなく承認した時点の配点なので、応答の値を出す。
+        // 出会いの取り消しも、確認を開いた時点ではなく、応答の出会いが付与済みだったか（grantedAt）で戻した点数を決める
         const points =
           target.kind === "approve"
-            ? adminApproveResponseSchema.parse(await res.json()).entry.points
-            : target.points;
-        finish({
-          kind: "success",
-          title: successTitle(target),
-          message: successMessage({ ...target, points }),
-        });
-        await onDone(target, true);
+            ? adminApproveResponseSchema.parse(body).entry.points
+            : target.kind === "cancelEncounter"
+              ? adminEncounterCancelResponseSchema.parse(body).encounter.grantedAt === null
+                ? undefined
+                : ENCOUNTER_POINTS
+              : target.points;
+        // 出会いの付与は、確認を開いた時点の件数ではなく、実際に付けた件数を出す（ほかの運営が先に押していることがある）
+        const count =
+          target.kind === "grantEncounters"
+            ? adminEncounterGrantResponseSchema.parse(body).grantedCount
+            : target.count;
+        const done = { ...target, points, count };
+        finish({ kind: "success", title: successTitle(done), message: successMessage(done) });
+        await onDone(target, true, body);
         return;
       }
       // エラーの本文は { ok: false, error } の形。読めなくても、状態コードで文を決める
@@ -352,9 +447,13 @@ export function useAdminAction(
     setConfirming(null);
   }
 
+  /** 結果の表示を消す。同じ画面のほかの操作（デバイスの割り当て）を始めたときに、前の結果を残さないため */
+  const clearResult = useCallback(() => setResult(null), []);
+
   return {
     busy,
     sending,
+    clearResult,
     /** 行のボタンを押せない状態か（応答待ちか、確認を開いている） */
     locked: busy || confirming !== null,
     result,
@@ -412,11 +511,25 @@ export function ActionButton({
   );
 }
 
-/** その行で開いている確認。行の操作のどれかで確認を開いていれば、ボタンの下に出す */
-export function RowConfirm({ ids, actions }: { ids: string[]; actions: RowActions }) {
+/**
+ * その行で開いている確認。行の操作のどれかで確認を開いていれば、ボタンの下に出す。
+ * current を渡すと、確認を開いた時点の値ではなく、いまの一覧の値で文を作る（開いているあいだに読み直しで状態が変わる画面のため。
+ * 出会いの取り消しの戻す点数・付与の件数）。種類と ID が開いた確認と同じときだけ使う
+ */
+export function RowConfirm({
+  ids,
+  actions,
+  current,
+}: {
+  ids: string[];
+  actions: RowActions;
+  current?: ActionTarget;
+}) {
   const { confirming } = actions;
   if (!confirming || !ids.includes(confirming.id)) return null;
-  const texts = confirmTexts(confirming);
+  const sameTarget =
+    current !== undefined && current.kind === confirming.kind && current.id === confirming.id;
+  const texts = confirmTexts(sameTarget ? current : confirming);
   if (!texts) return null;
   // 非承認（参加から外すも）は、メンバーに伝える理由を書ける。確認を閉じると部品ごと消えるので、書きかけも消える
   if (confirming.kind === "reject") return <RejectConfirm texts={texts} actions={actions} />;

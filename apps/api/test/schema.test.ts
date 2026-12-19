@@ -90,6 +90,7 @@ type EntryValues = {
   points: unknown;
   reason: string;
   progressId: string | null;
+  encounterId?: string | null;
   reversesEntryId?: string | null;
   taskTitle?: string;
   dedupeKey?: string;
@@ -99,12 +100,13 @@ type EntryValues = {
 async function insertEntry(entry: EntryValues) {
   const id = entry.id ?? newId();
   await run(
-    "INSERT INTO point_entries (id, user_id, points, reason, progress_id, reverses_entry_id, task_title, dedupe_key, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO point_entries (id, user_id, points, reason, progress_id, encounter_id, reverses_entry_id, task_title, dedupe_key, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     id,
     entry.userId,
     entry.points,
     entry.reason,
     entry.progressId,
+    entry.encounterId ?? null,
     entry.reversesEntryId ?? null,
     entry.taskTitle ?? "タスク",
     entry.dedupeKey ?? `test:${newId()}`,
@@ -415,6 +417,324 @@ describe("tasks", () => {
 
   test("不正な type は断る", async () => {
     await expect(insertTask({ type: "event" })).rejects.toThrow(/tasks_type_values/);
+  });
+});
+
+// ---- 名札デバイスと出会い（0011） ----
+
+/** デバイスを 1 台作る。beacon_id と鍵のハッシュは毎回別の値にする */
+async function insertDevice({
+  userId = null,
+  label = "StickC 1 号機",
+  beaconId = randomBeacon(),
+  status = "active",
+}: { userId?: string | null; label?: string; beaconId?: string; status?: string } = {}) {
+  const id = newId();
+  await run(
+    "INSERT INTO devices (id, label, beacon_id, api_key_hash, user_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    id,
+    label,
+    beaconId,
+    newId(),
+    userId,
+    status,
+    now(),
+    now(),
+  );
+  return id;
+}
+
+function randomBeacon() {
+  return [...crypto.getRandomValues(new Uint8Array(6))]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+type EncounterValues = {
+  low: string;
+  high: string;
+  metOn?: string;
+  grantedAt?: string | null;
+  grantedBy?: string | null;
+  cancelledAt?: string | null;
+  cancelledBy?: string | null;
+};
+
+async function insertEncounter(e: EncounterValues) {
+  const id = newId();
+  await run(
+    `INSERT INTO encounters (id, user_low_id, user_high_id, met_on, met_at, received_at, observer_device_id, peer_device_id, granted_at, granted_by, cancelled_at, cancelled_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    id,
+    e.low,
+    e.high,
+    e.metOn ?? "2026-12-19",
+    now(),
+    now(),
+    await insertDevice(),
+    await insertDevice(),
+    e.grantedAt ?? null,
+    e.grantedBy ?? null,
+    e.cancelledAt ?? null,
+    e.cancelledBy ?? null,
+  );
+  return id;
+}
+
+/** ID の順に並べた 2 人 */
+async function orderedPair() {
+  const [low, high] = [await insertUser(), await insertUser()].sort();
+  return { low: low as string, high: high as string };
+}
+
+describe("devices", () => {
+  test("名前は 1〜30 文字", async () => {
+    await expect(insertDevice({ label: "あ".repeat(30) })).resolves.toEqual(expect.any(String));
+    await expect(insertDevice({ label: "" })).rejects.toThrow(/devices_label_length/);
+    await expect(insertDevice({ label: "あ".repeat(31) })).rejects.toThrow(/devices_label_length/);
+  });
+
+  test.each([
+    ["大文字", "A1B2C3D4E5F6"],
+    ["11 文字", "a1b2c3d4e5f"],
+    ["13 文字", "a1b2c3d4e5f60"],
+    ["16 進でない文字", "a1b2c3d4e5fg"],
+  ])("beacon_id が %s なら断る", async (_, beaconId) => {
+    await expect(insertDevice({ beaconId })).rejects.toThrow(/devices_beacon_id_format/);
+  });
+
+  test("beacon_id の重複と、知らない状態は断る", async () => {
+    const beaconId = randomBeacon();
+    await insertDevice({ beaconId });
+    await expect(insertDevice({ beaconId })).rejects.toThrow(
+      /UNIQUE constraint failed: devices\.beacon_id/,
+    );
+    await expect(insertDevice({ status: "lost" })).rejects.toThrow(/devices_status_values/);
+  });
+
+  test("1 人 2 台は断る。持ち主のいないデバイスは何台でもよい", async () => {
+    const userId = await insertUser();
+    await insertDevice({ userId });
+    await expect(insertDevice({ userId })).rejects.toThrow(
+      /UNIQUE constraint failed: devices\.user_id/,
+    );
+    await insertDevice();
+    await expect(insertDevice()).resolves.toEqual(expect.any(String));
+  });
+
+  test("存在しない持ち主は断る", async () => {
+    await expect(insertDevice({ userId: newId() })).rejects.toThrow(
+      /FOREIGN KEY constraint failed/,
+    );
+  });
+});
+
+describe("encounters", () => {
+  test("順番が逆の 2 人と、自分自身との出会いは断る", async () => {
+    const { low, high } = await orderedPair();
+    await expect(insertEncounter({ low: high, high: low })).rejects.toThrow(
+      /encounters_user_order/,
+    );
+    await expect(insertEncounter({ low, high: low })).rejects.toThrow(/encounters_user_order/);
+  });
+
+  test("同じ日の同じ 2 人の 2 行目は断る。別の日は入る", async () => {
+    const pair = await orderedPair();
+    await insertEncounter(pair);
+    await expect(insertEncounter(pair)).rejects.toThrow(
+      /UNIQUE constraint failed: encounters\.user_low_id, encounters\.user_high_id, encounters\.met_on/,
+    );
+    await expect(insertEncounter({ ...pair, metOn: "2026-12-20" })).resolves.toEqual(
+      expect.any(String),
+    );
+  });
+
+  test("取り消したあとの同じ日の行は入る", async () => {
+    const pair = await orderedPair();
+    const admin = await insertUser({ isAdmin: true });
+    const first = await insertEncounter(pair);
+    await run(
+      "UPDATE encounters SET cancelled_at = ?, cancelled_by = ? WHERE id = ?",
+      now(),
+      admin,
+      first,
+    );
+    await expect(insertEncounter(pair)).resolves.toEqual(expect.any(String));
+  });
+
+  test("_by だけがある行は断る。運営が消えて _by が空になるのはよい", async () => {
+    const pair = await orderedPair();
+    const admin = await insertUser({ isAdmin: true });
+    await expect(insertEncounter({ ...pair, grantedBy: admin })).rejects.toThrow(
+      /encounters_granted_pair/,
+    );
+    await expect(insertEncounter({ ...pair, cancelledBy: admin })).rejects.toThrow(
+      /encounters_cancelled_pair/,
+    );
+    const id = await insertEncounter({ ...pair, grantedAt: now(), grantedBy: admin });
+    await run("DELETE FROM users WHERE id = ?", admin);
+    const row = await first<{ granted_at: string | null; granted_by: string | null }>(
+      "SELECT granted_at, granted_by FROM encounters WHERE id = ?",
+      id,
+    );
+    expect(row?.granted_at).not.toBeNull();
+    expect(row?.granted_by).toBeNull();
+  });
+
+  test("出会いのある人とデバイスは消せない", async () => {
+    const pair = await orderedPair();
+    const id = await insertEncounter(pair);
+    await expect(run("DELETE FROM users WHERE id = ?", pair.low)).rejects.toThrow(
+      /FOREIGN KEY constraint failed/,
+    );
+    const row = await first<{ observer_device_id: string }>(
+      "SELECT observer_device_id FROM encounters WHERE id = ?",
+      id,
+    );
+    await expect(run("DELETE FROM devices WHERE id = ?", row?.observer_device_id)).rejects.toThrow(
+      /FOREIGN KEY constraint failed/,
+    );
+  });
+});
+
+describe("point_entries（出会い）", () => {
+  /** 出会いの付与の行を 1 件作れる状態 */
+  async function setupEncounter() {
+    const pair = await orderedPair();
+    const encounterId = await insertEncounter(pair);
+    const { progressId } = await setupGrantable();
+    return { userId: pair.low, encounterId, progressId };
+  }
+
+  test("出会いの付与と、その取り消しは入る", async () => {
+    const { userId, encounterId } = await setupEncounter();
+    const grantId = await insertEntry({
+      userId,
+      points: 10,
+      reason: "encounter",
+      progressId: null,
+      encounterId,
+      taskTitle: "もも さんと会った",
+    });
+    await insertEntry({
+      userId,
+      points: -10,
+      reason: "reversal",
+      progressId: null,
+      encounterId,
+      reversesEntryId: grantId,
+      taskTitle: "もも さんと会った",
+    });
+    const total = await first<{ sum: number }>(
+      "SELECT sum(points) AS sum FROM point_entries WHERE encounter_id = ?",
+      encounterId,
+    );
+    expect(total?.sum).toBe(0);
+  });
+
+  describe("理由と列の組み合わせの違反は断る", () => {
+    const cases: [string, (s: Awaited<ReturnType<typeof setupEncounter>>) => EntryValues][] = [
+      [
+        "encounter で encounter_id がない",
+        (s) => ({ userId: s.userId, points: 10, reason: "encounter", progressId: null }),
+      ],
+      [
+        "encounter で progress_id がある",
+        (s) => ({
+          userId: s.userId,
+          points: 10,
+          reason: "encounter",
+          progressId: s.progressId,
+          encounterId: s.encounterId,
+        }),
+      ],
+      [
+        "encounter で 0 点",
+        (s) => ({
+          userId: s.userId,
+          points: 0,
+          reason: "encounter",
+          progressId: null,
+          encounterId: s.encounterId,
+        }),
+      ],
+      [
+        "encounter で reverses_entry_id がある",
+        (s) => ({
+          userId: s.userId,
+          points: 10,
+          reason: "encounter",
+          progressId: null,
+          encounterId: s.encounterId,
+          reversesEntryId: "x",
+        }),
+      ],
+      [
+        "task で encounter_id がある",
+        (s) => ({
+          userId: s.userId,
+          points: 10,
+          reason: "task",
+          progressId: s.progressId,
+          encounterId: s.encounterId,
+        }),
+      ],
+      [
+        "reversal で progress_id と encounter_id の両方がある",
+        (s) => ({
+          userId: s.userId,
+          points: -10,
+          reason: "reversal",
+          progressId: s.progressId,
+          encounterId: s.encounterId,
+          reversesEntryId: "x",
+        }),
+      ],
+      [
+        "reversal で progress_id も encounter_id もない",
+        (s) => ({
+          userId: s.userId,
+          points: -10,
+          reason: "reversal",
+          progressId: null,
+          reversesEntryId: "x",
+        }),
+      ],
+      [
+        "adjustment で encounter_id がある",
+        (s) => ({
+          userId: s.userId,
+          points: 5,
+          reason: "adjustment",
+          progressId: null,
+          encounterId: s.encounterId,
+        }),
+      ],
+    ];
+
+    for (const [name, build] of cases) {
+      test(name, async () => {
+        const setup = await setupEncounter();
+        await expect(insertEntry(build(setup))).rejects.toThrow(/point_entries_reason_fields/);
+      });
+    }
+  });
+
+  test("存在しない出会いは断り、付与のある出会いは消せない", async () => {
+    const { userId, encounterId } = await setupEncounter();
+    await expect(
+      insertEntry({
+        userId,
+        points: 10,
+        reason: "encounter",
+        progressId: null,
+        encounterId: newId(),
+      }),
+    ).rejects.toThrow(/FOREIGN KEY constraint failed/);
+    await insertEntry({ userId, points: 10, reason: "encounter", progressId: null, encounterId });
+    await expect(run("DELETE FROM encounters WHERE id = ?", encounterId)).rejects.toThrow(
+      /FOREIGN KEY constraint failed/,
+    );
   });
 });
 

@@ -15,7 +15,7 @@ import { NotificationBell } from "./NotificationBell";
 
 /**
  * 主なページへのリンク 1 つ（メンバー画面・運営画面のナビ）。いまのページはピンクで塗り、aria-current でも伝える。
- * 運営のナビは 4 項目あるので、narrow で左右の余白を詰める（幅 320px で横にはみ出さないようにする）
+ * 運営のナビは 6 項目あるので、narrow で狭い画面の左右の余白を詰める。sm より狭い画面では、3 つずつ 2 段に並べる（幅 320px で横にはみ出さないようにする）
  */
 function NavLink({
   to,
@@ -35,7 +35,7 @@ function NavLink({
         to={to}
         aria-current={current ? "page" : undefined}
         className={`flex min-h-11 items-center justify-center rounded-full text-sm whitespace-nowrap ${
-          narrow ? "px-1.5 min-[440px]:px-5" : "px-3 min-[400px]:px-5"
+          narrow ? "px-1.5 sm:px-3 lg:px-5" : "px-3 min-[400px]:px-5"
         } ${focusRing} ${
           current
             ? "bg-pink-300 font-bold text-pink-900"
@@ -77,6 +77,8 @@ export function Layout() {
   const onAdminSubmissions = useMatch("/admin/submissions") !== null;
   const onAdminTasks = useMatch("/admin/tasks/*") !== null;
   const onAdminMembers = useMatch("/admin/members") !== null;
+  const onAdminDevices = useMatch("/admin/devices") !== null;
+  const onAdminEncounters = useMatch("/admin/encounters") !== null;
   // 横にランキングの小窓を並べるホーム・タスク一覧と、急上昇を 3 列に並べるランキングは広く、それ以外は読みやすい幅に絞る
   // （フックは毎回同じ順に呼ぶ必要があるので、|| でつながず先に呼んでおく）
   const onHome = useMatch("/") !== null;
@@ -134,9 +136,20 @@ export function Layout() {
           {me && (
             <nav
               aria-label={inAdmin ? "運営" : "メイン"}
-              className="order-last w-full lg:order-none lg:mx-auto lg:w-auto"
+              className={
+                // 運営のナビは 6 項目あり、ロゴ・アカウントと 1 行には収まらないので、どの幅でも 2 段目に置く（lg からは中央に寄せる）
+                inAdmin
+                  ? "order-last w-full"
+                  : "order-last w-full lg:order-none lg:mx-auto lg:w-auto"
+              }
             >
-              <ul className="flex gap-1 rounded-full bg-white p-1 shadow-soft">
+              <ul
+                className={`gap-1 bg-white p-1 shadow-soft ${
+                  inAdmin
+                    ? "grid grid-cols-3 rounded-3xl sm:flex sm:rounded-full lg:mx-auto lg:w-fit"
+                    : "flex rounded-full"
+                }`}
+              >
                 {inAdmin ? (
                   <>
                     <NavLink to="/admin" current={onAdminHome} narrow>
@@ -150,6 +163,12 @@ export function Layout() {
                     </NavLink>
                     <NavLink to="/admin/members" current={onAdminMembers} narrow>
                       メンバー
+                    </NavLink>
+                    <NavLink to="/admin/devices" current={onAdminDevices} narrow>
+                      デバイス
+                    </NavLink>
+                    <NavLink to="/admin/encounters" current={onAdminEncounters} narrow>
+                      出会い
                     </NavLink>
                   </>
                 ) : (

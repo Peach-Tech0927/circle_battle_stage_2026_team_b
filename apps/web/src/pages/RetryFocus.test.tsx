@@ -55,7 +55,8 @@ test.each<Case>([
     others: { "GET /api/ranking": emptyRanking },
     before: "ホーム",
     after: "ホーム",
-    loaded: "まだ、だれもポイントを獲得していません。タスクをクリアすると、ここに表示されます。",
+    loaded:
+      "まだ、だれもポイントを獲得していません。タスクをクリアしたり、メンバーと会ったりすると、ここに表示されます。",
   },
   {
     page: "タスク一覧",

@@ -10,6 +10,9 @@ import { adminTaskRoutes } from "./tasks/admin-routes";
 import { adminApprovalRoutes } from "./tasks/admin-approval-routes";
 import { rankingRoutes, timelineRoutes } from "./points/routes";
 import { adminMemberRoutes } from "./users/admin-member-routes";
+import { adminDeviceRoutes } from "./devices/admin-routes";
+import { deviceRoutes } from "./devices/device-routes";
+import { adminEncounterRoutes } from "./encounters/admin-routes";
 import { meRoutes, userRoutes } from "./users/routes";
 import { adminNotificationRoutes } from "./notifications/admin-routes";
 import { notificationRoutes } from "./notifications/routes";
@@ -28,6 +31,10 @@ const adminRoutes = new Hono<AppEnv>()
   .route("/tasks", adminTaskRoutes)
   // メンバーの一覧と、無効化・解除
   .route("/members", adminMemberRoutes)
+  // 名札デバイスの登録・割り当て・無効化
+  .route("/devices", adminDeviceRoutes)
+  // 出会いの一覧・ポイントの付与・取り消し
+  .route("/encounters", adminEncounterRoutes)
   // 運営が手で書くお知らせの作成・編集・削除（#61）
   .route("/notifications", adminNotificationRoutes)
   // 承認・非承認・取り消しと、運営が見る一覧（/api/admin/submissions など）
@@ -46,6 +53,8 @@ const api = new Hono<AppEnv>()
   // loadUser と requireAdmin のあと、ルートより前に置く
   .use(writeRateLimit)
   .route("/auth", authRoutes)
+  // 名札デバイスが使う入口。ログインではなく、デバイスの鍵（Authorization: Bearer）で確かめる
+  .route("/device", deviceRoutes)
   .route("/admin", adminRoutes)
   .route("/tasks", taskRoutes)
   .route("/ranking", rankingRoutes)
