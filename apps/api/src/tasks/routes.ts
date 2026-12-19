@@ -1,4 +1,4 @@
-import { memberTaskListSchema, memberTaskSchema } from "@app/shared";
+import { memberTaskDetailSchema, memberTaskListSchema } from "@app/shared";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import type { Context } from "hono";
@@ -8,6 +8,7 @@ import { tasks } from "../db/schema";
 import type { AppEnv } from "../env";
 import { limitList } from "../list-limit";
 import { displayName, notifyAdminReviewRequested, runAfterResponse } from "../discord/notify";
+import { adminReleaseSince, selectAdminRelease } from "./admin-release";
 import { selectMemberTasks } from "./member-tasks";
 import { join, type ParticipationError, transition } from "./participation";
 
@@ -69,21 +70,22 @@ export const taskRoutes = new Hono<AppEnv>()
     return c.json(response, 200);
   })
 
-  // タスク詳細
+  // タスク詳細。運営に外された参加の知らせ（adminRelease）は、ログイン中の本人のこのタスクの分だけを読む（#65）
   .get("/:taskId", async (c) => {
     const taskId = c.req.param("taskId");
-    const [task] = await selectMemberTasks(
-      drizzle(c.env.DB),
-      userIdOf(c),
-      new Date().toISOString(),
-      taskId,
-    );
+    const userId = userIdOf(c);
+    const now = new Date().toISOString();
+    const db = drizzle(c.env.DB);
+    const [[task], [adminRelease]] = await Promise.all([
+      selectMemberTasks(db, userId, now, taskId),
+      selectAdminRelease(db, userId, taskId, adminReleaseSince(now)),
+    ]);
 
     if (!task) {
       return c.json({ ok: false, error: "not_found" }, 404);
     }
 
-    const response = memberTaskSchema.parse(task);
+    const response = memberTaskDetailSchema.parse({ ...task, adminRelease: adminRelease ?? null });
     return c.json(response, 200);
   })
 

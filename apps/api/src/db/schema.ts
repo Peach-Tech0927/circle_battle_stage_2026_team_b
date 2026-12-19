@@ -137,6 +137,12 @@ export const progress = sqliteTable(
     createdAt: text("created_at").notNull(),
     /** ISO 8601, UTC（ミリ秒付き）。辞退・非承認・承認の日時としても使う */
     updatedAt: text("updated_at").notNull(),
+    /**
+     * 運営が非承認・「参加から外す」で書いた、外された本人に伝える理由（#65）。整え方と上限は @app/shared の adminRejectBodySchema。
+     * 運営に外された行（released・admin）だけが持てる。書かなかったとき・無効化で外れたとき・本人の辞退では null。あとから変えない。
+     * ADD COLUMN で足したので、DB の列の並びでは最後になる（ここもそれに合わせている）
+     */
+    releasedNote: text("released_note"),
   },
   (table) => [
     uniqueIndex("progress_active_task_user_unique")
@@ -149,6 +155,15 @@ export const progress = sqliteTable(
     index("progress_user_active_created_at_id_idx")
       .on(table.userId, table.createdAt, table.id)
       .where(sql`${table.status} in ('in_progress', 'submitted')`),
+    // 運営に外された参加の知らせ（マイページの「運営に取り消された参加」）に使う。本人の、外されてから 30 日以内の行を探す
+    index("progress_user_admin_released_idx")
+      .on(table.userId, table.updatedAt)
+      .where(sql`${table.status} = 'released' and ${table.releasedReason} = 'admin'`),
+    // 理由は運営に外された行だけが持つ。上限の 200 は @app/shared の RELEASED_NOTE_MAX と同じ（sql に数値を埋めると ? になるので、数字で書く）
+    check(
+      "progress_released_note",
+      sql`${table.releasedNote} is null or (${table.status} = 'released' and ${table.releasedReason} = 'admin' and length(${table.releasedNote}) between 1 and 200)`,
+    ),
     check("progress_status_values", sql`${table.status} in (${sqlStringList(PROGRESS_STATUSES)})`),
     check(
       "progress_released_reason",

@@ -4,6 +4,7 @@ import {
   adminApproveResponseSchema,
   adminParticipantsResponseSchema,
   adminRecentGrantsResponseSchema,
+  adminRejectBodySchema,
   adminRejectResponseSchema,
   adminReverseResponseSchema,
   adminSubmissionsResponseSchema,
@@ -12,9 +13,11 @@ import { and, asc, desc, eq, exists, inArray, ne, notExists, sql } from "drizzle
 import { type DrizzleD1Database, drizzle } from "drizzle-orm/d1";
 import { alias } from "drizzle-orm/sqlite-core";
 import { Hono } from "hono";
+import { jsonBodyLimit } from "../body-limit";
 import { pointEntries, progress, tasks, users } from "../db/schema";
 import { displayName, notifyMemberApproved, runAfterResponse } from "../discord/notify";
 import type { AppEnv } from "../env";
+import { optionalJson } from "../json-body";
 import { LIST_READ_LIMIT, limitList } from "../list-limit";
 import { participantCountSql } from "./member-tasks";
 import { closedReasonsOf } from "./recruitment";
@@ -459,41 +462,54 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
   })
 
   // 非承認。参加中・承認待ちを、運営の理由で外す。台帳には触らない。
-  // #28 は自分の分の非承認に触れていないが、承認・取り消しとそろえて自分の分はできないことにする
-  .post("/progress/:progressId/reject", async (c) => {
-    const admin = c.var.user;
-    if (!admin) return c.json({ ok: false, error: "unauthorized" }, 401);
-    const progressId = c.req.param("progressId");
-    const db = drizzle(c.env.DB);
+  // #28 は自分の分の非承認に触れていないが、承認・取り消しとそろえて自分の分はできないことにする。
+  // 本文 { reason } は任意で、外された本人に見せる理由（#65）。本文なしは理由なしで、いままでどおり通す。
+  // 理由は状態・日時と同じ 1 つの条件付き UPDATE で書く（承認や辞退と競って負けたときに、理由だけが残らないように）
+  .post(
+    "/progress/:progressId/reject",
+    jsonBodyLimit,
+    optionalJson(adminRejectBodySchema),
+    async (c) => {
+      const admin = c.var.user;
+      if (!admin) return c.json({ ok: false, error: "unauthorized" }, 401);
+      const progressId = c.req.param("progressId");
+      const note = c.req.valid("json").reason ?? null;
+      const db = drizzle(c.env.DB);
 
-    try {
-      const [released, [state]] = await db.batch([
-        db
-          .update(progress)
-          .set({ status: "released", releasedReason: "admin", updatedAt: new Date().toISOString() })
-          .where(
-            and(
-              eq(progress.id, progressId),
-              inArray(progress.status, ["in_progress", "submitted"]),
-              ne(progress.userId, admin.id),
-            ),
-          )
-          .returning({ id: progress.id }),
-        selectProgressState(db, progressId),
-      ]);
-      if (released.length > 0) {
-        return c.json(
-          adminRejectResponseSchema.parse({ ok: true, progressId, status: "released" }),
-          200,
-        );
+      try {
+        const [released, [state]] = await db.batch([
+          db
+            .update(progress)
+            .set({
+              status: "released",
+              releasedReason: "admin",
+              releasedNote: note,
+              updatedAt: new Date().toISOString(),
+            })
+            .where(
+              and(
+                eq(progress.id, progressId),
+                inArray(progress.status, ["in_progress", "submitted"]),
+                ne(progress.userId, admin.id),
+              ),
+            )
+            .returning({ id: progress.id }),
+          selectProgressState(db, progressId),
+        ]);
+        if (released.length > 0) {
+          return c.json(
+            adminRejectResponseSchema.parse({ ok: true, progressId, status: "released" }),
+            200,
+          );
+        }
+        const failure = progressFailure(state, admin.id);
+        return c.json({ ok: false, error: failure.error }, failure.status);
+      } catch (error) {
+        console.error("非承認に失敗しました", error);
+        return c.json({ ok: false, error: "internal_server_error" }, 500);
       }
-      const failure = progressFailure(state, admin.id);
-      return c.json({ ok: false, error: failure.error }, failure.status);
-    } catch (error) {
-      console.error("非承認に失敗しました", error);
-      return c.json({ ok: false, error: "internal_server_error" }, 500);
-    }
-  })
+    },
+  )
 
   // 承認の取り消し。取り消す付与の行の ID を指定し、符号を反転した行を足して、進捗を承認待ちに戻す
   .post("/point-entries/:entryId/reverse", async (c) => {
