@@ -21,6 +21,7 @@ apps/web/src/ids.ts           URL から来た ID の形を確かめる isId
 apps/web/public/_headers      画面と静的ファイルのセキュリティヘッダー（/api には効かない）
 apps/api/src/index.ts         app・api・adminRoutes を組み立て、onError、/api/* の secureHeaders と 404 を置く。AppType を export
 apps/api/src/body-limit.ts    本文の大きさの上限 jsonBodyLimit（64KB、超えたら 413）
+apps/api/src/list-limit.ts    ページ分けをしない一覧の件数の上限。LIST_READ_LIMIT（上限 + 1）で読み、limitList で { items, truncated } に切る
 apps/api/src/env.ts           Bindings（D1 と秘密情報）と AppEnv（c.var.user）
 apps/api/src/auth/            ログイン（routes.ts）、セッションと middleware（session.ts）、乱数とハッシュ（crypto.ts）
 apps/api/src/tasks/           タスク・参加・承認のルートと、その SQL（participation.ts、member-tasks.ts など）
@@ -83,7 +84,8 @@ packages/shared/src/index.ts  画面と API で共有する zod スキーマ・�
 
 ## 5. 応答とエラーの形
 
-- 成功: 中身をそのまま返す。返す前に `packages/shared` の応答スキーマで `parse` する（例: `memberTaskListSchema.parse(rows)`、`rankingResponseSchema.parse({...})`）。`z.object` は知らない項目を落とすので、DB の余計な列がうっかり出ていくのも防げる。ただしスキーマにある項目は出ていくので、メンバー向けの応答スキーマは運営用のものから `extend` しない（`memberTaskSchema` は、`createdBy` を持つ `taskSchema` ではなく、土台の `taskBaseSchema` から書いてある。詳しくは security-checks の「情報を返しすぎない」）。
+- 成功: 中身をそのまま返す。返す前に `packages/shared` の応答スキーマで `parse` する（例: `memberTaskListSchema.parse(limitList(rows))`、`rankingResponseSchema.parse({...})`）。`z.object` は知らない項目を落とすので、DB の余計な列がうっかり出ていくのも防げる。ただしスキーマにある項目は出ていくので、メンバー向けの応答スキーマは運営用のものから `extend` しない（`memberTaskSchema` は、`createdBy` を持つ `taskSchema` ではなく、土台の `taskBaseSchema` から書いてある。詳しくは security-checks の「情報を返しすぎない」）。
+- ページ分けをしない一覧（タスク一覧・承認待ち・参加者・ランキング）は、件数に上限（`packages/shared` の `LIST_LIMIT`、200）を付ける。SQL は `.limit(LIST_READ_LIMIT)`（上限 + 1）で読み、`limitList(rows)` で `{ items, truncated }` に切って返す（`apps/api/src/list-limit.ts`）。上限で切った一覧から数や順位を求めない（定員と比べる人数は `participantCountSql`、本人の順位は `selectStanding` で、切る前の全体から求める）。一覧を新しく足すときも同じ形にする。
 - 失敗: `return c.json({ ok: false, error: "snake_case" }, status)`。補足は同じ階層に足す（`issues`、`status`、`closedReasons`）。画面で `ok` や `error` の値で型を絞りたいときは `as const` を付けて、リテラルの型を確実に残す（`tasks/routes.ts` の `participationError`、`index.ts` の `ok: true as const`）。
 - `throw new HTTPException(...)` は使わない。`index.ts` の `onError` は、JSON の読み取りの失敗（`invalid_json`）以外の `HTTPException` を `getResponse()` でそのまま返すので、`{ ok: false }` の形にならない。
 - 予期しない例外は `onError` が 500 `internal_server_error` にする。DB の失敗を個別に捕まえるときも、ログには `console.error("〜に失敗しました", error)` を残し、利用者には決まった `error` だけを返す。例外の中身を応答に入れない。
@@ -179,7 +181,7 @@ Discord への通知（`apps/api/src/discord/notify.ts`）が見本。外部に�
 書き方と例は **`references/testing.md`** にある。API のテストを書くとき、直すとき、レビューで足りないテストを探すときは読むこと。
 
 - 置き場所は `apps/api/test/◯◯.test.ts`。Workers と同じ環境とテスト用の D1 で動く（`@cloudflare/vitest-plugin`）。
-- `apps/api/test/helpers.ts` の `loginAsMember`・`loginAsAdmin`・`send`・`sendJson`・`request`・`insertProgress`・`insertGrant`・`insertReversal` を使う。日時は `points-helpers.ts` の `freezeTime`。
+- `apps/api/test/helpers.ts` の `loginAsMember`・`loginAsAdmin`・`send`・`sendJson`・`request`・`insertProgress`・`insertGrant`・`insertReversal`・`insertMany` を使う。日時は `points-helpers.ts` の `freezeTime`。
 - 新しいルートには、少なくとも「未ログイン 401」「権限がない 403」「成功」「入力の誤り 400」「状態が合わない 409」「ない ID で 404」を書く。
 - 実行は `pnpm --filter @app/api test`。PR の前に `pnpm fmt`、`pnpm lint`、`pnpm typecheck`、`pnpm test` を通す（CI と同じ）。
 

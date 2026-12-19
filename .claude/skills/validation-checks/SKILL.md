@@ -88,7 +88,7 @@ zod は 4 の書き方にそろえる: `z.strictObject(...)`、`z.iso.datetime({
 
 ### 一覧とページング
 
-- [ ] 1 回で返す件数に上限があるか（`POINT_PAGE_SIZE`、`ADMIN_RECENT_GRANTS_LIMIT`）。上限のない一覧を足すときは、件数が増えたときの扱いを相談する。
+- [ ] 1 回で返す件数に上限があるか（`POINT_PAGE_SIZE`、`ADMIN_RECENT_GRANTS_LIMIT`、ページ分けをしない一覧の `LIST_LIMIT`）。上限のない一覧を足すときは、件数が増えたときの扱いを相談する。
 - [ ] 件数を利用者が指定できるなら、最大値で抑えているか。
 - [ ] 続きは OFFSET ではなくカーソルで取っているか（hono-patterns の `references/d1-drizzle.md`）。
 

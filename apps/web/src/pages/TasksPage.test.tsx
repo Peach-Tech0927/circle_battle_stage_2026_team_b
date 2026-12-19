@@ -1,4 +1,4 @@
-import type { RankingResponse } from "@app/shared";
+import type { MemberTask, MemberTaskList, RankingResponse } from "@app/shared";
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
@@ -14,8 +14,13 @@ const emptyRanking = () =>
     weekStart: "2026-12-13T15:00:00.000Z",
     nextWeekStart: "2026-12-20T15:00:00.000Z",
     entries: [],
+    truncated: false,
     me: { rank: null, points: 0 },
   } satisfies RankingResponse);
+
+/** GET /api/tasks の応答。truncated を省くと、上限で切っていない一覧 */
+const taskList = (items: MemberTask[], truncated = false) =>
+  Response.json({ items, truncated } satisfies MemberTaskList);
 
 /** 種類の枠（TypeSection の section）を、見出しの名前で探す */
 const section = (name: string) =>
@@ -29,7 +34,7 @@ test("種類ごとに分けて、タイトル・ポイント・募集・参加�
   mockApi({
     "GET /api/ranking": emptyRanking,
     "GET /api/tasks": () =>
-      Response.json([
+      taskList([
         memberTask({
           id: "c1",
           title: "イベントの写真",
@@ -83,7 +88,7 @@ test("種類ごとに分けて、タイトル・ポイント・募集・参加�
 test("タスクがない種類は、ないことを言葉で出す", async () => {
   mockApi({
     "GET /api/ranking": emptyRanking,
-    "GET /api/tasks": () => Response.json([memberTask({ type: "contribution" })]),
+    "GET /api/tasks": () => taskList([memberTask({ type: "contribution" })]),
   });
   renderApp("/tasks");
   expect(await screen.findByText("いまは成長タスクがありません。")).toBeTruthy();
@@ -92,7 +97,7 @@ test("タスクがない種類は、ないことを言葉で出す", async () =>
 test("ヘッダーの「タスク」から開け、いまのページとして示す", async () => {
   mockApi({
     "GET /api/ranking": emptyRanking,
-    "GET /api/tasks": () => Response.json([]),
+    "GET /api/tasks": () => taskList([]),
   });
   renderApp("/tasks");
   const link = await screen.findByRole("link", { name: "タスク" });
@@ -126,7 +131,7 @@ test("上のタブで種類を絞り込め、絞り込みは URL に残る", asy
   mockApi({
     "GET /api/ranking": emptyRanking,
     "GET /api/tasks": () =>
-      Response.json([
+      taskList([
         memberTask({ id: "c1", title: "イベントの写真" }),
         memberTask({ id: "g1", title: "GitHub に草を生やす", type: "growth" }),
       ]),
@@ -165,7 +170,7 @@ test("上のタブで種類を絞り込め、絞り込みは URL に残る", asy
 test("知らない種類が URL に入っていたら、すべてを出す", async () => {
   mockApi({
     "GET /api/ranking": emptyRanking,
-    "GET /api/tasks": () => Response.json([memberTask({ id: "c1", title: "イベントの写真" })]),
+    "GET /api/tasks": () => taskList([memberTask({ id: "c1", title: "イベントの写真" })]),
   });
   vi.spyOn(console, "error").mockImplementation(() => {});
   renderApp("/tasks?type=unknown");
@@ -173,4 +178,35 @@ test("知らない種類が URL に入っていたら、すべてを出す", asy
   expect(await screen.findByRole("link", { name: "イベントの写真" })).toBeTruthy();
   expect(screen.getByRole("heading", { level: 2, name: "成長タスク" })).toBeTruthy();
   expect(screen.getByRole("heading", { level: 2, name: "リアルタスク" })).toBeTruthy();
+});
+
+test("上限で切った一覧なら、種類で絞り込んでいても、一覧の下に新しい順で切ったことを出す", async () => {
+  mockApi({
+    "GET /api/ranking": emptyRanking,
+    "GET /api/tasks": () =>
+      taskList(
+        [
+          memberTask({ id: "c1", title: "イベントの写真" }),
+          memberTask({ id: "g1", title: "GitHub に草を生やす", type: "growth" }),
+        ],
+        true,
+      ),
+  });
+  renderApp("/tasks?type=growth");
+
+  const link = await screen.findByRole("link", { name: "GitHub に草を生やす" });
+  const note = screen.getByText("新しい 200 件までを表示しています。");
+  // 一覧のあとに置く
+  expect(link.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+test("上限で切っていない一覧なら、件数の案内は出さない", async () => {
+  mockApi({
+    "GET /api/ranking": emptyRanking,
+    "GET /api/tasks": () => taskList([memberTask({ id: "c1", title: "イベントの写真" })]),
+  });
+  renderApp("/tasks");
+
+  expect(await screen.findByRole("link", { name: "イベントの写真" })).toBeTruthy();
+  expect(screen.queryByText(/件までを表示しています/)).toBeNull();
 });

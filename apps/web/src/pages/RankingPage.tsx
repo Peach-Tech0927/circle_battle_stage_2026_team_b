@@ -1,4 +1,5 @@
 import {
+  LIST_LIMIT,
   type RankingPeriod,
   type RankingResponse,
   type RisingResponse,
@@ -92,7 +93,7 @@ function RankingList({ data }: { data: RankingResponse }) {
         </p>
       )}
 
-      {/* 自分の順位と合計。一覧に載っていない（合計が 0 以下）ときも、ここで分かるようにする */}
+      {/* 自分の順位と合計。一覧に載っていない（合計が 0 以下、または上位 LIST_LIMIT 人の外）ときも、ここで分かるようにする */}
       <dl className="grid grid-cols-2 gap-2 sm:max-w-md">
         <div className="rounded-2xl bg-pink-100 px-4 py-3">
           <dt className="text-xs font-bold text-pink-800">あなたの順位</dt>
@@ -138,6 +139,9 @@ function RankingList({ data }: { data: RankingResponse }) {
             );
           })}
         </ol>
+      )}
+      {data.truncated && (
+        <p className="text-sm text-ink-muted">上位 {LIST_LIMIT} 人までを表示しています。</p>
       )}
     </>
   );

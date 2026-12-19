@@ -91,7 +91,7 @@ describe("GET /api/ranking", () => {
     await grantTo(admin.user.id, 10, iso(start + DAY));
     const ranking = await rankingOf("week", cookie);
     expect(Object.keys(ranking).sort()).toEqual(
-      ["entries", "me", "nextWeekStart", "period", "weekStart"].sort(),
+      ["entries", "me", "nextWeekStart", "period", "truncated", "weekStart"].sort(),
     );
     expect(ranking.entries.length).toBeGreaterThan(0);
     for (const entry of ranking.entries) {
