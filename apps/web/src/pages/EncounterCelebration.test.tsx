@@ -9,6 +9,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { callsTo, deferred, me, mockApi, publicUser, renderApp } from "../../test/fake-api";
+import { visibleText } from "../../test/text";
 import { encounterSeenKey } from "./EncounterCelebration";
 
 // ホーム（/）の、出会いのポイントのお祝いのカード。
@@ -43,6 +44,7 @@ function serve(grants: { current: EncounterGrantsResponse | (() => Promise<Respo
         weekStart: "2026-12-13T15:00:00.000Z",
         nextWeekStart: "2026-12-20T15:00:00.000Z",
         entries: [],
+        truncated: false,
         me: { rank: null, points: 0 },
       }),
     "GET /api/me/summary": () =>
@@ -53,6 +55,7 @@ function serve(grants: { current: EncounterGrantsResponse | (() => Promise<Respo
         totalRank: null,
         weekRank: null,
         activeTasks: [],
+        adminReleasedTasks: [],
         history: { items: [], nextCursor: null },
       }),
     "GET /api/me/encounter-grants": () => {
@@ -365,12 +368,13 @@ test("お祝いで読み直すあいだも、あいさつの数字・みんな�
         totalRank: null,
         weekRank: null,
         activeTasks: [],
+        adminReleasedTasks: [],
         history: { items: [], nextCursor: null },
       });
     },
   });
   renderApp("/");
-  await waitFor(() => expect(weekStat()?.textContent).toBe("35pt"));
+  await waitFor(() => expect(visibleText(weekStat())).toBe("35pt"));
   const numbers = weekStat();
   await screen.findByText("今週はまだ、ポイントを獲得した人がいません。");
   await screen.findByRole("list", { name: "みんなの獲得" });
@@ -383,13 +387,13 @@ test("お祝いで読み直すあいだも、あいさつの数字・みんな�
   // 数字は応答を待っているあいだも前の値のまま。読み込み中の表示（role="status"）は出ない
   expect(screen.queryByText("読み込み中…")).toBeNull();
   expect(weekStat()).toBe(numbers);
-  expect(numbers?.textContent).toBe("35pt");
+  expect(visibleText(numbers)).toBe("35pt");
 
   // 読み直しに失敗しても、前の値を残す
   vi.spyOn(console, "error").mockImplementation(() => {});
   slow.resolve(Response.json({ ok: false, error: "internal_server_error" }, { status: 500 }));
   await new Promise((r) => setTimeout(r, 0));
-  expect(weekStat()?.textContent).toBe("35pt");
+  expect(visibleText(weekStat())).toBe("35pt");
   expect(screen.queryByText("あなたのポイントを読み込めませんでした。")).toBeNull();
 });
 
@@ -579,7 +583,7 @@ test("お祝いの問い合わせが 401 なら、カードもお祝いの欄の
   );
   renderApp("/");
   await waitFor(() => expect(callsTo(fetchMock, "/api/me/encounter-grants")).toHaveLength(1));
-  await waitFor(() => expect(weekStat()?.textContent).toBe("0pt"));
+  await waitFor(() => expect(visibleText(weekStat())).toBe("0pt"));
   await new Promise((r) => setTimeout(r, 0));
   expect(screen.queryByRole("heading", { name: "出会いのポイントが届きました" })).toBeNull();
   expect(screen.queryByRole("button", { name: "閉じる" })).toBeNull();

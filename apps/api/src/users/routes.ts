@@ -12,6 +12,7 @@ import { Hono } from "hono";
 import { requireUser } from "../auth/session";
 import { users } from "../db/schema";
 import { selectEncounterGrants } from "../encounters/queries";
+import { adminReleaseSince, selectAdminReleasedTasks } from "../tasks/admin-release";
 import type { AppEnv } from "../env";
 import {
   decodeCursor,
@@ -31,17 +32,20 @@ import { weekRange } from "../points/week";
 export const meRoutes = new Hono<AppEnv>()
   .use(requireUser)
 
-  // 合計・順位・取り組み中のタスク・獲得履歴の最初のページ
+  // 合計・順位・取り組み中のタスク・運営に取り消された参加・獲得履歴の最初のページ
   .get("/summary", async (c) => {
     // requireUser を通っているので必ずログイン済み。型の上で null を外すために確かめる
     const user = c.var.user;
     if (!user) return c.json({ ok: false, error: "unauthorized" }, 401);
     const db = drizzle(c.env.DB);
-    const week = weekRange(new Date());
+    const now = new Date();
+    const week = weekRange(now);
     // 合計と履歴が食い違わないよう、同じ時点の台帳から読む
-    const [[standing], activeTasks, history] = await db.batch([
+    const [[standing], activeTasks, adminReleasedTasks, history] = await db.batch([
       selectStanding(db, user.id, week),
       selectActiveTasks(db, user.id),
+      // 運営に外された参加の知らせ（#65）。理由は返さない
+      selectAdminReleasedTasks(db, user.id, adminReleaseSince(now.toISOString())),
       selectMyHistory(db, user.id, undefined),
     ]);
     // standing.user はほかの人向けの項目だけなので、本人の情報（運営かどうかも含む）で上書きする
@@ -49,6 +53,7 @@ export const meRoutes = new Hono<AppEnv>()
       ...standing,
       user,
       activeTasks,
+      adminReleasedTasks,
       history: toPage(history),
     });
     return c.json(response, 200);

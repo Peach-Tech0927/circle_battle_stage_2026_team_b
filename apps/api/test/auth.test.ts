@@ -4,7 +4,7 @@ import { drizzle } from "drizzle-orm/d1";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { sessions, users } from "../src/db/schema";
 import { app } from "../src/index";
-import { loginAsAdmin, request } from "./helpers";
+import { insertNotification, loginAsAdmin, request, send } from "./helpers";
 
 // GitHub でのログイン（/api/auth/login・/api/auth/callback）。本物の GitHub には送らない。
 // globalThis.fetch を差し替え、トークンの交換とユーザー情報の取得に偽の応答を返す。
@@ -146,6 +146,50 @@ describe("GET /api/auth/callback", () => {
     expect(await sessionCountByGithubId(profile.id)).toBe(1);
   });
 
+  test("http では session を、14 日の Max-Age・HttpOnly・SameSite=Lax・Path=/ で発行する（Secure なし）", async () => {
+    mockGitHub(githubProfile());
+    const res = await callback();
+    const cookies = res.headers.getSetCookie().filter((c) => c.startsWith("session="));
+    expect(cookies).toHaveLength(1);
+    expect(cookies[0]).toMatch(/Max-Age=1209600/);
+    expect(cookies[0]).toMatch(/HttpOnly/);
+    expect(cookies[0]).toMatch(/SameSite=Lax/);
+    expect(cookies[0]).toMatch(/Path=\//);
+    expect(cookies[0]).not.toMatch(/Secure/);
+    expect(setCookieOf(res, "__Host-session")).toBeUndefined();
+  });
+
+  test("https では __Host-session を Secure・Path=/・Domain なしで発行する", async () => {
+    mockGitHub(githubProfile());
+    const res = await app.request(
+      "https://app.example/api/auth/callback?code=code-1&state=state-1",
+      { headers: { Cookie: "oauth_tx=state-1.verifier-1" } },
+      env,
+    );
+    expect(res.headers.get("Location")).toBe("/");
+    const cookies = res.headers.getSetCookie().filter((c) => c.startsWith("__Host-session="));
+    expect(cookies).toHaveLength(1);
+    expect(cookies[0]).toMatch(/^__Host-session=[\w-]+;/);
+    expect(cookies[0]).toMatch(/; Secure/);
+    expect(cookies[0]).toMatch(/Path=\//);
+    expect(cookies[0]).toMatch(/Max-Age=1209600/);
+    expect(cookies[0]).not.toMatch(/Domain=/i);
+    expect(setCookieOf(res, "session")).toBeUndefined();
+  });
+
+  test("ログイン中に再ログインしても、前のセッションの延長の Cookie で新しいセッションを上書きしない", async () => {
+    // login() の期限は 1 時間先なので、このリクエストの loadUser で延長が起きる
+    const before = await loginAsAdmin();
+    mockGitHub(githubProfile());
+    const res = await callback({ session: before.cookie.replace(/^session=/, "") });
+    const cookies = res.headers.getSetCookie().filter((c) => c.startsWith("session="));
+    expect(cookies).toHaveLength(1);
+    expect(cookies[0]).not.toContain(before.cookie);
+    // 前のセッションは消える
+    const old = await request("/api/auth/me", { headers: { Cookie: before.cookie } });
+    expect(((await old.json()) as { user: unknown }).user).toBeNull();
+  });
+
   test("戻り先の Cookie がなければホームへ移る", async () => {
     mockGitHub(githubProfile());
     const res = await callback();
@@ -277,5 +321,51 @@ describe("GET /api/auth/callback", () => {
       };
       expect(me.user?.id).toBe(user.id);
     });
+  });
+});
+
+describe("通知の既読の境界（#61）", () => {
+  test("初めてログインした人は、入る前の全員向けの通知が既読の扱いになり、あとから来た通知は未読", async () => {
+    await insertNotification({ title: "入る前" });
+    const profile = githubProfile();
+    mockGitHub(profile);
+    const res = await callback();
+    expect(res.status).toBe(302);
+    const cookie = setCookieOf(res, "session")?.split(";")[0] ?? "";
+    const max = await env.DB.prepare("SELECT max(seq) AS seq FROM notifications").first<{
+      seq: number;
+    }>();
+    expect((await userByGithubId(profile.id))?.notificationsReadSeq).toBe(max?.seq);
+
+    const unread = async () =>
+      (await (await send("GET", "/api/notifications/unread-count", cookie)).json()) as {
+        count: number;
+      };
+    expect(await unread()).toEqual({ count: 0 });
+    await insertNotification({ title: "入ったあと" });
+    expect(await unread()).toEqual({ count: 1 });
+  });
+
+  test("2 回目以降のログインでは境界を動かさない", async () => {
+    const profile = githubProfile();
+    mockGitHub(profile);
+    await callback();
+    const first = (await userByGithubId(profile.id))?.notificationsReadSeq;
+    await insertNotification({ title: "再ログインの前" });
+    await callback();
+    expect((await userByGithubId(profile.id))?.notificationsReadSeq).toBe(first);
+  });
+
+  test("/api/auth/me の応答に境界の列は出ない", async () => {
+    const profile = githubProfile();
+    mockGitHub(profile);
+    const res = await callback();
+    const cookie = setCookieOf(res, "session")?.split(";")[0] ?? "";
+    const me = (await (await request("/api/auth/me", { headers: { Cookie: cookie } })).json()) as {
+      user: Record<string, unknown>;
+    };
+    expect(Object.keys(me.user).sort()).toEqual(
+      ["avatarUrl", "githubUsername", "id", "isAdmin", "name"].sort(),
+    );
   });
 });

@@ -1,4 +1,5 @@
 import {
+  LIST_LIMIT,
   type RankingPeriod,
   type RankingResponse,
   type RisingResponse,
@@ -13,8 +14,9 @@ import { Badge } from "../components/Badge";
 import { LoadError, Loading } from "../components/LoadState";
 import { PageTitle } from "../components/PageTitle";
 import { PillNav } from "../components/PillNav";
+import { Points } from "../components/Points";
 import { UserLink } from "../components/UserLink";
-import { formatPoints, formatRank, formatSignedPoints, formatWeekRange } from "../format";
+import { formatRank, formatWeekRange } from "../format";
 import { useLoad } from "../useLoad";
 
 // ランキング（/ranking）。上に急上昇、下に今週・累計のランキングを出す。
@@ -92,7 +94,7 @@ function RankingList({ data }: { data: RankingResponse }) {
         </p>
       )}
 
-      {/* 自分の順位と合計。一覧に載っていない（合計が 0 以下）ときも、ここで分かるようにする */}
+      {/* 自分の順位と合計。一覧に載っていない（合計が 0 以下、または上位 LIST_LIMIT 人の外）ときも、ここで分かるようにする */}
       <dl className="grid grid-cols-2 gap-2 sm:max-w-md">
         <div className="rounded-2xl bg-pink-100 px-4 py-3">
           <dt className="text-xs font-bold text-pink-800">あなたの順位</dt>
@@ -100,7 +102,9 @@ function RankingList({ data }: { data: RankingResponse }) {
         </div>
         <div className="rounded-2xl bg-pink-100 px-4 py-3">
           <dt className="text-xs font-bold text-pink-800">あなたの{label}の合計</dt>
-          <dd className="font-num text-2xl font-semibold">{formatPoints(data.me.points)}</dd>
+          <dd className="font-num text-2xl font-semibold">
+            <Points value={data.me.points} />
+          </dd>
         </div>
       </dl>
 
@@ -133,11 +137,16 @@ function RankingList({ data }: { data: RankingResponse }) {
                   <UserLink user={entry.user} />
                   {isMe && <Badge>あなた</Badge>}
                 </span>
-                <span className="font-num text-xl font-semibold">{formatPoints(entry.points)}</span>
+                <span className="font-num text-xl font-semibold">
+                  <Points value={entry.points} />
+                </span>
               </li>
             );
           })}
         </ol>
+      )}
+      {data.truncated && (
+        <p className="text-sm text-ink-muted">上位 {LIST_LIMIT} 人までを表示しています。</p>
       )}
     </>
   );
@@ -188,10 +197,10 @@ function RisingSection() {
                 <UserLink user={entry.user} />
                 <span className="flex flex-wrap items-baseline gap-x-3">
                   <span className="font-num text-2xl font-semibold text-pink-800">
-                    {formatSignedPoints(entry.gain)}
+                    <Points value={entry.gain} signed />
                   </span>
                   <span className="text-xs text-ink-muted">
-                    今週の合計 {formatPoints(entry.weekPoints)}
+                    今週の合計 <Points value={entry.weekPoints} />
                   </span>
                 </span>
               </li>

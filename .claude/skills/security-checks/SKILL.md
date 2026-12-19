@@ -31,7 +31,7 @@ description: "このリポジトリの変更や差分を、セキュリティの
 | ログイン中の人 | `loadUser` が毎回 DB から読み、`c.var.user` に入れる                                                                     | `apps/api/src/auth/session.ts`                                                       |
 | CSRF           | `sameOriginOnly`（書き込み系で Origin が違えば 403）と Cookie の `SameSite=Lax`                                          | `apps/api/src/auth/session.ts`                                                       |
 | OAuth          | `state` と PKCE（`pkceChallenge`）、`safeEqual` での比較、一度きりの `oauth_tx` Cookie                                   | `apps/api/src/auth/routes.ts`、`apps/api/src/auth/crypto.ts`                         |
-| セッション     | `startSession` / `endSession`。Cookie には生の値、DB には `sha256Hex` したもの                                           | `apps/api/src/auth/session.ts`                                                       |
+| セッション     | `startSession` / `endSession` / `endAllSessions` と `loadUser` の延長。Cookie には生の値、DB には `sha256Hex` したもの   | `apps/api/src/auth/session.ts`                                                       |
 | 同時操作       | 条件付きの `INSERT … SELECT … WHERE` / `UPDATE … WHERE status IN (…)` と D1 の `batch()`、`dedupe_key` などの一意制約    | `apps/api/src/tasks/participation.ts`、`apps/api/src/tasks/admin-approval-routes.ts` |
 | 入力           | `packages/shared/src/index.ts` の zod スキーマ（`z.strictObject`）を API と画面で共有                                    | `apps/api/src/tasks/admin-routes.ts` の validator                                    |
 | 出力           | 応答を shared の応答スキーマで `parse` してから返す。他人の情報は `publicUserSchema` の形                                | `packages/shared/src/index.ts`                                                       |
@@ -75,8 +75,10 @@ description: "このリポジトリの変更や差分を、セキュリティの
 
 ### セッション
 
-- Cookie は `httpOnly`、`secure`（https のとき。`isSecure`）、`sameSite: "Lax"`、`path: "/"`。属性を変えるときは理由を書く。`__Host-` 接頭辞を付けるなら、http の localhost では Secure を付けられない点を考える。
-- 期限は `SESSION_SECONDS`（30 日）で固定。延長や全端末ログアウトを足すときは、`sessions` の行を消せば即座に失効することを使う。
+- Cookie は `httpOnly`、`secure`（https のとき。`isSecure`）、`sameSite: "Lax"`、`path: "/"`、`Domain` なし。名前は https なら `__Host-session`、http の localhost なら `session`（`sessionCookieName`。http では Secure を付けられず `__Host-` が使えないため）。読むのもその環境の名前だけ。属性を変えるときは理由を書く。
+- **セッションの Cookie の発行・削除は `session.ts` の `setSessionCookie` / `clearSessionCookie` だけで行う。** 直接 `setCookie` / `deleteCookie` を呼ぶと、名前や属性がずれ、https で消えない Cookie が残る。この 2 つは `c.var.sessionCookieDecided` を立て、`loadUser` の延長の Cookie はそれが立っていないときだけ付く（ログアウトの削除やログインの発行を、延長の `Set-Cookie` で上書きしない）。テストは `getSetCookie().filter(...)` で、その名前の `Set-Cookie` が 1 つだけかを見る。
+- 期限は、使わなければ `SESSION_IDLE_SECONDS`（14 日）、使ってもログインから `SESSION_ABSOLUTE_SECONDS`（60 日。`sessions.created_at` から）。失効の判定は `expires_at` と「`created_at` + 60 日」の両方で行う。延長は `loadUser` で、新しい期限が今の期限より 1 日以上長いときだけ、旧 `expires_at` を `WHERE` に入れた条件付き UPDATE で書く（1 日 1 回まで、同時のリクエストで 1 回だけ）。延ばせなかった（0 行）ときは Cookie を付け直さない。
+- 全端末からのログアウト（`POST /api/auth/logout-all`、`endAllSessions`）と運営の無効化は、`sessions` の行を消して即座に失効させる。
 - ログイン時は `startSession` が古いセッションを消して新しい値を発行する（セッション固定化の対策）。この順を崩さない。
 
 ### 同時操作と冪等性
@@ -117,7 +119,9 @@ description: "このリポジトリの変更や差分を、セキュリティの
 
 ### 量の制限
 
-- レート制限の仕組みがあるかを確かめる。なければ、新しい書き込みの API を足すときに、繰り返し呼ばれて行が無制限に増えないか（参加 ⇔ 辞退の往復で `released` の行が増える、など）を見る。仕組みを足すなら、新しいパッケージや Cloudflare の機能を入れる前に相談する。
+- レート制限は `apps/api/src/rate-limit.ts`（Workers の Rate Limiting バインディング。上限は `apps/web/wrangler.jsonc` の `ratelimits`）。書き込みはログイン中の人ごとに 60 秒 30 回（ログアウトと全端末ログアウトは対象外。盗まれたセッションで枠を埋められても、持ち主が締め出せるように）、`/api/auth/login`・`/api/auth/callback` は IP（`CF-Connecting-IP`）ごとに、別々に 60 秒 30 回。数え方は拠点ごとのおおよその値なので、厳密な上限が要るもの（ポイントの付与の回数など）は、これに頼らず書き込みの条件で守る。
+- `writeRateLimit` の位置（`loadUser`・`requireAdmin` のあと、ルートより前）と、`authRateLimit` が IP の無い要求を素通しにせず固定のキーで数えていることが崩れていないかを見る。バインディングが無いとき・例外のときに素通しなのは、障害で全員が止まらないための決まり。
+- レート制限は行が増える速さを抑えるだけ。新しい書き込みの API を足すときは、繰り返し呼ばれて行が無制限に増えないか（参加 ⇔ 辞退の往復で `released` の行が増える、など）を見る。利用者の操作で外部に送る通知は、`claimReviewNotification`（`apps/api/src/tasks/review-notify.ts`）のように間引く（運営が非承認にした・承認を取り消したあとの出し直しは、間引きを解いて送る）。
 - 本文を読む新しいルートに `jsonBodyLimit`（`apps/api/src/body-limit.ts`）が付いているか。付け方は `hono-patterns` の 4 節。一覧 API の件数の上限も合わせて見る。
 
 ### 外部への fetch と Webhook
@@ -161,7 +165,7 @@ description: "このリポジトリの変更や差分を、セキュリティの
 - GitHub アカウントがあれば誰でもメンバーになれ、外す手段がなかった。ユーザーを止める仕組みがログインと `loadUser` の両方で効いているかを確かめる。
 - セキュリティヘッダーがどこにも付いていなかった。`_headers` と `apiSecureHeaders` の両方が残っているか、読み込み先を増やした変更で CSP を足しているかを確かめる。
 - 本文の大きさに上限がなかった。本文を読むルートに `jsonBodyLimit` が付いているかを確かめる（`hono-patterns` の 4 節）。
-- レート制限がなく、参加と辞退の往復で行が増え続けた。書き込みの API で行が無制限に増えないかを確かめる。
+- レート制限がなく、参加と辞退の往復で行が増え続け、判定の依頼と取り下げの往復で運営向けの Discord 通知を大量に送れた（#44 でレート制限と通知の間引きを足した。行の掃除はしていない）。書き込みの API で行が無制限に増えないか、通知を繰り返し送らせられないかを確かめる。
 - 問題がなかったところ（守りの手本として使える）: admin のルートすべての 403、Origin チェック + SameSite=Lax、state + PKCE、セッション固定化の対策、条件付き書き込み + batch、strictObject による mass assignment の防止、Discord の無害化。
 
 ## 報告の形

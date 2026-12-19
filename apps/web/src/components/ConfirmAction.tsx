@@ -9,7 +9,10 @@ import { Button, focusRing } from "./Button";
  *   - Esc か「やめる」でやめる。やめたら、確認を開いたボタン（opener）へフォーカスを戻す
  *   - 確定したら、応答が返るまで確認を開いたまま「送信中…」と出す（busy）。そのあいだはやめられない。
  *     結果が出たら呼び出し側が確認を閉じ、結果の表示（ActionResult）へフォーカスを移す
- * 確定のボタンは、操作の名前（「辞退を確定する」など）で何が起きるかが分かるようにする
+ * 確定のボタンは、操作の名前（「辞退を確定する」など）で何が起きるかが分かるようにする。
+ * danger を付けると、確定のボタンを赤くし、取り消せない操作だと見た目でも分かるようにする（運営の非承認・承認の取り消し・メンバーの無効化）
+ * children には、確定の前に入れてもらうもの（非承認の理由の入力欄など）を渡す。補足のあと、ボタンの前に置くので、
+ * Tab の順は 問いかけ → children → 確定 → やめる になる。Esc は children の中で押されてもやめる（書きかけは呼び出し側が捨てる）
  */
 export function ConfirmAction({
   question,
@@ -19,8 +22,10 @@ export function ConfirmAction({
   opener,
   busy = false,
   size = "sm",
+  danger = false,
   onConfirm,
   onCancel,
+  children,
 }: {
   question: string;
   detail?: ReactNode;
@@ -32,8 +37,12 @@ export function ConfirmAction({
   /** 確定して応答を待っているあいだ。確定のボタンを「送信中…」にし、やめられないようにする。送信の二重防止は呼び出し側で行う */
   busy?: boolean;
   size?: "sm" | "md";
+  /** 確定のボタンを危険の見た目（赤）にする */
+  danger?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
+  /** 補足とボタンのあいだに置く中身（入力欄など） */
+  children?: ReactNode;
 }) {
   const questionId = useId();
   const questionRef = useRef<HTMLParagraphElement>(null);
@@ -55,7 +64,8 @@ export function ConfirmAction({
       aria-labelledby={questionId}
       className="w-full rounded-2xl bg-white p-4 ring-2 ring-pink-300"
       onKeyDown={(e) => {
-        if (e.key === "Escape") cancel();
+        // 日本語の変換中の Esc は変換の取り消しなので、確認はやめない（書きかけの入力が消えないように）
+        if (e.key === "Escape" && !e.nativeEvent.isComposing) cancel();
       }}
     >
       <p
@@ -67,9 +77,15 @@ export function ConfirmAction({
         {question}
       </p>
       {detail && <div className="mt-1 text-sm text-ink-muted">{detail}</div>}
+      {children && <div className="mt-3">{children}</div>}
       <div className="mt-3 flex flex-wrap items-center gap-4">
         {/* 押せない状態にしても、フォーカスが外れないよう同じボタンのまま文だけ替える */}
-        <Button variant="outline" size={size} onClick={onConfirm} aria-disabled={busy}>
+        <Button
+          variant={danger ? "danger" : "outline"}
+          size={size}
+          onClick={onConfirm}
+          aria-disabled={busy}
+        >
           {busy ? "送信中…" : confirmLabel}
         </Button>
         <Button variant="text" size={size} onClick={cancel} aria-disabled={busy}>

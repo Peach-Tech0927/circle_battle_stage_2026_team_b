@@ -3,6 +3,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { callsTo, deferred, me, mockApi, renderApp } from "../../test/fake-api";
+import { describedText, findResult } from "../../test/result";
 
 // 運営のメンバーの画面（/admin/members）。一覧と、無効化（確認つき）・解除
 
@@ -25,9 +26,9 @@ const self: AdminMember = {
   isAdmin: true,
 };
 
-/** その人の行（li）。ヘッダーにもログイン中の名前が出るので、一覧の中から探す */
+/** その人の行（li）。ヘッダーにもログイン中の名前（とナビの一覧）が出るので、本文の一覧の中から探す */
 function rowOf(name: string): HTMLElement {
-  const li = within(screen.getByRole("list")).getAllByText(name)[0]?.closest("li");
+  const li = within(screen.getByRole("main")).getAllByText(name)[0]?.closest("li");
   if (!li) throw new Error(`${name} の行がありません`);
   return li;
 }
@@ -54,18 +55,23 @@ test("名前・GitHub 名・運営かどうか・状態を出す。自分には�
   expect(await screen.findByRole("heading", { name: "メンバー（3 人）" })).toBeTruthy();
 
   const taro = rowOf("桃 太郎");
+  // 名前はメンバー画面と同じく、そのユーザーのページへのリンク（無効な人のページも開ける）
+  expect(within(taro).getByRole("link", { name: "桃 太郎" }).getAttribute("href")).toBe(
+    "/users/u1",
+  );
   expect(within(taro).getByText("u1-gh")).toBeTruthy();
   expect(within(taro).getByText("有効")).toBeTruthy();
   expect(within(taro).queryByText("運営")).toBeNull();
-  expect(within(taro).getByRole("button", { name: "無効にする" })).toBeTruthy();
+  expect(within(taro).getByRole("button", { name: "無効にする（桃 太郎 さん）" })).toBeTruthy();
 
   // 表示名がない人は GitHub 名を出す
   const u2 = rowOf("u2-gh");
   expect(within(u2).getByText("運営")).toBeTruthy();
   expect(within(u2).getByText("無効")).toBeTruthy();
-  // 日本時間
-  expect(within(u2).getByText("2026/12/10 09:00")).toBeTruthy();
-  expect(within(u2).getByRole("button", { name: "有効に戻す" })).toBeTruthy();
+  expect(within(u2).getByRole("link", { name: "u2-gh" }).getAttribute("href")).toBe("/users/u2");
+  // 日本時間。メンバー画面と同じ書き方
+  expect(within(u2).getByText("2026年12月10日 09:00")).toBeTruthy();
+  expect(within(u2).getByRole("button", { name: "有効に戻す（u2-gh さん）" })).toBeTruthy();
 
   const mine = rowOf("自分");
   expect(within(mine).queryByRole("button")).toBeNull();
@@ -81,7 +87,7 @@ test("無効にするときは行の中で確認し、確定したら結果を�
   });
   renderApp("/admin/members");
 
-  const opener = await screen.findByRole("button", { name: "無効にする" });
+  const opener = await screen.findByRole("button", { name: "無効にする（桃 太郎 さん）" });
   await userEvent.click(opener);
   const confirm = screen.getByRole("group", { name: "桃 太郎 さんを無効にしますか？" });
   expect(
@@ -91,6 +97,8 @@ test("無効にするときは行の中で確認し、確定したら結果を�
   ).toBeTruthy();
   // 確認の中の問いかけにフォーカスが移る（確定のボタンではない）
   expect(document.activeElement?.textContent).toBe("桃 太郎 さんを無効にしますか？");
+  // 無効化では理由を入れない（#65）
+  expect(within(confirm).queryByRole("textbox")).toBeNull();
   // まだ送らない
   expect(callsTo(fetchMock, "/api/admin/members/u1/disable")).toHaveLength(0);
 
@@ -101,14 +109,12 @@ test("無効にするときは行の中で確認し、確定したら結果を�
   items.current = [self, disabled];
   pending.resolve(Response.json({ ok: true, member: disabled }));
 
-  expect(await screen.findByText("無効にしました")).toBeTruthy();
-  expect(
-    screen.getByText(
-      "桃 太郎 さんを無効にしました。ログイン中のセッションを切り、参加中・承認待ちのタスクから外しました。",
-    ),
-  ).toBeTruthy();
+  const result = await findResult("無効にしました");
+  expect(describedText(result)).toBe(
+    "桃 太郎 さんを無効にしました。ログイン中のセッションを切り、参加中・承認待ちのタスクから外しました。",
+  );
   await waitFor(() => expect(within(rowOf("桃 太郎")).getByText("無効")).toBeTruthy());
-  expect(screen.queryByRole("group")).toBeNull();
+  expect(screen.queryByRole("group", { name: "桃 太郎 さんを無効にしますか？" })).toBeNull();
   expect(callsTo(fetchMock, "/api/admin/members/u1/disable")).toHaveLength(1);
 });
 
@@ -116,10 +122,10 @@ test("確認をやめたら送らず、押したボタンへフォーカスを�
   const fetchMock = mockApi(serve({ current: [self, member("u1", { name: "桃 太郎" })] }));
   renderApp("/admin/members");
 
-  const opener = await screen.findByRole("button", { name: "無効にする" });
+  const opener = await screen.findByRole("button", { name: "無効にする（桃 太郎 さん）" });
   await userEvent.click(opener);
   await userEvent.keyboard("{Escape}");
-  expect(screen.queryByRole("group")).toBeNull();
+  expect(screen.queryByRole("group", { name: "桃 太郎 さんを無効にしますか？" })).toBeNull();
   expect(document.activeElement).toBe(opener);
   expect(callsTo(fetchMock, "/api/admin/members/u1/disable")).toHaveLength(0);
 });
@@ -135,10 +141,10 @@ test("有効に戻すのは確認なしで送る", async () => {
   });
   renderApp("/admin/members");
 
-  await userEvent.click(await screen.findByRole("button", { name: "有効に戻す" }));
-  expect(await screen.findByText("有効に戻しました")).toBeTruthy();
-  expect(screen.getByText("u1-gh さんを有効に戻しました。次からログインできます。")).toBeTruthy();
-  expect(await screen.findByRole("button", { name: "無効にする" })).toBeTruthy();
+  await userEvent.click(await screen.findByRole("button", { name: "有効に戻す（u1-gh さん）" }));
+  const result = await findResult("有効に戻しました");
+  expect(describedText(result)).toBe("u1-gh さんを有効に戻しました。次からログインできます。");
+  expect(await screen.findByRole("button", { name: "無効にする（u1-gh さん）" })).toBeTruthy();
 });
 
 test("ほかの運営が先に無効にしていたら（409）、その旨を出して読み直す", async () => {
@@ -155,13 +161,13 @@ test("ほかの運営が先に無効にしていたら（409）、その旨を�
   });
   renderApp("/admin/members");
 
-  await userEvent.click(await screen.findByRole("button", { name: "無効にする" }));
+  await userEvent.click(await screen.findByRole("button", { name: "無効にする（桃 太郎 さん）" }));
   await userEvent.click(screen.getByRole("button", { name: "無効化を確定する" }));
-  expect(await screen.findByText("無効にできませんでした")).toBeTruthy();
-  expect(
-    screen.getByText("ほかの運営が先に無効にしています。最新の一覧を読み込み直しました。"),
-  ).toBeTruthy();
-  expect(await screen.findByRole("button", { name: "有効に戻す" })).toBeTruthy();
+  const result = await findResult("無効にできませんでした");
+  expect(describedText(result)).toBe(
+    "ほかの運営が先に無効にしています。最新の一覧を読み込み直しました。",
+  );
+  expect(await screen.findByRole("button", { name: "有効に戻す（桃 太郎 さん）" })).toBeTruthy();
 });
 
 test("無効化で 401 なら、ログインし直す案内を出す", async () => {
@@ -172,10 +178,25 @@ test("無効化で 401 なら、ログインし直す案内を出す", async () 
   });
   renderApp("/admin/members");
 
-  await userEvent.click(await screen.findByRole("button", { name: "無効にする" }));
+  await userEvent.click(await screen.findByRole("button", { name: "無効にする（桃 太郎 さん）" }));
   await userEvent.click(screen.getByRole("button", { name: "無効化を確定する" }));
-  expect(await screen.findByText("ログインの期限が切れました")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "ログインし直す" })).toBeTruthy();
+  const result = await findResult("ログインの期限が切れました");
+  expect(describedText(result)).toBe("ログインし直してください。");
+  expect(within(result).getByRole("button", { name: "ログインし直す" })).toBeTruthy();
+});
+
+test("無効化で 429（操作が多すぎる）なら、少し待つよう案内する", async () => {
+  mockApi({
+    ...serve({ current: [self, member("u1", { name: "桃 太郎" })] }),
+    "POST /api/admin/members/u1/disable": () =>
+      Response.json({ ok: false, error: "rate_limited" }, { status: 429 }),
+  });
+  renderApp("/admin/members");
+
+  await userEvent.click(await screen.findByRole("button", { name: "無効にする（桃 太郎 さん）" }));
+  await userEvent.click(screen.getByRole("button", { name: "無効化を確定する" }));
+  const result = await findResult("無効にできませんでした");
+  expect(describedText(result)).toBe("操作が多すぎます。少し待ってからもう一度お試しください。");
 });
 
 test("一覧の読み込みで 401 なら、ログインし直す案内を出す", async () => {

@@ -10,12 +10,14 @@ import {
   createDeviceSchema,
 } from "@app/shared";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
-import { client, responseError } from "../api";
+import { client, RATE_LIMITED_MESSAGE, responseError } from "../api";
 import { ActionResult, type ActionResultValue } from "../components/ActionResult";
 import { Badge } from "../components/Badge";
 import { Button, focusRing } from "../components/Button";
 import { Card } from "../components/Card";
-import { Field, RemainingCount, borderFor, describedBy, inputClass } from "../components/FormField";
+import { Field, describedBy } from "../components/FormField";
+import { borderFor, inputClass } from "../components/formStyles";
+import { RemainingCount } from "../components/RemainingCount";
 import { LoadError, Loading } from "../components/LoadState";
 import { Notice } from "../components/Notice";
 import { PageTitle } from "../components/PageTitle";
@@ -70,6 +72,8 @@ function assignFailureMessage(status: number, error: string | undefined): string
     case "member_not_found":
       return "このメンバーが見つかりませんでした。最新の一覧を読み込み直しました。";
   }
+  // 書き込みのレート制限（apps/api/src/rate-limit.ts）。割り当ては行われていない
+  if (status === 429) return RATE_LIMITED_MESSAGE;
   if (status === 404) return "デバイスが見つかりませんでした。最新の一覧を読み込み直しました。";
   if (status === 403) return "この操作は運営のみ利用できます。";
   return FAILED_MESSAGE;
@@ -282,6 +286,16 @@ function DeviceCreateForm({ onCreated }: { onCreated: () => void }) {
           kind: "error",
           title: "デバイスを登録できませんでした",
           message: "この操作は運営のみ利用できます。",
+        });
+        return;
+      }
+      // 書き込みのレート制限（apps/api/src/rate-limit.ts）。ルートより前で断るので、登録はされていない。
+      // 下の「登録だけ済んだかもしれない」の案内は出さず、一覧も読み直さない
+      if (status === 429) {
+        setFailure({
+          kind: "error",
+          title: "デバイスを登録できませんでした",
+          message: RATE_LIMITED_MESSAGE,
         });
         return;
       }

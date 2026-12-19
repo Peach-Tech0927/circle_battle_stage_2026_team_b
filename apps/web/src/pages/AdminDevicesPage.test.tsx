@@ -3,6 +3,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { callsTo, deferred, me, mockApi, publicUser, renderApp } from "../../test/fake-api";
+import { describedText, findResult } from "../../test/result";
 
 // 運営のデバイスの画面（/admin/devices）。登録（鍵の表示）・割り当て・無効化と有効化。運営のホームの入口も確かめる。
 
@@ -85,7 +86,9 @@ test("デバイスの名前・状態・ID・持ち主を出す。持ち主の選
     .getAllByRole("option")
     .map((option) => option.textContent);
   expect(options).toEqual(["（なし）", "もも", "りんご"]);
-  expect(within(stick).getByRole("button", { name: "無効にする" })).toBeTruthy();
+  expect(
+    within(stick).getByRole("button", { name: "無効にする（「StickC 1 号機」）" }),
+  ).toBeTruthy();
 
   const pico = await rowOf("ラズピコ 1 号機");
   expect(within(pico).getByText("無効")).toBeTruthy();
@@ -93,7 +96,9 @@ test("デバイスの名前・状態・ID・持ち主を出す。持ち主の選
     "value",
     "",
   );
-  expect(within(pico).getByRole("button", { name: "有効に戻す" })).toBeTruthy();
+  expect(
+    within(pico).getByRole("button", { name: "有効に戻す（「ラズピコ 1 号機」）" }),
+  ).toBeTruthy();
 });
 
 test("いまの持ち主が無効なメンバーなら、選べない形で選択肢に残す", async () => {
@@ -202,16 +207,33 @@ test("登録が通信やサーバーの問題で失敗したら、鍵を受け�
 
   await userEvent.type(await screen.findByLabelText(/名前/), "StickC");
   await userEvent.click(screen.getByRole("button", { name: "登録する" }));
-  const alert = await screen.findByRole("alert");
-  expect(alert.textContent).toContain("デバイスを登録できませんでした");
-  expect(alert.textContent).toContain("無効にしてから登録し直してください");
-  await waitFor(() => expect(document.activeElement).toBe(alert.parentElement));
+  // 結果の囲みにフォーカスが移る（findResult が確かめる）
+  const result = await findResult("デバイスを登録できませんでした");
+  expect(describedText(result)).toContain("無効にしてから登録し直してください");
   // 登録だけ済んでいれば、鍵の分からないデバイスが一覧に出るよう読み直す
   const gets = () =>
     fetchMock.mock.calls.filter(
       ([input, init]) => String(input).endsWith("/api/admin/devices") && init?.method !== "POST",
     );
   await waitFor(() => expect(gets()).toHaveLength(2));
+});
+
+test("登録が 429（操作が多すぎる）なら、少し待つよう案内し、鍵を受け取れなかったときの案内は出さず読み直さない", async () => {
+  const fetchMock = mockApi({
+    ...serve({ current: [] }),
+    "POST /api/admin/devices": () =>
+      Response.json({ ok: false, error: "rate_limited" }, { status: 429 }),
+  });
+  renderApp("/admin/devices");
+
+  await userEvent.type(await screen.findByLabelText(/名前/), "StickC");
+  await userEvent.click(screen.getByRole("button", { name: "登録する" }));
+  const result = await findResult("デバイスを登録できませんでした");
+  expect(describedText(result)).toBe("操作が多すぎます。少し待ってからもう一度お試しください。");
+  const gets = fetchMock.mock.calls.filter(
+    ([input, init]) => String(input).endsWith("/api/admin/devices") && init?.method !== "POST",
+  );
+  expect(gets).toHaveLength(1);
 });
 
 test("登録が 401 なら、ログインし直す案内を出す", async () => {
@@ -278,6 +300,22 @@ test("持ち主を選んで割り当てると、その行に結果を出す。�
   expect(posts).toEqual([{ userId: "u-ringo" }, { userId: null }]);
 });
 
+test("割り当てが 429（操作が多すぎる）なら、その行に少し待つよう案内を出す", async () => {
+  mockApi({
+    ...serve({ current: [device("d2", "ラズピコ 1 号機", { beaconId: "0f9e8d7c6b5a" })] }),
+    "POST /api/admin/devices/d2/assign": () =>
+      Response.json({ ok: false, error: "rate_limited" }, { status: 429 }),
+  });
+  renderApp("/admin/devices");
+
+  const pico = await rowOf("ラズピコ 1 号機");
+  await userEvent.selectOptions(within(pico).getByRole("combobox"), "もも");
+  await userEvent.click(within(pico).getByRole("button", { name: "割り当てる" }));
+  const result = await findResult("割り当てられませんでした");
+  expect(pico.contains(result)).toBe(true);
+  expect(describedText(result)).toBe("操作が多すぎます。少し待ってからもう一度お試しください。");
+});
+
 test("その人がもう別のデバイスを持っていて断られたら、その行に理由を出し、フォーカスを移す", async () => {
   mockApi({
     ...serve({
@@ -295,12 +333,14 @@ test("その人がもう別のデバイスを持っていて断られたら、�
   await userEvent.selectOptions(within(pico).getByRole("combobox"), "もも");
   await userEvent.click(within(pico).getByRole("button", { name: "割り当てる" }));
 
-  const alert = await within(pico).findByRole("alert");
-  expect(alert.textContent).toContain("割り当てられませんでした");
-  expect(alert.textContent).toContain("もう別のデバイスを持っています");
-  await waitFor(() => expect(document.activeElement).toBe(alert.parentElement));
+  // 結果の囲みにフォーカスが移る（findResult が確かめる）
+  const result = await findResult("割り当てられませんでした");
+  expect(pico.contains(result)).toBe(true);
+  expect(describedText(result)).toContain("もう別のデバイスを持っています");
   // ほかの行には出さない
-  expect(within(await rowOf("StickC 1 号機")).queryByRole("alert")).toBeNull();
+  expect(
+    within(await rowOf("StickC 1 号機")).queryByRole("group", { name: "割り当てられませんでした" }),
+  ).toBeNull();
 });
 
 test("無効にするときは行の中で確認し、有効に戻すのは確認なしで送る", async () => {
@@ -319,7 +359,9 @@ test("無効にするときは行の中で確認し、有効に戻すのは確�
   renderApp("/admin/devices");
 
   const row = await rowOf("StickC 1 号機");
-  await userEvent.click(within(row).getByRole("button", { name: "無効にする" }));
+  await userEvent.click(
+    within(row).getByRole("button", { name: "無効にする（「StickC 1 号機」）" }),
+  );
   const confirm = within(row).getByRole("group", { name: "「StickC 1 号機」を無効にしますか？" });
   expect(document.activeElement?.textContent).toBe("「StickC 1 号機」を無効にしますか？");
   // 確認のあいだは、割り当ても押せない
@@ -335,7 +377,9 @@ test("無効にするときは行の中で確認し、有効に戻すのは確�
   );
 
   await userEvent.click(
-    within(await rowOf("StickC 1 号機")).getByRole("button", { name: "有効に戻す" }),
+    within(await rowOf("StickC 1 号機")).getByRole("button", {
+      name: "有効に戻す（「StickC 1 号機」）",
+    }),
   );
   expect(await screen.findByText("「StickC 1 号機」を有効に戻しました。")).toBeTruthy();
   expect(callsTo(fetchMock, "/api/admin/devices/d1/enable")).toHaveLength(1);
@@ -394,7 +438,9 @@ test("選んでいたメンバーが読み直しで選択肢から消えたら�
 
   // 別の行の操作で一覧を読み直す
   await userEvent.click(
-    within(await rowOf("ラズピコ 1 号機")).getByRole("button", { name: "有効に戻す" }),
+    within(await rowOf("ラズピコ 1 号機")).getByRole("button", {
+      name: "有効に戻す（「ラズピコ 1 号機」）",
+    }),
   );
   await screen.findByText("「ラズピコ 1 号機」を有効に戻しました。");
   await waitFor(() => expect(within(select).queryByRole("option", { name: "りんご" })).toBeNull());

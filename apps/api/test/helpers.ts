@@ -1,10 +1,14 @@
 import { env } from "cloudflare:workers";
+import { getTableColumns } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
+import type { SQLiteTable } from "drizzle-orm/sqlite-core";
 import { randomToken, sha256Hex } from "../src/auth/crypto";
 import {
+  type NotificationRow,
   type PointEntryRow,
   type ProgressRow,
   type UserRow,
+  notifications,
   pointEntries,
   progress,
   sessions,
@@ -186,4 +190,91 @@ export async function insertReversal(
     .returning();
   if (!row) throw new Error("テスト用の取り消しの行を作れませんでした");
   return row;
+}
+
+/** D1 の 1 文あたりのバインド変数の上限 */
+const D1_MAX_BOUND_PARAMS = 100;
+
+/**
+ * 行をまとめて DB に直接入れる。一覧の上限（200 件）を試すときなど、多くの行を速く入れるため。
+ * D1 は 1 文のバインド変数が 100 までなので、その範囲に収まる行数ずつの INSERT に分け、1 回の batch で流す
+ */
+export async function insertMany<T extends SQLiteTable>(table: T, rows: T["$inferInsert"][]) {
+  if (rows.length === 0) return;
+  const db = drizzle(env.DB);
+  // drizzle は渡していない列も値として埋めるので、表の列の数で数える
+  const columns = Object.keys(getTableColumns(table)).length;
+  const size = Math.max(1, Math.floor(D1_MAX_BOUND_PARAMS / columns));
+  const statements = [];
+  for (let i = 0; i < rows.length; i += size) {
+    statements.push(db.insert(table).values(rows.slice(i, i + size)));
+  }
+  const [first, ...rest] = statements;
+  if (first) await db.batch([first, ...rest]);
+}
+
+/** insertNotification で入れる通知。省いた項目は、kind に合う値（CHECK notifications_kind_fields を通る値）にする */
+export type NotificationValues = {
+  kind?: NotificationRow["kind"];
+  recipientId?: string | null;
+  taskId?: string | null;
+  title?: string;
+  body?: string | null;
+  points?: number | null;
+  createdBy?: string | null;
+  /** 省くといま */
+  createdAt?: string;
+};
+
+/**
+ * 通知の行を DB に直接 1 行入れる（#61）。一覧・件数・既読のテストの下ごしらえ用。
+ * 既定は全員向けのお知らせ。本人あての種類（approved など）は recipientId と taskId を渡す
+ */
+export async function insertNotification({
+  kind = "announcement",
+  recipientId = null,
+  taskId = null,
+  title = "お知らせ",
+  body,
+  points,
+  createdBy = null,
+  createdAt,
+}: NotificationValues = {}) {
+  const now = createdAt ?? new Date().toISOString();
+  const [row] = await drizzle(env.DB)
+    .insert(notifications)
+    .values({
+      id: crypto.randomUUID(),
+      kind,
+      recipientId,
+      taskId,
+      title,
+      body: body !== undefined ? body : kind === "announcement" ? "本文" : null,
+      points:
+        points !== undefined
+          ? points
+          : kind === "task_published" || kind === "approved"
+            ? 10
+            : kind === "reversed"
+              ? -10
+              : null,
+      createdBy,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .returning();
+  if (!row) throw new Error("テスト用の通知を作れませんでした");
+  return row;
+}
+
+/**
+ * その人の既読の境界を、いまの最大の seq まで進める（初めてログインしたときと同じ状態にする）。
+ * 同じファイルのほかのテストが入れた全員向けの通知を、その人の未読に数えないため
+ */
+export async function catchUpNotifications(userId: string) {
+  await env.DB.prepare(
+    "UPDATE users SET notifications_read_seq = (SELECT coalesce(max(seq), 0) FROM notifications) WHERE id = ?",
+  )
+    .bind(userId)
+    .run();
 }

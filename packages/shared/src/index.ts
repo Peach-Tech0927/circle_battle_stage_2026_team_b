@@ -70,8 +70,8 @@ export type GrowthLimitIssue = {
 
 /**
  * 成長タスクは常時解放なので、定員と締め切りを持たせない（DB の CHECK tasks_growth_unlimited と同じ決まり）。
- * 作成のスキーマと、DB に保存された種類を見る編集 API の両方で使うため、関数にしている。
- * 未指定（undefined）は、ほかのエラーで断られるので、ここでは数えない
+ * 作成のスキーマと、DB の今の値と合わせた結果を見る編集 API の両方で使うため、関数にしている。
+ * 未指定（undefined）は数えない（作成では必須のエラーで断られ、編集では今の値と合わせてから渡す）
  */
 export function growthLimitIssues(input: { capacity?: unknown; closesAt?: unknown }) {
   const issues: GrowthLimitIssue[] = [];
@@ -201,9 +201,47 @@ export const memberTaskSchema = taskBaseSchema.extend({
     .extend({ status: z.enum(["in_progress", "submitted", "completed"]) })
     .nullable(),
 });
-export const memberTaskListSchema = z.array(memberTaskSchema);
+
+/**
+ * 運営に外された参加の知らせ（タスクの詳細の adminRelease）。外された本人にだけ返す。
+ * 取り消した運営の名前は含めない
+ */
+export const adminReleaseSchema = z.object({
+  /** 外された日時（ISO 8601, UTC。progress.updated_at） */
+  releasedAt: z.string(),
+  /** 運営が書いた理由。書かなかった・この機能の前に外された・無効化で外れたときは null */
+  note: z.string().nullable(),
+});
+export type AdminRelease = z.infer<typeof adminReleaseSchema>;
+
+/**
+ * メンバー向けのタスクの詳細（GET /api/tasks/:taskId）の応答。一覧と共通の memberTaskSchema に adminRelease を足したもの。
+ * adminRelease は「その人のそのタスクでの直近の参加が運営に外されたもので、外されてから 30 日以内」のときだけ入り、ほかは null。
+ * 一覧（GET /api/tasks）には足さない（理由を返す場所を詳細だけにするため）
+ */
+export const memberTaskDetailSchema = memberTaskSchema.extend({
+  adminRelease: adminReleaseSchema.nullable(),
+});
+export type MemberTaskDetail = z.infer<typeof memberTaskDetailSchema>;
+
+/**
+ * GET /api/tasks の応答。新しい順に LIST_LIMIT 件まで。
+ * truncated は、それより古いタスクがあって切り捨てたかどうか
+ */
+export const memberTaskListSchema = z.object({
+  items: z.array(memberTaskSchema),
+  truncated: z.boolean(),
+});
 export type MemberTask = z.infer<typeof memberTaskSchema>;
 export type MemberTaskList = z.infer<typeof memberTaskListSchema>;
+
+// ---- 一覧の件数の上限 ----
+
+/**
+ * ページ分けをしない一覧（タスク一覧・承認待ち・参加者・ランキング）で返す件数の上限。
+ * API は 1 件多く読んで、超えた分を切り捨てたかどうかを truncated で返す。画面の案内の文にも使う
+ */
+export const LIST_LIMIT = 200;
 
 // ---- タスクのタイトル・説明の文字の決まり ----
 
@@ -273,15 +311,22 @@ export function taskTextLength(value: string): number {
 
 /**
  * タイトル・説明の値（整えたあと）の問題を 1 つ返す。問題がなければ undefined。
- * 確かめる順番は 単独サロゲート → 改行（タイトルだけ） → 使えない文字 → 見えない文字だけ → 文字数 で、最初に見つかったものだけを返す
+ * 確かめる順番は 単独サロゲート → 改行（タイトルだけ） → 使えない文字 → 見えない文字だけ → 文字数 で、最初に見つかったものだけを返す。
+ * invisibleMessage は見えない文字だけのときの文。任意の項目（非承認の理由）では「入力してください」がそぐわないので差し替える
  */
-function taskTextProblem(value: string, label: string, max: number, multiLine: boolean) {
+function taskTextProblem(
+  value: string,
+  label: string,
+  max: number,
+  multiLine: boolean,
+  invisibleMessage = `${label}を入力してください`,
+) {
   if (LONE_SURROGATE.test(value)) return `${label}に使えない文字が含まれています`;
   if (!multiLine && /[\r\n]/.test(value)) return `${label}に改行は使えません`;
   if ((multiLine ? FORBIDDEN_MULTI_LINE : FORBIDDEN_SINGLE_LINE).test(value)) {
     return `${label}に使えない文字が含まれています`;
   }
-  if (isInvisibleOnly(value)) return `${label}を入力してください`;
+  if (isInvisibleOnly(value)) return invisibleMessage;
   // コードポイントで数える（DB の length() と同じ）
   if ([...value].length > max) return `${label}は${max}文字以内にしてください`;
   return undefined;
@@ -383,10 +428,14 @@ export const createTaskSchema = taskFieldsSchema
   });
 
 /**
- * タスク編集APIで受け取るデータ。種類は作成後に変えられないので type を含めない（送られてきたら断る）。
- * 成長タスクに定員・締め切りを入れられないことは、DB に保存された種類を見て API で確かめる
+ * タスク編集APIで受け取るデータ。送った項目だけを変える部分更新で、省いた項目は変えない。
+ * 定員・締め切りは null を送ると「なし」に戻る。何も送らない {} は断る。
+ * 種類は作成後に変えられないので type を含めない（送られてきたら、ほかの知らない項目と同じく断る）。
+ * 成長タスクに定員・締め切りを入れられないことは、DB の今の値と合わせた結果を見て API で確かめる
  */
-export const updateTaskSchema = taskFieldsSchema;
+export const updateTaskSchema = taskFieldsSchema
+  .partial()
+  .refine((value) => Object.keys(value).length > 0, "変更する項目を1つ以上送ってください");
 
 /** スキーマからTypeScriptの型も作る */
 export type CreateTaskInput = z.infer<typeof createTaskSchema>;
@@ -427,7 +476,10 @@ export type RankingPeriod = (typeof RANKING_PERIODS)[number];
 /** 週の境界（UTC の ISO 8601）。今週は weekStart 以上 nextWeekStart 未満 */
 const weekBoundsSchema = z.object({ weekStart: z.string(), nextWeekStart: z.string() });
 
-/** GET /api/ranking の応答。合計が 1 以上の人だけを、合計の多い順に並べる */
+/**
+ * GET /api/ranking の応答。合計が 1 以上の人だけを、合計の多い順に LIST_LIMIT 人まで並べる。
+ * truncated は、それより下の人がいて切り捨てたかどうか
+ */
 export const rankingResponseSchema = weekBoundsSchema.extend({
   period: z.enum(RANKING_PERIODS),
   entries: z.array(
@@ -438,7 +490,11 @@ export const rankingResponseSchema = weekBoundsSchema.extend({
       points: z.number().int(),
     }),
   ),
-  /** ログイン中の本人。合計が 0 以下なら rank は null（画面では「—」） */
+  truncated: z.boolean(),
+  /**
+   * ログイン中の本人。順位は一覧からではなく全員の合計から求めるので、一覧に載らない順位でも数値になる。
+   * 合計が 0 以下なら rank は null（画面では「—」）
+   */
   me: z.object({ rank: z.number().int().positive().nullable(), points: z.number().int() }),
 });
 export type RankingResponse = z.infer<typeof rankingResponseSchema>;
@@ -526,6 +582,17 @@ export const activeTaskSchema = z.object({
   }),
 });
 
+/** マイページの「運営に取り消された参加」の 1 件。理由（note）は含めない（タスクの詳細でだけ見せる） */
+export const adminReleasedTaskSchema = z.object({
+  progressId: z.string(),
+  task: z.object({ id: z.string(), title: z.string() }),
+  /** 外された日時（ISO 8601, UTC） */
+  releasedAt: z.string(),
+});
+
+/** マイページに出す「運営に取り消された参加」の件数の上限 */
+export const ADMIN_RELEASED_TASKS_LIMIT = 20;
+
 /** GET /api/me/history の応答（マイページの獲得履歴の続き） */
 export const myHistoryResponseSchema = z.object({
   items: z.array(myHistoryItemSchema),
@@ -536,6 +603,11 @@ export const myHistoryResponseSchema = z.object({
 export const mySummaryResponseSchema = pointStandingSchema.extend({
   user: userSchema,
   activeTasks: z.array(activeTaskSchema),
+  /**
+   * 直近の参加が運営に外されたもので、外されてから 30 日以内のタスク。外された日時の新しい順に
+   * ADMIN_RELEASED_TASKS_LIMIT 件まで
+   */
+  adminReleasedTasks: z.array(adminReleasedTaskSchema),
   history: myHistoryResponseSchema,
 });
 
@@ -557,6 +629,7 @@ export const userProfileResponseSchema = pointStandingSchema.extend({
 export type PublicHistoryItem = z.infer<typeof publicHistoryItemSchema>;
 export type MyHistoryItem = z.infer<typeof myHistoryItemSchema>;
 export type ActiveTask = z.infer<typeof activeTaskSchema>;
+export type AdminReleasedTask = z.infer<typeof adminReleasedTaskSchema>;
 export type MyHistoryResponse = z.infer<typeof myHistoryResponseSchema>;
 export type MySummaryResponse = z.infer<typeof mySummaryResponseSchema>;
 export type UserHistoryResponse = z.infer<typeof userHistoryResponseSchema>;
@@ -587,9 +660,13 @@ export const adminSubmissionSchema = z.object({
   submittedAt: z.string(),
 });
 
-/** GET /api/admin/submissions の応答。判定の依頼が古い順 */
+/**
+ * GET /api/admin/submissions の応答。判定の依頼が古い順に LIST_LIMIT 件まで。
+ * truncated は、それより新しい依頼があって切り捨てたかどうか
+ */
 export const adminSubmissionsResponseSchema = z.object({
   items: z.array(adminSubmissionSchema),
+  truncated: z.boolean(),
 });
 
 /** 有効な付与（取り消されていない、タスク完了の付与）の行。承認の取り消しには entryId を使う */
@@ -612,7 +689,10 @@ export const adminParticipantSchema = z.object({
   grant: adminGrantSchema.nullable(),
 });
 
-/** GET /api/admin/tasks/:taskId/participants の応答。参加した順 */
+/**
+ * GET /api/admin/tasks/:taskId/participants の応答。参加者は参加した順に LIST_LIMIT 人まで。
+ * truncated は、それより後に参加した人がいて切り捨てたかどうか
+ */
 export const adminParticipantsResponseSchema = z.object({
   task: adminTaskSummarySchema.extend({
     status: taskStatusSchema,
@@ -620,6 +700,7 @@ export const adminParticipantsResponseSchema = z.object({
     closedReasons: z.array(closedReasonSchema),
   }),
   participants: z.array(adminParticipantSchema),
+  truncated: z.boolean(),
 });
 
 /** 最近の承認 1 件（有効な付与の行）。取り消されたものは含めない */
@@ -656,6 +737,44 @@ export const adminApproveResponseSchema = z.object({
   /** 足した付与の行 */
   entry: adminPointEntrySchema,
 });
+
+// ---- 非承認・参加から外すときに、メンバーに伝える理由（#65） ----
+
+/** 理由の上限（文字数）。DB の CHECK progress_released_note（length() between 1 and 200）と同じ */
+export const RELEASED_NOTE_MAX = 200;
+
+/**
+ * 理由の文字列。改行を \n にそろえる → 前後の空白を取る → NFC の順に整え、空になったら null（理由なし）にする。
+ * 空でなければタスクの説明と同じ決まり（taskTextProblem）で確かめる。改行とタブは使えるが、ほかの制御文字・双方向制御文字・
+ * 単独サロゲートは断り、見えない文字だけの値も断る（空白だけは理由なしとして通す）。長さはコードポイントで数える（DB の length() と同じ）。
+ * 画面の「残り◯文字」は、同じ順に整えて数える taskTextLength で出せる
+ */
+const releasedNoteText = z
+  .string("理由は文字列で指定してください")
+  .overwrite(normalizeNewlines)
+  .trim()
+  .normalize("NFC")
+  .superRefine((value, ctx) => {
+    if (value === "") return;
+    const message = taskTextProblem(
+      value,
+      "理由",
+      RELEASED_NOTE_MAX,
+      true,
+      "理由が見えない文字だけになっています",
+    );
+    if (message) ctx.addIssue({ code: "custom", message });
+  })
+  .transform((value) => (value === "" ? null : value));
+
+/**
+ * POST /api/admin/progress/:progressId/reject の本文（任意）。本文なし・{}・reason が空文字や null なら理由なし。
+ * reason が文字列でも null でもない本文、知らない項目がある本文は断る（黙って理由なしにしない）
+ */
+export const adminRejectBodySchema = z.strictObject(
+  { reason: releasedNoteText.nullable().optional() },
+  "本文は { reason } の形で指定してください",
+);
 
 /** POST /api/admin/progress/:progressId/reject の応答 */
 export const adminRejectResponseSchema = z.object({
@@ -995,3 +1114,117 @@ export const encounterGrantsResponseSchema = z.object({
   hasMore: z.boolean(),
 });
 export type EncounterGrantsResponse = z.infer<typeof encounterGrantsResponseSchema>;
+
+// ---- お知らせ（#61。ベルに入る通知と、運営が手で書くお知らせ） ----
+
+/**
+ * 通知の種類。DB の CHECK（notifications_kind_values）もこの一覧から作る。
+ *   announcement   … 運営が手で書くお知らせ（全員向け）
+ *   task_published … 新しいタスクの公開（全員向け。open で作ったときだけ）
+ *   approved       … 承認された（本人あて）
+ *   rejected       … 承認待ちの参加が非承認になった（本人あて）
+ *   removed        … 参加中の参加から運営に外された（本人あて）
+ *   reversed       … 承認が取り消された（本人あて）
+ */
+export const NOTIFICATION_KINDS = [
+  "announcement",
+  "task_published",
+  "approved",
+  "rejected",
+  "removed",
+  "reversed",
+] as const;
+export const notificationKindSchema = z.enum(NOTIFICATION_KINDS);
+export type NotificationKind = z.infer<typeof notificationKindSchema>;
+
+/** お知らせのタイトルの上限（文字数）。DB の CHECK（notifications_title_length）と同じ */
+export const NOTIFICATION_TITLE_MAX = 50;
+/** お知らせの本文の上限（文字数）。DB の CHECK（notifications_body_length）と同じ */
+export const NOTIFICATION_BODY_MAX = 3000;
+/** 通知の一覧の 1 ページの件数 */
+export const NOTIFICATION_PAGE_SIZE = 20;
+/** 未読の件数の上限。応答の count がこの値なら「この件数以上」を表す */
+export const UNREAD_COUNT_CAP = 100;
+
+/**
+ * 運営が書くお知らせの入力（POST /api/admin/notifications、PATCH /api/admin/notifications/:id）。
+ * 作成と編集で同じ形（編集もタイトルと本文の両方が必須の置き換え）。
+ * 文字の決まりはタスクのタイトル・説明と同じ（taskText。タイトルは 1 行、本文は改行とタブを許す）
+ */
+export const announcementInputSchema = z.strictObject({
+  title: taskText("タイトル", NOTIFICATION_TITLE_MAX, false),
+  body: taskText("本文", NOTIFICATION_BODY_MAX, true),
+});
+export type AnnouncementInput = z.infer<typeof announcementInputSchema>;
+
+/**
+ * 通知の一覧の続きを取るためのカーソル。最後に受け取った行の通し番号（seq）を 10 進の文字列にしたもの。
+ * 画面は中身を解釈せず、応答の nextCursor をそのまま次のリクエストに渡す
+ */
+export const notificationCursorSchema = z
+  .string()
+  .regex(/^[1-9][0-9]{0,15}$/, "カーソルが正しくありません")
+  // 16 桁は 2^53 を超えうるので、安全に扱える整数かも確かめる
+  .refine((value) => Number.isSafeInteger(Number(value)), "カーソルが正しくありません");
+
+/**
+ * GET /api/notifications のクエリ。cursor を省くと最初のページ。
+ * 知らないキー（打ち間違えた ?cursro= など）を黙って捨てて最初のページを返さないよう、strictObject で断る
+ */
+export const notificationPageQuerySchema = z.strictObject({
+  cursor: notificationCursorSchema.optional(),
+});
+
+/**
+ * メンバー向けの一覧（GET /api/notifications）の 1 件。
+ * 書いた運営（created_by）・宛先（recipient_id）・通し番号（seq）・本文は返さない。
+ * 運営向けの adminAnnouncementSchema から extend しない（運営向けに項目が増えても、ここへ自動で混ざらないようにするため）
+ */
+export const notificationItemSchema = z.object({
+  id: z.string(),
+  kind: notificationKindSchema,
+  /** announcement はお知らせのタイトル。それ以外は、出来事の時点のタスク名 */
+  title: z.string(),
+  /** task_published は配点、approved は付与した点数、reversed は差し引いた点数（マイナス）。ほかは null */
+  points: z.number().int().nullable(),
+  /** どのタスクの通知か。announcement は null */
+  taskId: z.string().nullable(),
+  createdAt: z.string(),
+  read: z.boolean(),
+});
+
+/** GET /api/notifications の応答。新しい順。nextCursor が null なら続きはない */
+export const notificationListResponseSchema = z.object({
+  items: z.array(notificationItemSchema),
+  nextCursor: z.string().nullable(),
+});
+
+/** GET /api/notifications/unread-count の応答。UNREAD_COUNT_CAP で切る */
+export const unreadCountResponseSchema = z.object({
+  count: z.number().int().min(0).max(UNREAD_COUNT_CAP),
+});
+
+/** GET /api/notifications/:id の応答（手で書いたお知らせだけ）。書いた運営は返さない */
+export const announcementDetailSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  body: z.string(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  read: z.boolean(),
+});
+
+/** 運営向けのお知らせの作成・編集の応答 */
+export const adminAnnouncementSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  body: z.string(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
+export type NotificationItem = z.infer<typeof notificationItemSchema>;
+export type NotificationListResponse = z.infer<typeof notificationListResponseSchema>;
+export type UnreadCountResponse = z.infer<typeof unreadCountResponseSchema>;
+export type AnnouncementDetail = z.infer<typeof announcementDetailSchema>;
+export type AdminAnnouncement = z.infer<typeof adminAnnouncementSchema>;

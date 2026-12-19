@@ -4,6 +4,7 @@ import { secureHeaders } from "hono/secure-headers";
 import { authRoutes } from "./auth/routes";
 import { loadUser, requireAdmin, sameOriginOnly } from "./auth/session";
 import type { AppEnv } from "./env";
+import { authRateLimit, writeRateLimit } from "./rate-limit";
 import { taskRoutes } from "./tasks/routes";
 import { adminTaskRoutes } from "./tasks/admin-routes";
 import { adminApprovalRoutes } from "./tasks/admin-approval-routes";
@@ -13,6 +14,8 @@ import { adminDeviceRoutes } from "./devices/admin-routes";
 import { deviceRoutes } from "./devices/device-routes";
 import { adminEncounterRoutes } from "./encounters/admin-routes";
 import { meRoutes, userRoutes } from "./users/routes";
+import { adminNotificationRoutes } from "./notifications/admin-routes";
+import { notificationRoutes } from "./notifications/routes";
 
 export type { Bindings } from "./env";
 
@@ -32,15 +35,23 @@ const adminRoutes = new Hono<AppEnv>()
   .route("/devices", adminDeviceRoutes)
   // 出会いの一覧・ポイントの付与・取り消し
   .route("/encounters", adminEncounterRoutes)
+  // 運営が手で書くお知らせの作成・編集・削除（#61）
+  .route("/notifications", adminNotificationRoutes)
   // 承認・非承認・取り消しと、運営が見る一覧（/api/admin/submissions など）
   .route("/", adminApprovalRoutes);
 
 const api = new Hono<AppEnv>()
   .use(sameOriginOnly)
+  // ログインの開始と GitHub からの戻りは、それぞれ IP ごとに数える（src/rate-limit.ts）。loadUser の DB の読み取りより先に判定する
+  .use("/auth/login", authRateLimit("login"))
+  .use("/auth/callback", authRateLimit("callback"))
   .use(loadUser)
   // /api/admin/ 以下は、どこに書いたルートでも必ず運営チェックを通す。
   // ルートより先に登録する必要があるので、この行は下の .route より上に置くこと
   .use("/admin/*", requireAdmin)
+  // 書き込みは、ログイン中の人ごとに数える。未ログインの 401 と、運営でない人の 403 を先に返させるため、
+  // loadUser と requireAdmin のあと、ルートより前に置く
+  .use(writeRateLimit)
   .route("/auth", authRoutes)
   // 名札デバイスが使う入口。ログインではなく、デバイスの鍵（Authorization: Bearer）で確かめる
   .route("/device", deviceRoutes)
@@ -49,7 +60,8 @@ const api = new Hono<AppEnv>()
   .route("/ranking", rankingRoutes)
   .route("/timeline", timelineRoutes)
   .route("/me", meRoutes)
-  .route("/users", userRoutes);
+  .route("/users", userRoutes)
+  .route("/notifications", notificationRoutes);
 
 /**
  * /api の応答に付けるセキュリティヘッダー。API は JSON とリダイレクトしか返さないので、CSP は何も読み込ませない形にする。

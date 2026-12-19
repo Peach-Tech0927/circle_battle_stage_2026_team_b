@@ -14,7 +14,7 @@ description: "入力の決まり（型・必須・長さ・範囲・日時・enu
 ## 基本の考え方
 
 1. **サーバーで必ず確かめる。** 画面の検証は使いやすさのためで、守りにはならない。API は画面を通らずにも呼べる。
-2. **スキーマは 1 つにする。** `packages/shared/src/index.ts` に zod で書き、API（`hono/validator` 経由）と画面（`safeParse`）の両方で同じものを使う。見本は `createTaskSchema`: API は `tasks/admin-routes.ts` の `taskJson(createTaskSchema)`、画面は `AdminTaskNewPage.tsx` の `createTaskSchema.safeParse(toInput(values))`。別々に書くと、片方だけ直して食い違う。
+2. **スキーマは 1 つにする。** `packages/shared/src/index.ts` に zod で書き、API（`hono/validator` 経由）と画面（`safeParse`）の両方で同じものを使う。見本は `createTaskSchema`: API は `json-input.ts` の `jsonInput(createTaskSchema)`、画面は `AdminTaskNewPage.tsx` の `createTaskSchema.safeParse(toInput(values))`。別々に書くと、片方だけ直して食い違う。
 3. **DB の CHECK と値をそろえる。** `apps/api/src/db/schema.ts` の CHECK（`tasks_title_length` の 1〜50 など）とスキーマの上限・下限を同じにする。値の一覧は shared の定数（`TASK_STATUSES` など）から CHECK も作る。CHECK は最後の砦で、利用者へのエラーはその前に項目ごとの 400 で返す。
 4. **受け取る項目を決める。** 入力のスキーマは `z.strictObject` にし、知らない項目は断る。ID・作成者・日時のようにサーバーが決める項目を受け取らない。
 5. **断るときは、どの項目をどう直せばよいかを日本語で返す。** `{ ok: false, error: "invalid_input", issues }` の `issues[].path` で画面が項目の下にエラーを出す。メッセージは zod の第 2 引数（または `error`）で日本語にする。
@@ -27,7 +27,7 @@ zod は 4 の書き方にそろえる: `z.strictObject(...)`、`z.iso.datetime({
 
 ### 受け取り方
 
-- [ ] JSON の本文を受け取るルートが、Content-Type が JSON でない本文を 415 で断っているか（`taskJson` の形。理由と付け方は hono-patterns の 4 節）。
+- [ ] JSON の本文を受け取るルートが、Content-Type が JSON でない本文を 415 で断っているか（`jsonInput` の形。理由と付け方は hono-patterns の 4 節）。
 - [ ] 本文を読むルートに `jsonBodyLimit`（64KB、413）が validator より前に付いているか（hono-patterns の 4 節）。文字数の上限だけでは、検証の前に巨大な本文を読み込んでしまう。
 - [ ] 本文が要らない操作（判定依頼・辞退など）で、本文を受け取っていないか。
 - [ ] 壊れた JSON は 400 `invalid_json` になるか（`index.ts` の `onError` が扱う）。
@@ -88,7 +88,7 @@ zod は 4 の書き方にそろえる: `z.strictObject(...)`、`z.iso.datetime({
 
 ### 一覧とページング
 
-- [ ] 1 回で返す件数に上限があるか（`POINT_PAGE_SIZE`、`ADMIN_RECENT_GRANTS_LIMIT`）。上限のない一覧を足すときは、件数が増えたときの扱いを相談する。
+- [ ] 1 回で返す件数に上限があるか（`POINT_PAGE_SIZE`、`ADMIN_RECENT_GRANTS_LIMIT`、ページ分けをしない一覧の `LIST_LIMIT`）。上限のない一覧を足すときは、件数が増えたときの扱いを相談する。
 - [ ] 件数を利用者が指定できるなら、最大値で抑えているか。
 - [ ] 続きは OFFSET ではなくカーソルで取っているか（hono-patterns の `references/d1-drizzle.md`）。
 
@@ -117,7 +117,7 @@ zod は 4 の書き方にそろえる: `z.strictObject(...)`、`z.iso.datetime({
 
 - [ ] 送る前に shared のスキーマで `safeParse` し、API の 400 の `issues` も同じ関数で項目の下に出しているか（`AdminTaskNewPage.tsx` が見本）。
 - [ ] `<input>` の値はすべて文字列。空欄を `undefined` にしてから数値・日時に直しているか。
-- [ ] HTML の `maxLength` は UTF-16 の単位で数えるので、zod（コードポイント）とずれる。上限はスキーマで確かめ、「残り◯文字」は保存するときと同じく整えてから数える（`AdminTaskNewPage.tsx` の `RemainingCount` が `taskTextLength` を使う）。
+- [ ] HTML の `maxLength` は UTF-16 の単位で数えるので、zod（コードポイント）とずれる。上限はスキーマで確かめ、「残り◯文字」は保存するときと同じく整えてから数える（`components/RemainingCount.tsx` の `RemainingCount` が `taskTextLength` を使う）。
 - [ ] 整数の欄は `type="text"` + `inputMode="numeric"` にしているか（`type="number"` はホイールで値が変わり、`1e3` も受ける）。値は上の `toInteger` で直す。
 - [ ] 「いま」で決まる決まり（締め切りは未来だけ）を、送る前にも API と同じ関数（`closesAtPastIssues`）で確かめているか。日時の欄の `min` も合わせる。
 - [ ] 隠した入力欄の値を送っていないか（成長タスクでは定員・締め切りを `null` で送る）。

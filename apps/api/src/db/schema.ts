@@ -4,6 +4,7 @@ import {
   check,
   index,
   integer,
+  primaryKey,
   sqliteTable,
   text,
   uniqueIndex,
@@ -11,6 +12,7 @@ import {
 import {
   DEVICE_LABEL_MAX,
   DEVICE_STATUSES,
+  NOTIFICATION_KINDS,
   POINT_ENTRY_REASONS,
   PROGRESS_RELEASED_REASONS,
   PROGRESS_STATUSES,
@@ -40,6 +42,12 @@ export const users = sqliteTable("users", {
    * 獲得したポイント（台帳）や過去の参加の記録は残す
    */
   disabledAt: text("disabled_at"),
+  /**
+   * この通し番号（notifications.seq）までの通知は既読として扱う（#61）。
+   * 初めてログインしたときに、その時点の最大の seq を入れる（入る前の全員向けの通知は既読の扱い）。
+   * 「すべて既読にする」で、その時点の最大の seq まで進める。応答には出さない
+   */
+  notificationsReadSeq: integer("notifications_read_seq").notNull().default(0),
   /** ISO 8601, UTC */
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
@@ -103,6 +111,17 @@ export const tasks = sqliteTable(
       "tasks_growth_unlimited",
       sql`${table.type} != 'growth' or (${table.capacity} is null and ${table.closesAt} is null)`,
     ),
+    // 締め切りの判定は文字列の大小で比べるので、zod（ミリ秒付きの UTC、末尾 Z）と同じ
+    // YYYY-MM-DDTHH:MM:SS.sssZ の形だけを入れる。CHECK は形だけを見て、暦としての正しさ（月 13 など）と
+    // 年の範囲（2000〜9999）は zod だけが見る。
+    // BLOB（どの文字列よりも大きく比べられ、締め切りが来ない扱いになる）を断るため typeof を、
+    // NUL を含む値（length は NUL の手前までしか数えない）を断るため、バイト数で長さを確かめる。
+    // D1 は GLOB のパターンを 50 バイトまでに制限している（1 つにまとめると 92 バイトで「pattern too complex」になる）ので、
+    // 位置で 3 つに分けて、それぞれを固定桁の GLOB で確かめる。GLOB の . は任意の 1 文字ではなく文字そのもの
+    check(
+      "tasks_closes_at_format",
+      sql`${table.closesAt} is null or (typeof(${table.closesAt}) = 'text' and length(cast(${table.closesAt} as blob)) = 24 and substr(${table.closesAt}, 1, 10) GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' and substr(${table.closesAt}, 11, 9) GLOB 'T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]' and substr(${table.closesAt}, 20) GLOB '.[0-9][0-9][0-9]Z')`,
+    ),
   ],
 );
 
@@ -128,6 +147,18 @@ export const progress = sqliteTable(
     createdAt: text("created_at").notNull(),
     /** ISO 8601, UTC（ミリ秒付き）。辞退・非承認・承認の日時としても使う */
     updatedAt: text("updated_at").notNull(),
+    /**
+     * 運営が非承認・「参加から外す」で書いた、外された本人に伝える理由（#65）。整え方と上限は @app/shared の adminRejectBodySchema。
+     * 運営に外された行（released・admin）だけが持てる。書かなかったとき・無効化で外れたとき・本人の辞退では null。あとから変えない。
+     * ADD COLUMN で足したので、DB の列の並びでは created_at・updated_at のあとになる（ここもそれに合わせている）
+     */
+    releasedNote: text("released_note"),
+    /**
+     * 判定の依頼の運営向け Discord 通知を送る権利を取った日時（ISO 8601, UTC、ミリ秒付き）。まだなら null。
+     * 同じ人・同じタスクの通知を間引くのに使う（src/tasks/review-notify.ts）。送信に失敗しても戻さない
+     * これも ADD COLUMN で足した（0010）ので、released_note のあとに置く
+     */
+    submitNotifiedAt: text("submit_notified_at"),
   },
   (table) => [
     uniqueIndex("progress_active_task_user_unique")
@@ -140,6 +171,15 @@ export const progress = sqliteTable(
     index("progress_user_active_created_at_id_idx")
       .on(table.userId, table.createdAt, table.id)
       .where(sql`${table.status} in ('in_progress', 'submitted')`),
+    // 運営に外された参加の知らせ（マイページの「運営に取り消された参加」）に使う。本人の、外されてから 30 日以内の行を探す
+    index("progress_user_admin_released_idx")
+      .on(table.userId, table.updatedAt)
+      .where(sql`${table.status} = 'released' and ${table.releasedReason} = 'admin'`),
+    // 理由は運営に外された行だけが持つ。上限の 200 は @app/shared の RELEASED_NOTE_MAX と同じ（sql に数値を埋めると ? になるので、数字で書く）
+    check(
+      "progress_released_note",
+      sql`${table.releasedNote} is null or (${table.status} = 'released' and ${table.releasedReason} = 'admin' and length(${table.releasedNote}) between 1 and 200)`,
+    ),
     check("progress_status_values", sql`${table.status} in (${sqlStringList(PROGRESS_STATUSES)})`),
     check(
       "progress_released_reason",
@@ -330,9 +370,93 @@ export const pointEntries = sqliteTable(
   ],
 );
 
+/**
+ * ベルに入る通知（#61）。運営が手で書くお知らせ（announcement）と、自動で作る 5 種類。
+ * 並び・続きのカーソル・既読の境界には、作られた順の通し番号 seq を使う（日時は表示にだけ使う）。
+ * AUTOINCREMENT にするのは、いちばん新しい行を消したあとに同じ番号が使い回され、
+ * 「その番号まで既読」の人に新しい通知が既読に見えるのを防ぐため。
+ * INSERT … SELECT では seq に null を渡す（SQLite が次の番号を振る）。
+ * 列の並びは INSERT … SELECT の select の並びと同じにする（drizzle の決まり。notifications/statements.ts）
+ */
+export const notifications = sqliteTable(
+  "notifications",
+  {
+    seq: integer("seq").primaryKey({ autoIncrement: true }),
+    /** UUID。サーバーで作る。URL と API の ID はこちら */
+    id: text("id").notNull(),
+    kind: text("kind", { enum: NOTIFICATION_KINDS }).notNull(),
+    /** 宛先。全員向けは null */
+    recipientId: text("recipient_id").references(() => users.id, { onDelete: "cascade" }),
+    /** どのタスクの通知か。announcement は null。タスクを消すと通知も消える */
+    taskId: text("task_id").references(() => tasks.id, { onDelete: "cascade" }),
+    /** announcement はお知らせのタイトル。それ以外は、出来事の時点のタスク名の写し */
+    title: text("title").notNull(),
+    /** announcement の本文。ほかは null */
+    body: text("body"),
+    /** task_published は配点、approved は付与した点数、reversed は差し引いた点数（台帳と同じくマイナス）。ほかは null */
+    points: integer("points"),
+    /** 操作した運営。メンバー向けの応答には出さない。その人が削除されたら null */
+    createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
+    /** ISO 8601, UTC（ミリ秒付き）。表示にだけ使う */
+    createdAt: text("created_at").notNull(),
+    /** 作成時は created_at と同じ。お知らせの編集で進める */
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("notifications_id_unique").on(table.id),
+    // 全員向け（recipient_id is null）と本人あての、それぞれの新しい順と未読の件数を範囲読みで取る
+    index("notifications_recipient_seq_idx").on(table.recipientId, table.seq),
+    // タスクの削除の cascade に使う
+    index("notifications_task_id_idx").on(table.taskId),
+    check(
+      "notifications_kind_values",
+      sql`${table.kind} in (${sqlStringList(NOTIFICATION_KINDS)})`,
+    ),
+    // kind ごとの決まり。points の比較は NULL だと CHECK を通ってしまうので、is not null を必ず付ける
+    check(
+      "notifications_kind_fields",
+      sql`(${table.kind} = 'announcement' and ${table.recipientId} is null and ${table.taskId} is null and ${table.body} is not null and ${table.points} is null) or (${table.kind} = 'task_published' and ${table.recipientId} is null and ${table.taskId} is not null and ${table.body} is null and ${table.points} is not null and ${table.points} >= 1) or (${table.kind} = 'approved' and ${table.recipientId} is not null and ${table.taskId} is not null and ${table.body} is null and ${table.points} is not null and ${table.points} >= 1) or (${table.kind} = 'reversed' and ${table.recipientId} is not null and ${table.taskId} is not null and ${table.body} is null and ${table.points} is not null and ${table.points} <= -1) or (${table.kind} in ('rejected', 'removed') and ${table.recipientId} is not null and ${table.taskId} is not null and ${table.body} is null and ${table.points} is null)`,
+    ),
+    check("notifications_title_length", sql`length(${table.title}) between 1 and 50`),
+    check(
+      "notifications_body_length",
+      sql`${table.body} is null or length(${table.body}) between 1 and 3000`,
+    ),
+    check(
+      "notifications_points_integer",
+      sql`${table.points} is null or typeof(${table.points}) = 'integer'`,
+    ),
+  ],
+);
+
+/**
+ * 通知 1 件ごとの、利用者ごとの既読（#61）。
+ * users.notifications_read_seq より後の通知は、ここに行があれば既読
+ */
+export const notificationReads = sqliteTable(
+  "notification_reads",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** notifications.id（UUID のほう）。通知を消すと既読も消える */
+    notificationId: text("notification_id")
+      .notNull()
+      .references(() => notifications.id, { onDelete: "cascade" }),
+    /** 既読にした日時（ISO 8601, UTC、ミリ秒付き） */
+    readAt: text("read_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.notificationId] }),
+    // 通知の削除の cascade に使う
+    index("notification_reads_notification_id_idx").on(table.notificationId),
+  ],
+);
+
 export type UserRow = typeof users.$inferSelect;
 export type TaskRow = typeof tasks.$inferSelect;
 export type ProgressRow = typeof progress.$inferSelect;
 export type PointEntryRow = typeof pointEntries.$inferSelect;
 export type DeviceRow = typeof devices.$inferSelect;
 export type EncounterRow = typeof encounters.$inferSelect;
+export type NotificationRow = typeof notifications.$inferSelect;

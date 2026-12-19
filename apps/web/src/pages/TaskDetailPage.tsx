@@ -1,7 +1,13 @@
-import { type MemberTask, TASK_TYPE_LABELS, memberTaskSchema } from "@app/shared";
+import {
+  type AdminRelease,
+  type MemberTask,
+  type MemberTaskDetail,
+  TASK_TYPE_LABELS,
+  memberTaskDetailSchema,
+} from "@app/shared";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router";
-import { client, failureOf, type LoadFailure, responseError } from "../api";
+import { client, failureOf, type LoadFailure, RATE_LIMITED_MESSAGE, responseError } from "../api";
 import { useMe } from "../auth";
 import { ActionResult, type ActionResultValue } from "../components/ActionResult";
 import { Badge } from "../components/Badge";
@@ -9,9 +15,11 @@ import { Button, ButtonLink } from "../components/Button";
 import { Card } from "../components/Card";
 import { ConfirmAction } from "../components/ConfirmAction";
 import { LoadError, Loading } from "../components/LoadState";
+import { Notice } from "../components/Notice";
 import { PageTitle } from "../components/PageTitle";
+import { Points } from "../components/Points";
 import { TextLink } from "../components/TextLink";
-import { formatPoints } from "../format";
+import { formatMonthDay } from "../format";
 import { isId } from "../ids";
 import {
   closesAtLabel,
@@ -33,7 +41,7 @@ type Load =
   | { state: "loading" }
   | { state: "not_found" }
   | { state: "error"; reason: LoadFailure }
-  | { state: "ready"; task: MemberTask };
+  | { state: "ready"; task: MemberTaskDetail };
 
 type Action = "join" | "submit" | "withdraw" | "leave";
 
@@ -105,7 +113,9 @@ function TaskFacts({ task }: { task: MemberTask }) {
     <dl className="grid w-full grid-cols-2 gap-2 sm:grid-cols-3">
       <Fact label="種類">{TASK_TYPE_LABELS[task.type]}</Fact>
       <Fact label="ポイント">
-        <span className="font-num text-xl font-semibold">{formatPoints(task.rewardPoints)}</span>
+        <span className="font-num text-xl font-semibold">
+          <Points value={task.rewardPoints} />
+        </span>
       </Fact>
       <Fact label="募集">
         <Badge tone={recruitmentTone(task)}>{recruitmentLabel(task)}</Badge>
@@ -118,6 +128,33 @@ function TaskFacts({ task }: { task: MemberTask }) {
         </Fact>
       )}
     </dl>
+  );
+}
+
+/**
+ * 運営に参加を取り消されたことの知らせ。直近の参加が運営に外されたもので、外されてから 30 日以内のときだけ API が返す。
+ * 理由（運営からのコメント）は改行をそのまま見せる。取り消した運営の名前は出さない。
+ * 参加し直せる（募集中で定員に空きがある）ときは、続け方を添える
+ */
+function AdminReleaseNotice({ release, canRejoin }: { release: AdminRelease; canRejoin: boolean }) {
+  return (
+    <Notice kind="info" title="運営がこの参加を取り消しました" live={false}>
+      <div className="flex flex-col gap-2">
+        <p>
+          取り消された日:{" "}
+          <time dateTime={release.releasedAt}>{formatMonthDay(release.releasedAt)}</time>
+        </p>
+        {release.note !== null ? (
+          <div>
+            <p className="font-bold">運営からのコメント</p>
+            <p className="leading-relaxed break-all whitespace-pre-wrap">{release.note}</p>
+          </div>
+        ) : (
+          <p>理由は運営に確認してください。</p>
+        )}
+        {canRejoin && <p>続けるには、もう一度参加してください。</p>}
+      </div>
+    </Notice>
   );
 }
 
@@ -136,7 +173,7 @@ async function fetchDetail(taskId: string): Promise<Load> {
     // 401 や 500 はルートの型に出てこないので、number に広げて見る
     const status: number = res.status;
     if (!res.ok) throw responseError(status);
-    return { state: "ready", task: memberTaskSchema.parse(await res.json()) };
+    return { state: "ready", task: memberTaskDetailSchema.parse(await res.json()) };
   } catch (e) {
     console.error("タスクを読み込めませんでした", e);
     return { state: "error", reason: failureOf(e) };
@@ -163,13 +200,20 @@ function BackToTasks() {
   );
 }
 
+/** 見つからないときの見出し */
+function notFoundTitle() {
+  return (
+    <PageTitle title="タスクが見つかりません">
+      削除されたか、URL が間違っている可能性があります。
+    </PageTitle>
+  );
+}
+
 function TaskNotFound() {
   return (
     <>
       <BackToTasks />
-      <PageTitle title="タスクが見つかりません">
-        削除されたか、URL が間違っている可能性があります。
-      </PageTitle>
+      {notFoundTitle()}
     </>
   );
 }
@@ -280,6 +324,11 @@ function TaskDetail({ taskId }: { taskId: string }) {
         setResult({ kind: "unauthorized" });
         return;
       }
+      // 操作が多すぎた（レート制限）。状態は変わっていないので、読み直さない
+      if (status === 429) {
+        setResult({ kind: "error", title: failed, message: RATE_LIMITED_MESSAGE });
+        return;
+      }
       throw new Error(`API が ${status} を返しました`);
     } catch (e) {
       // 利用者には決まった文だけを見せ、詳しい原因は開発者ツールに残す
@@ -298,19 +347,31 @@ function TaskDetail({ taskId }: { taskId: string }) {
 
   const back = <BackToTasks />;
 
+  // どの表示でも、見出し（PageTitle）を戻るボタンのすぐ後ろの同じ位置に置く。
+  // 位置がそろっていると、読み込み中 → 表示・失敗 → やり直しのあいだも同じ h1 のまま中身だけが変わり、
+  // h1 にあるフォーカスが外れない（作り直されると、フォーカスが body に落ちる）
   if (load.state === "loading") {
     return (
       <>
         {back}
+        <PageTitle title="タスク" />
         <Loading />
       </>
     );
   }
-  if (load.state === "not_found") return <TaskNotFound />;
+  if (load.state === "not_found") {
+    return (
+      <>
+        {back}
+        {notFoundTitle()}
+      </>
+    );
+  }
   if (load.state === "error") {
     return (
       <>
         {back}
+        <PageTitle title="タスク" />
         <LoadError
           title="タスクを読み込めませんでした"
           reason={load.state === "error" ? load.reason : "failed"}
@@ -352,6 +413,14 @@ function TaskDetail({ taskId }: { taskId: string }) {
           <Badge tone={myStatusTone(my)}>{myStatusLabel(my)}</Badge>
         </p>
 
+        {/* 運営に外された参加の知らせ（#65）。開いたときに出ているものなので、live region にはしない */}
+        {my === null && task.adminRelease && (
+          <AdminReleaseNotice
+            release={task.adminRelease}
+            canRejoin={task.recruitmentStatus === "open"}
+          />
+        )}
+
         {my === null &&
           (task.recruitmentStatus === "open" ? (
             <Button onClick={() => run("join")} aria-disabled={busy}>
@@ -361,7 +430,8 @@ function TaskDetail({ taskId }: { taskId: string }) {
             <p>{cannotJoinMessage(task)}</p>
           ))}
 
-        {my !== null && my.status !== "completed" && (
+        {/* 判定の依頼の前（参加中）だけに出す。承認待ちでは、下の「運営の確認を待っています。」だけにする */}
+        {my?.status === "in_progress" && (
           <p>
             取り組んだ成果は Discord
             で提出してください。提出したら「判定をお願いする」を押すと、運営が確認します。

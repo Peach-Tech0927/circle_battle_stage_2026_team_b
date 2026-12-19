@@ -2,14 +2,18 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   DISCORD_CONTENT_LIMIT,
   adminReviewRequestedMessage,
+  announcementPublishedMessage,
   displayName,
   isDiscordWebhookUrl,
   memberApprovedMessage,
   notifyAdminReviewRequested,
+  notifyAnnouncementPublished,
   notifyMemberApproved,
+  notifyTaskPublished,
   postToDiscord,
   runAfterResponse,
   sanitizeForDiscord,
+  taskPublishedMessage,
 } from "../src/discord/notify";
 
 // Discord の Webhook への通知（src/discord/notify.ts）。本物の Discord には送らない。
@@ -375,5 +379,77 @@ describe("runAfterResponse", () => {
     };
     expect(() => runAfterResponse(c, Promise.reject(new Error("x")))).not.toThrow();
     await vi.waitFor(() => expect(logged.length).toBeGreaterThan(0));
+  });
+});
+
+describe("お知らせとタスクの公開の文面（#61）", () => {
+  test("お知らせは、タイトルと詳細へのリンクだけ", () => {
+    expect(
+      announcementPublishedMessage({
+        id: "n-1",
+        title: "部会のお知らせ",
+        origin: "https://example.test",
+      }),
+    ).toBe("📢 お知らせ「部会のお知らせ」が出ました\nhttps://example.test/notifications/n-1");
+  });
+
+  test("タスクの公開は、タイトル・配点とタスクへのリンクだけ", () => {
+    expect(
+      taskPublishedMessage({
+        id: "t-1",
+        title: "部室の掃除",
+        points: 30,
+        origin: "https://example.test",
+      }),
+    ).toBe(
+      "🆕 新しいタスク「部室の掃除」（30 pt）が公開されました\nhttps://example.test/tasks/t-1",
+    );
+  });
+
+  test("タイトルは無害化する（メンション・Markdown・リンク）", () => {
+    for (const message of [
+      announcementPublishedMessage({
+        id: "n",
+        title: "@everyone **x** https://evil.example",
+        origin: "https://example.test",
+      }),
+      taskPublishedMessage({
+        id: "t",
+        title: "@everyone **x** https://evil.example",
+        points: 1,
+        origin: "https://example.test",
+      }),
+    ]) {
+      const [first] = message.split("\n");
+      expect(first).not.toContain("@everyone");
+      expect(first).not.toContain("https://");
+      expect(first).not.toMatch(/(^|[^\\])\*/);
+      expect(visible(first ?? "")).toContain("@everyone **x** https://evil.example");
+    }
+  });
+
+  test("notifyAnnouncementPublished・notifyTaskPublished は、文面を Webhook に 1 回送る", async () => {
+    const { fn, calls } = fakeFetch();
+    await notifyAnnouncementPublished(
+      WEBHOOK,
+      { id: "n", title: "a", origin: "https://example.test" },
+      { fetch: fn },
+    );
+    await notifyTaskPublished(
+      WEBHOOK,
+      { id: "t", title: "b", points: 5, origin: "https://example.test" },
+      { fetch: fn },
+    );
+    expect(calls.map((call) => call.url)).toEqual([WEBHOOK, WEBHOOK]);
+    expect(calls.map((call) => JSON.parse(String(call.init.body)))).toEqual([
+      {
+        content: "📢 お知らせ「a」が出ました\nhttps://example.test/notifications/n",
+        allowed_mentions: { parse: [] },
+      },
+      {
+        content: "🆕 新しいタスク「b」（5 pt）が公開されました\nhttps://example.test/tasks/t",
+        allowed_mentions: { parse: [] },
+      },
+    ]);
   });
 });

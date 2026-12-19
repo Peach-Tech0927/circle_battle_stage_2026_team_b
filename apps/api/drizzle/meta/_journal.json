@@ -54,8 +54,36 @@
     {
       "idx": 7,
       "version": "6",
-      "when": 1797656571941,
-      "tag": "0007_encounters",
+      "when": 1797655782178,
+      "tag": "0007_tasks_closes_at_check",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1797659968811,
+      "tag": "0008_progress_released_note",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1797663014420,
+      "tag": "0009_notifications",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1797663460373,
+      "tag": "0010_progress_submit_notified_at",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1797665170210,
+      "tag": "0011_encounters",
       "breakpoints": true
     }
   ]

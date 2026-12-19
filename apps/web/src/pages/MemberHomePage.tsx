@@ -4,9 +4,9 @@ import { client, responseError } from "../api";
 import { useAuth, useMe } from "../auth";
 import { Button, ButtonLink, focusRing } from "../components/Button";
 import { Loading } from "../components/LoadState";
-import { PageTitle } from "../components/PageTitle";
+import { PageTitle, focusPageTitle } from "../components/PageTitle";
 import { WeekRankingPanel } from "../components/WeekRankingPanel";
-import { displayName, formatRank } from "../format";
+import { displayName, formatRank, pointsSpeech } from "../format";
 import { useLoad } from "../useLoad";
 import { EncounterCelebration } from "./EncounterCelebration";
 import { TimelineSection } from "./TimelineSection";
@@ -29,8 +29,21 @@ function Stat({ label, value, unit }: { label: string; value: number; unit: stri
       <dt className="text-xs font-bold text-ink-muted">{label}</dt>
       {/* 単位の「件」は Zen Maru Gothic で出るので、読み込んでいる太さ（700）にそろえる。5 桁以上は枠に収まるよう小さくする */}
       <dd className={`font-num font-bold ${value >= 10000 ? "text-xl" : "text-2xl"}`}>
-        {value}
-        <span className="ml-0.5 text-sm">{unit}</span>
+        {unit === "pt" ? (
+          // 「pt」は読み上げで「ピーティー」と読まれることがあるので、見える文字を隠し、読み上げ用の文を隣に置く
+          <>
+            <span aria-hidden="true">
+              {value}
+              <span className="ml-0.5 text-sm">{unit}</span>
+            </span>
+            <span className="sr-only">{pointsSpeech(value)}</span>
+          </>
+        ) : (
+          <>
+            {value}
+            <span className="ml-0.5 text-sm">{unit}</span>
+          </>
+        )}
       </dd>
     </div>
   );
@@ -97,7 +110,15 @@ function Greeting({ ref, refreshKey }: { ref: Ref<HTMLElement>; refreshKey: numb
         ) : (
           <div className="flex flex-wrap items-center gap-2 text-sm text-ink-muted">
             <p>あなたのポイントを読み込めませんでした。</p>
-            <Button variant="text" size="sm" onClick={summary.retry}>
+            {/* 押すと読み込み中に替わってボタンが消えるので、先にページの見出しへフォーカスを移す */}
+            <Button
+              variant="text"
+              size="sm"
+              onClick={() => {
+                focusPageTitle();
+                summary.retry();
+              }}
+            >
               もう一度読み込む
             </Button>
           </div>

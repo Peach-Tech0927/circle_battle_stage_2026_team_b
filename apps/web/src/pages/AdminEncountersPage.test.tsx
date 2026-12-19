@@ -8,6 +8,8 @@ import { callsTo, deferred, me, mockApi, publicUser, renderApp } from "../../tes
 // 読み直しは、タブを裏に回して戻す（戻ったらすぐ読む）ことで、タイマーを待たずに起こす。
 
 const admin = { ...me, isAdmin: true };
+/** 行の「取り消す」。読み上げでは、誰と誰の出会いかを括弧で添える（adminApproval.tsx の ActionButton） */
+const CANCEL_BUTTON = /^取り消す（.+ さんと .+ さんの出会い）$/;
 const ringo = publicUser("u-ringo", "りんご");
 const mikan = publicUser("u-mikan", "みかん");
 const momo = publicUser("u-momo", "もも");
@@ -114,10 +116,10 @@ test("2 人の名前（ページへのリンク）・状態・会った日時を
   expect(within(rows[0]!).getByText("2026年12月19日 18:05")).toBeTruthy();
   expect(within(rows[0]!).getByText("電波の強さ -48 dBm")).toBeTruthy();
   expect(within(rows[0]!).getByText("近くにいた時間 3 秒")).toBeTruthy();
-  expect(within(rows[0]!).getByRole("button", { name: "取り消す" })).toBeTruthy();
+  expect(within(rows[0]!).getByRole("button", { name: CANCEL_BUTTON })).toBeTruthy();
 
   expect(within(rows[1]!).getByText("付与済み")).toBeTruthy();
-  expect(within(rows[1]!).getByRole("button", { name: "取り消す" })).toBeTruthy();
+  expect(within(rows[1]!).getByRole("button", { name: CANCEL_BUTTON })).toBeTruthy();
 
   expect(within(rows[2]!).getByText("取り消し済み")).toBeTruthy();
   expect(within(rows[2]!).queryByRole("button")).toBeNull();
@@ -193,7 +195,12 @@ test("ポイントを付けるときは確認を挟み、確定したら付け�
   expect(screen.getByText("ポイントを付けました")).toBeTruthy();
   // 結果の囲みへフォーカスを移す
   await waitFor(() => expect(document.activeElement).toBe(notice.closest("[tabindex='-1']")));
-  expect(screen.queryByRole("group")).toBeNull();
+  // 確認は閉じている（結果の囲みも role="group" なので、確認の名前で探す）
+  expect(
+    screen.queryByRole("group", {
+      name: "まだポイントを付けていない出会い 2 件に、ポイントを付けますか？",
+    }),
+  ).toBeNull();
   await waitFor(() =>
     expect(callsTo(fetchMock, "/api/admin/encounters").length).toBeGreaterThan(before),
   );
@@ -230,7 +237,7 @@ test("付与済みの出会いの取り消しは、戻す点数を確認に書�
   renderApp("/admin/encounters");
 
   const [row] = await findRows();
-  const opener = within(row!).getByRole("button", { name: "取り消す" });
+  const opener = within(row!).getByRole("button", { name: CANCEL_BUTTON });
   await userEvent.click(opener);
   const confirm = within(row!).getByRole("group", {
     name: "もも さんと りんご さんの出会いを取り消しますか？",
@@ -265,7 +272,7 @@ test("未付与の出会いの取り消しは、ポイントが動かないと�
   });
   renderApp("/admin/encounters");
 
-  await userEvent.click(await screen.findByRole("button", { name: "取り消す" }));
+  await userEvent.click(await screen.findByRole("button", { name: CANCEL_BUTTON }));
   expect(
     screen.getByText(
       "まだポイントを付けていないので、ポイントは動きません。取り消しは元に戻せません。",
@@ -477,7 +484,7 @@ test("古い行の取り消しが 409（もう取り消されていた）にな�
   await waitFor(async () => expect(await findRows()).toHaveLength(2));
 
   const old = (await findRows())[1]!;
-  await userEvent.click(within(old).getByRole("button", { name: "取り消す" }));
+  await userEvent.click(within(old).getByRole("button", { name: CANCEL_BUTTON }));
   await userEvent.click(screen.getByRole("button", { name: "取り消しを確定する" }));
   const message = await screen.findByText(
     "この出会いはすでに取り消されています。最新の一覧を読み込み直しました。",
@@ -512,7 +519,7 @@ test("取り消しの結果の文は、確認を開いた時点ではなく、�
   renderApp("/admin/encounters");
   await findRows();
 
-  await userEvent.click(screen.getByRole("button", { name: "取り消す" }));
+  await userEvent.click(screen.getByRole("button", { name: CANCEL_BUTTON }));
   expect(
     screen.getByText(
       "まだポイントを付けていないので、ポイントは動きません。取り消しは元に戻せません。",
@@ -536,7 +543,7 @@ test("確認の文は、開いているあいだに読み直しで状態が変�
   const [, row] = await findRows();
 
   // 取り消しの確認: 未付与 → 付与済みになったら、戻す点数を書く
-  const opener = within(row!).getByRole("button", { name: "取り消す" });
+  const opener = within(row!).getByRole("button", { name: CANCEL_BUTTON });
   await userEvent.click(opener);
   expect(
     within(row!).getByText(
@@ -621,7 +628,7 @@ test("穴を作らないための置き換えでも、取り消しの確認を�
   mockApi(serve(list));
   renderApp("/admin/encounters");
   const [row] = await findRows();
-  const opener = within(row!).getByRole("button", { name: "取り消す" });
+  const opener = within(row!).getByRole("button", { name: CANCEL_BUTTON });
   await userEvent.click(opener);
 
   list.current = page([encounter("e9", { metAt: "2026-12-19T10:00:00.000Z" })], {

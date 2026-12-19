@@ -35,6 +35,18 @@ export function formatDateTime(iso: string): string {
   return `${p.year}年${p.month}月${p.day}日 ${p.hour}:${p.minute}`;
 }
 
+const monthDayFormat = new Intl.DateTimeFormat("ja-JP", {
+  timeZone: "Asia/Tokyo",
+  month: "numeric",
+  day: "numeric",
+});
+
+/** ISO 8601 の日時を「12月19日」の形にする（日本時間）。運営に参加を取り消された日に使う */
+export function formatMonthDay(iso: string): string {
+  const p = partsOf(monthDayFormat, new Date(iso));
+  return `${p.month}月${p.day}日`;
+}
+
 /** 日付を「12月14日（月）」の形にする（日本時間） */
 function formatDay(date: Date): string {
   const p = partsOf(dayFormat, date);
@@ -60,9 +72,20 @@ export function formatSignedPoints(points: number): string {
   return `${points > 0 ? "+" : ""}${points}pt`;
 }
 
-/** 順位を「3位」の形にする。合計が 0 以下で順位がない（null）ときは「—」 */
+/**
+ * ポイントを読み上げ用の文にする（「120ポイント」「マイナス10ポイント」、signed なら「プラス10ポイント」）。
+ * 「pt」「-」「+」は、読み上げソフトによって「ピーティー」「ハイフン」と読まれたり、読まれなかったりするため、
+ * 見える文字（formatPoints・formatSignedPoints）は隠し、代わりにこの文を読ませる（components/Points.tsx）
+ */
+export function pointsSpeech(points: number, signed = false): string {
+  if (points < 0) return `マイナス${-points}ポイント`;
+  if (signed && points > 0) return `プラス${points}ポイント`;
+  return `${points}ポイント`;
+}
+
+/** 順位を「3位」の形にする。合計が 0 以下で順位がない（null）ときは「なし」（記号の「—」は読み上げで読まれないことがあるため） */
 export function formatRank(rank: number | null): string {
-  return rank === null ? "—" : `${rank}位`;
+  return rank === null ? "なし" : `${rank}位`;
 }
 
 /**

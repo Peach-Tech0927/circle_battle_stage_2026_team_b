@@ -1,5 +1,5 @@
 import { sanitizeProfileName } from "@app/shared";
-// Discord の Webhook への通知（#28 の 7 節）。
+// Discord の Webhook への通知（#28 の 7 節。#61 でお知らせの作成とタスクの公開を足した）。
 // 通知は抜けることがある補助の機能として扱う。送りっぱなしで再送せず、失敗しても例外を外に出さない。
 // Webhook の URL はそれ自体が秘密（知っていれば誰でも投稿できる）なので、ログにも例外にも出さない。
 
@@ -109,6 +109,36 @@ export function adminReviewRequestedMessage({ name, taskTitle, origin }: AdminNo
   );
 }
 
+export type AnnouncementNotice = {
+  /** お知らせの ID（詳細のリンクに使う） */
+  id: string;
+  title: string;
+  /** リクエストを受けたサイト自身の origin（例: `new URL(c.req.url).origin`） */
+  origin: string;
+};
+
+/** お知らせの作成の文面（#61）。タイトルと詳細へのリンクだけで、本文は流さない */
+export function announcementPublishedMessage({ id, title, origin }: AnnouncementNotice): string {
+  return clampContent(
+    `📢 お知らせ「${sanitizeForDiscord(title, TITLE_LIMIT)}」が出ました\n${origin}/notifications/${encodeURIComponent(id)}`,
+  );
+}
+
+export type TaskPublishedNotice = {
+  /** タスクの ID（詳細のリンクに使う） */
+  id: string;
+  title: string;
+  points: number;
+  origin: string;
+};
+
+/** open でのタスクの作成の文面（#61）。タイトル・配点とタスクへのリンクだけで、説明は流さない */
+export function taskPublishedMessage({ id, title, points, origin }: TaskPublishedNotice): string {
+  return clampContent(
+    `🆕 新しいタスク「${sanitizeForDiscord(title, TITLE_LIMIT)}」（${points} pt）が公開されました\n${origin}/tasks/${encodeURIComponent(id)}`,
+  );
+}
+
 /** Webhook のパス。`/api/webhooks/<数字の ID>/<トークン>` だけを受け付け、余計なパスが続くものは断る */
 const WEBHOOK_PATH = /^\/api\/webhooks\/\d+\/[A-Za-z0-9_-]+$/;
 
@@ -198,6 +228,24 @@ export async function notifyAdminReviewRequested(
   options?: SendOptions,
 ): Promise<boolean> {
   return postToDiscord(webhookUrl, adminReviewRequestedMessage(notice), options);
+}
+
+/** 運営がお知らせを作ったことを、メンバー向けのチャンネルに送る（#61） */
+export async function notifyAnnouncementPublished(
+  webhookUrl: string | undefined,
+  notice: AnnouncementNotice,
+  options?: SendOptions,
+): Promise<boolean> {
+  return postToDiscord(webhookUrl, announcementPublishedMessage(notice), options);
+}
+
+/** 運営がタスクを open で作ったことを、メンバー向けのチャンネルに送る（#61） */
+export async function notifyTaskPublished(
+  webhookUrl: string | undefined,
+  notice: TaskPublishedNotice,
+  options?: SendOptions,
+): Promise<boolean> {
+  return postToDiscord(webhookUrl, taskPublishedMessage(notice), options);
 }
 
 /**

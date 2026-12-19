@@ -1,16 +1,14 @@
-import {
-  closesAtPastIssues,
-  createTaskSchema,
-  growthLimitIssues,
-  updateTaskSchema,
-} from "@app/shared";
+import { closesAtPastIssues, createTaskSchema, updateTaskSchema } from "@app/shared";
 import { and, eq, notExists } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { Hono } from "hono";
 import { pointEntries, progress, tasks } from "../db/schema";
 import { jsonBodyLimit } from "../body-limit";
-import { jsonInput } from "../json-input";
+import { notifyTaskPublished, runAfterResponse } from "../discord/notify";
 import type { AppEnv } from "../env";
+import { jsonInput } from "../json-input";
+import { taskPublishedStatements } from "../notifications/statements";
+import { editTask } from "./task-edit";
 
 /**
  * 外部キー違反のエラーかどうか。D1 のエラーは drizzle に包まれて cause に入ることがあるので、cause もたどる
@@ -54,7 +52,32 @@ export const adminTaskRoutes = new Hono<AppEnv>()
     };
 
     try {
-      await db.insert(tasks).values(task);
+      const insertTask = db.insert(tasks).values(task);
+      if (task.status === "open") {
+        // open で作ったときだけ、全員向けの「新しいタスクの公開」の通知を同じ batch で作る（#61）。
+        // closed で作ったタスクと、あとから open に変えたタスクでは作らない
+        await db.batch([
+          insertTask,
+          ...taskPublishedStatements(db, {
+            notificationId: crypto.randomUUID(),
+            task,
+            adminId: user.id,
+            now,
+          }),
+        ]);
+        // メンバー向けの Discord 通知。応答を返したあとに送り、失敗しても作成は取り消さない
+        runAfterResponse(
+          c,
+          notifyTaskPublished(c.env.DISCORD_MEMBER_WEBHOOK_URL, {
+            id: task.id,
+            title: task.title,
+            points: task.rewardPoints,
+            origin: new URL(c.req.url).origin,
+          }),
+        );
+      } else {
+        await insertTask;
+      }
     } catch (error) {
       console.error("タスクの作成に失敗しました", error);
       return c.json(
@@ -69,46 +92,26 @@ export const adminTaskRoutes = new Hono<AppEnv>()
     return c.json(task, 201);
   })
 
-  // タスクの編集
+  // タスクの編集（部分更新）。送った項目だけを変える
   .patch("/:taskId", jsonBodyLimit, jsonInput(updateTaskSchema), async (c) => {
     const input = c.req.valid("json");
     const taskId = c.req.param("taskId");
     const db = drizzle(c.env.DB);
 
     try {
-      // 成長タスクに定員・締め切りを入れられないかは、DB に保存された種類で決まる。
-      // 種類はどの API からも変えられないので、先に読んでから更新しても、そのあいだに種類が変わることはない
-      // （DB の CHECK に当たって 500 になる前に、どの項目が悪いかを 400 で返す）
-      const [current] = await db
-        .select({ type: tasks.type })
-        .from(tasks)
-        .where(eq(tasks.id, taskId))
-        .limit(1);
-      if (!current) {
-        return c.json({ ok: false, error: "not_found" }, 404);
+      const result = await editTask(db, taskId, input, new Date());
+      if (result.ok) {
+        return c.json(result.task, 200);
       }
-      if (current.type === "growth") {
-        const issues = growthLimitIssues(input);
-        if (issues.length > 0) {
-          return c.json({ ok: false, error: "invalid_input", issues }, 400);
-        }
+      switch (result.error) {
+        case "not_found":
+          return c.json({ ok: false, error: "not_found" }, 404);
+        case "invalid_input":
+          return c.json({ ok: false, error: "invalid_input", issues: result.issues }, 400);
+        case "edit_conflict":
+          // 読んでから書くまでのあいだに別の編集が入った。何も変えていないので、やり直せば通ることがある
+          return c.json({ ok: false, error: "edit_conflict" }, 409);
       }
-
-      const [updatedTask] = await db
-        .update(tasks)
-        .set({
-          ...input,
-          updatedAt: new Date().toISOString(),
-        })
-        .where(eq(tasks.id, taskId))
-        .returning();
-
-      // 読んだあとに削除された場合
-      if (!updatedTask) {
-        return c.json({ ok: false, error: "not_found" }, 404);
-      }
-
-      return c.json(updatedTask, 200);
     } catch (error) {
       console.error("タスクの編集に失敗しました", error);
       return c.json(

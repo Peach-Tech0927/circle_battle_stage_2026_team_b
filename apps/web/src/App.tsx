@@ -1,10 +1,12 @@
 import { loginPagePath } from "@app/shared";
+import { useEffect, useRef } from "react";
 import { Navigate, Outlet, Route, Routes, useLocation } from "react-router";
 import { useAuth } from "./auth";
 import { Button } from "./components/Button";
 import { Layout } from "./components/Layout";
 import { Loading } from "./components/LoadState";
 import { Notice } from "./components/Notice";
+import { PageTitle, focusPageTitle } from "./components/PageTitle";
 import { AdminDevicesPage } from "./pages/AdminDevicesPage";
 import { AdminEncountersPage } from "./pages/AdminEncountersPage";
 import { AdminHomePage } from "./pages/AdminHomePage";
@@ -12,6 +14,7 @@ import { AdminMembersPage } from "./pages/AdminMembersPage";
 import { AdminParticipantsPage } from "./pages/AdminParticipantsPage";
 import { AdminSubmissionsPage } from "./pages/AdminSubmissionsPage";
 import { AdminTaskNewPage } from "./pages/AdminTaskNewPage";
+import { AdminTasksPage } from "./pages/AdminTasksPage";
 import { LoginPage } from "./pages/LoginPage";
 import { MePage } from "./pages/MePage";
 import { MemberHomePage } from "./pages/MemberHomePage";
@@ -28,13 +31,32 @@ import { TasksPage } from "./pages/TasksPage";
 //   /admin/*  … 運営の人（運営画面）
 // ここでの出し分けは見た目の整理で、本当の権限チェックは API 側（/api/admin/*）で行っている。
 
-/** ログイン状態の確認が終わるまで待つ。確認に失敗したら、未ログイン扱いにせず、やり直しを出す */
+/**
+ * ログイン状態の確認が終わるまで待つ。確認に失敗したら、未ログイン扱いにせず、やり直しを出す。
+ * 確かめ直す（「もう一度確認する」「ログインし直す」）あいだはページごと読み込み中に替わり、押したボタンも h1 も消える。
+ * そこで確かめ直しが終わったときに、フォーカスが body に落ちていれば、出てきたページの h1 へ移す。
+ * 最初にページを開いたときと、利用者がほかの場所へ移っていたときは動かさない
+ */
 function WaitForAuth() {
   const { status, reload } = useAuth();
+  /** 最初の確認が終わったか */
+  const checkedOnce = useRef(false);
+  useEffect(() => {
+    if (status.state === "loading") return;
+    if (!checkedOnce.current) {
+      checkedOnce.current = true;
+      return;
+    }
+    // 子のページの PageTitle は、この effect より先にマウントを終えている
+    const active = document.activeElement;
+    if (active === null || active === document.body) focusPageTitle();
+  }, [status.state]);
   if (status.state === "loading") return <Loading />;
   if (status.state === "error") {
     return (
       <>
+        {/* 見た目は下の Notice の見出しと重なるので、h1 は読み上げとタブの名前にだけ使う */}
+        <PageTitle title="ログインを確認できませんでした" hidden />
         <Notice kind="error" title="ログイン状態を確認できませんでした">
           通信の状態か、サーバーに問題がある可能性があります。少し待ってから、もう一度お試しください。
         </Notice>
@@ -89,6 +111,7 @@ export function App() {
             {/* 運営用のページは、必ずこの中に足す（中に入れたものは、すべて運営チェックを通る） */}
             <Route path="/admin" element={<RequireAdmin />}>
               <Route index element={<AdminHomePage />} />
+              <Route path="tasks" element={<AdminTasksPage />} />
               <Route path="tasks/new" element={<AdminTaskNewPage />} />
               <Route path="submissions" element={<AdminSubmissionsPage />} />
               <Route path="tasks/:taskId/participants" element={<AdminParticipantsPage />} />

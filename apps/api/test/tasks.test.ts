@@ -45,7 +45,7 @@ describe("GET /api/tasks（一覧）", () => {
     // 同じファイルのほかのテストで作ったタスクも入るので、件数ではなく「含まれる」で確かめる
     // 一覧には参加人数などの項目が足されるので、作成時の項目が含まれるかで確かめる
     const list = (await res.json()) as MemberTaskList;
-    expect(list).toContainEqual(expect.objectContaining(memberFieldsOf(task)));
+    expect(list.items).toContainEqual(expect.objectContaining(memberFieldsOf(task)));
   });
 });
 
@@ -78,7 +78,7 @@ describe("種類（type）", () => {
     const { cookie } = await loginAsMember();
 
     const list = (await (await send("GET", "/api/tasks", cookie)).json()) as MemberTaskList;
-    expect(list.find((t) => t.id === task.id)?.type).toBe("growth");
+    expect(list.items.find((t) => t.id === task.id)?.type).toBe("growth");
 
     const detail = (await (
       await send("GET", `/api/tasks/${task.id}`, cookie)

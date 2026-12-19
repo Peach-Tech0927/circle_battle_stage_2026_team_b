@@ -607,7 +607,7 @@
       <h2 id="db">DB</h2>
       <p>
         表を 2 つ足し、<code>point_entries</code> を 1 か所変えます。マイグレーションは
-        <code>0007</code> です。
+        <code>0011</code> です。
       </p>
       <p>
         下の表で「空でもよい」と書いていない列は、すべて
@@ -955,7 +955,9 @@
           <code>PRAGMA foreign_keys = OFF</code> が効かないので、<code>0004_point_entries.sql</code>
           と同じく <code>PRAGMA defer_foreign_keys = on</code> を使います。ただし
           <code>0004</code>
-          は台帳を新しく作っただけで、行の入った台帳を入れ替えた前例はありません。この表は自分自身を参照する列（<code>reverses_entry_id</code>）を持つので、次の順にします。
+          は台帳を新しく作っただけです。行の入った台帳を入れ替えた前例は
+          <code>0007_tasks_closes_at_check.sql</code>（tasks・progress・point_entries
+          の作り直し）で、同じ書き方にします。この表は自分自身を参照する列（<code>reverses_entry_id</code>）を持つので、次の順にします。
         </p>
         <ol class="flow">
           <li>
@@ -1797,7 +1799,7 @@
       <ul>
         <li>
           マイグレーション: 付与・取り消し・運営の修正の行が入ったローカルの D1 に
-          <code>0007</code>
+          <code>0011</code>
           を流す。最後まで成功すること、台帳の全部の行の全部の列が前と同じであること、取り消しの行の参照先が残っていること、索引が全部あること、<code
             >PRAGMA foreign_key_check</code
           >

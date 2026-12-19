@@ -1,5 +1,6 @@
 import { APP_NAME, loginStartPath, safeNextPath } from "@app/shared";
 import { Navigate, useSearchParams } from "react-router";
+import { RATE_LIMITED_MESSAGE } from "../api";
 import { useAuth } from "../auth";
 import { ButtonAnchor } from "../components/Button";
 import { Notice } from "../components/Notice";
@@ -20,6 +21,8 @@ const LOGIN_ERRORS: Record<string, string> = {
   github_failed: `GitHub からユーザー情報を取得できませんでした。${RETRY_LATER}`,
   server_error: `ログインの処理に失敗しました。${RETRY_LATER}`,
   disabled: "このアカウントは無効になっています。運営に連絡してください。",
+  // ログインの開始・戻りを短いあいだに繰り返した（API のレート制限）。操作の結果の文（RATE_LIMITED_MESSAGE）とそろえる
+  rate_limited: RATE_LIMITED_MESSAGE,
 };
 
 function loginErrorMessage(code: string): string {

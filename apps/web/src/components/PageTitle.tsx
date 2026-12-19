@@ -7,6 +7,20 @@ let lastPathname: string | null = null;
 /** 移動してきて見出しにフォーカスを移したページのパス */
 let focusedPathname: string | null = null;
 
+/** いま画面に出ている見出し（h1）。PageTitle が出たら入れ、外れたら（自分のままなら）消す */
+let currentHeading: HTMLHeadingElement | null = null;
+
+/**
+ * いまのページの見出し（h1）へフォーカスを移す。見出しがなければ何もしない。
+ * 「もう一度読み込む」のように、押したボタンが読み込み中の表示に替わって消える操作の前に呼ぶ
+ * （そのままではフォーカスが body に落ちるため）。読み込み中と結果のあいだも同じ h1 が残る画面で使う。
+ * ページを移ったときの決まり（lastPathname・focusedPathname）には触らない。
+ * 画面は動かさない（preventScroll）。ページの下のほうの一覧をやり直したときに、表示が先頭へ飛ばないようにするため
+ */
+export function focusPageTitle() {
+  currentHeading?.focus({ preventScroll: true });
+}
+
 /** テスト用。アプリを開き直した状態（直前のページがない状態）に戻す */
 export function resetPageTitleForTest() {
   lastPathname = null;
@@ -38,6 +52,15 @@ export function PageTitle({
   useEffect(() => {
     document.title = `${title} | ${APP_NAME}`;
   }, [title]);
+
+  useEffect(() => {
+    const el = heading.current;
+    currentHeading = el;
+    return () => {
+      // 次のページの見出しが先に入っていたら、消さない
+      if (currentHeading === el) currentHeading = null;
+    };
+  }, [hidden]);
 
   useEffect(() => {
     // アプリを開いた直後と、同じページのままのときは、フォーカスを動かさない

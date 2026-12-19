@@ -8,7 +8,7 @@ import {
   useMemo,
   useState,
 } from "react";
-import { client } from "./api";
+import { client, responseError } from "./api";
 
 /**
  * ログイン状態。
@@ -34,6 +34,11 @@ type AuthState = {
   reload: () => void;
   /** ログアウトする。失敗したら例外を投げ、ログイン状態は変えない */
   logout: () => Promise<void>;
+  /**
+   * すべての端末からログアウトする（この端末も）。成功したらログアウトしたときと同じ状態にする。
+   * 失敗したら例外を投げ（401 は UnauthorizedError）、ログイン状態は変えない
+   */
+  logoutAll: () => Promise<void>;
 };
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -71,8 +76,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     const res = await client.api.auth.logout.$post();
-    // 失敗したのに「ログアウトした」ように見せない
-    if (!res.ok) throw new Error(`API が ${res.status} を返しました`);
+    // 失敗したのに「ログアウトした」ように見せない（429 は RateLimitedError にして、画面で少し待つよう案内する）
+    if (!res.ok) throw responseError(res.status);
+    setStatus({ state: "ready", me: null, loggedOut: true });
+  }, []);
+
+  const logoutAll = useCallback(async () => {
+    const res = await client.api.auth["logout-all"].$post();
+    if (!res.ok) throw responseError(res.status);
     setStatus({ state: "ready", me: null, loggedOut: true });
   }, []);
 
@@ -83,8 +94,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loggedOut: status.state === "ready" && status.loggedOut === true,
       reload,
       logout,
+      logoutAll,
     }),
-    [status, reload, logout],
+    [status, reload, logout, logoutAll],
   );
   return <AuthContext value={value}>{children}</AuthContext>;
 }

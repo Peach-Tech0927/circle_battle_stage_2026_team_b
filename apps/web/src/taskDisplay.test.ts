@@ -3,10 +3,25 @@ import { myProgress } from "../test/tasks";
 import {
   closesAtLabel,
   conflictMessage,
+  isSubdued,
   myStatusLabel,
   participantLabel,
   recruitmentLabel,
 } from "./taskDisplay";
+
+test("isSubdued: 募集していなくても、自分が参加中・承認待ちのタスクは控えめにしない", () => {
+  expect(isSubdued({ recruitmentStatus: "open", myProgress: null })).toBe(false);
+  expect(isSubdued({ recruitmentStatus: "closed", myProgress: null })).toBe(true);
+  expect(isSubdued({ recruitmentStatus: "closed", myProgress: myProgress("completed") })).toBe(
+    true,
+  );
+  expect(isSubdued({ recruitmentStatus: "closed", myProgress: myProgress("in_progress") })).toBe(
+    false,
+  );
+  expect(isSubdued({ recruitmentStatus: "closed", myProgress: myProgress("submitted") })).toBe(
+    false,
+  );
+});
 
 test("closesAtLabel は締め切りを日本時間で出し、なければ「なし」", () => {
   expect(closesAtLabel({ closesAt: "2026-12-31T15:30:00.000Z" })).toBe("2027年1月1日 00:30");

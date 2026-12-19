@@ -1,47 +1,25 @@
 import {
   ENCOUNTER_POINTS,
-  type PublicUser,
+  RELEASED_NOTE_MAX,
   adminApproveResponseSchema,
   adminEncounterCancelResponseSchema,
   adminEncounterGrantResponseSchema,
+  adminRejectBodySchema,
 } from "@app/shared";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { client, failureOf, type LoadFailure } from "../api";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { client, failureOf, type LoadFailure, RATE_LIMITED_MESSAGE } from "../api";
 import type { ActionResultValue } from "../components/ActionResult";
-import { Avatar } from "../components/Avatar";
 import { Button } from "../components/Button";
 import { ConfirmAction } from "../components/ConfirmAction";
-import { displayName } from "../format";
+import { borderFor, inputClass } from "../components/formStyles";
+import { RemainingCount } from "../components/RemainingCount";
+import { formatPoints, formatSignedPoints } from "../format";
 
 // 運営画面（承認画面 AdminSubmissionsPage、参加者の画面 AdminParticipantsPage、メンバーの画面 AdminMembersPage、
 // デバイスの画面 AdminDevicesPage、出会いの画面 AdminEncountersPage）で共通の道具。
 // 承認・非承認・取り消し・メンバーの無効化と解除・デバイスの無効化と有効化・出会いの付与と取り消しの呼び出しと結果の文、
-// 読み直しの世代管理、日時とメンバーの表示をまとめる。
-// 結果の表示（ActionResult）と確認（ConfirmAction）は、メンバーの画面と共通の部品を使う。
-
-const jstFormat = new Intl.DateTimeFormat("ja-JP", {
-  timeZone: "Asia/Tokyo",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-});
-
-/** ISO 8601（UTC）を日本時間で出す。端末のタイムゾーンには左右されない */
-export function formatJst(iso: string): string {
-  return jstFormat.format(new Date(iso));
-}
-
-/** メンバーのアイコンと名前 */
-export function UserBadge({ user }: { user: PublicUser }) {
-  return (
-    <span className="flex min-w-0 items-center gap-2">
-      <Avatar url={user.avatarUrl} name={displayName(user)} />
-      <span className="min-w-0 font-bold break-all">{displayName(user)}</span>
-    </span>
-  );
-}
+// 読み直しの世代管理をまとめる。
+// 結果の表示（ActionResult）と確認（ConfirmAction）、日時とポイントの書き方（format.ts）、名前（UserLink）は、メンバーの画面と共通のものを使う。
 
 /**
  * 一覧を読み、reload で読み直す。読み直しのたびに前の読み込みの結果を捨てる（effect の後片付けで ignore を立てる）。
@@ -72,7 +50,12 @@ export function useLatestLoad<T>(fetcher: () => Promise<T>) {
     };
   }, [fetcher, reloadCount]);
 
-  const reload = useCallback(() => setReloadCount((n) => n + 1), []);
+  // 失敗の表示からやり直すときは「読み込み中」に戻す（失敗のままだと、押しても何も変わらないように見える）。
+  // 一覧が出ているあいだの読み直し（操作のあと）は、今までどおり一覧を残す
+  const reload = useCallback(() => {
+    setState((current) => (current.status === "error" ? { status: "loading" } : current));
+    setReloadCount((n) => n + 1);
+  }, []);
 
   return { state, setState, reload };
 }
@@ -92,7 +75,9 @@ export type ActionKind =
  * 操作の対象。label は結果の文に使う（例: 「◯◯ さんの『タスク名』」、メンバーの無効化・解除では「◯◯ さん」、
  * デバイスでは「『名前』」、出会いでは「◯◯ さんと △△ さんの出会い」）。
  * points は、出会いの取り消しでは「付与済みなら 1 人あたりに戻す点数」（未付与なら省く）。
- * count は、出会いの付与では確認のときは未付与の件数、結果のときは付けた件数
+ * count は、出会いの付与では確認のときは未付与の件数、結果のときは付けた件数。
+ * wording が "remove" のときは、非承認（reject）を「参加から外す」という言葉で出す。
+ * 判定の依頼が来ていない参加中の人に「非承認」と言うと、何を判定したのか分かりにくいため。呼ぶ API は非承認と同じ
  */
 export type ActionTarget = {
   kind: ActionKind;
@@ -100,10 +85,14 @@ export type ActionTarget = {
   label: string;
   points?: number;
   count?: number;
+  wording?: "remove";
 };
 
 /** 出会いの付与は 1 件ずつの操作ではないので、行の ID の代わりにこの値を使う（確認を出す場所を見分けるため） */
 export const GRANT_ENCOUNTERS_ID = "grant-encounters";
+
+/** 参加から外す（参加中の人への非承認）か */
+const isRemove = (target: ActionTarget) => target.kind === "reject" && target.wording === "remove";
 
 const successTitles: Record<ActionKind, string> = {
   approve: "承認しました",
@@ -118,6 +107,7 @@ const successTitles: Record<ActionKind, string> = {
 };
 
 function successTitle(target: ActionTarget): string {
+  if (isRemove(target)) return "参加から外しました";
   // 別の運営が先に押していたなどで、付けるものがなかった
   if (target.kind === "grantEncounters" && target.count === 0) {
     return "付与する出会いはありませんでした";
@@ -126,6 +116,7 @@ function successTitle(target: ActionTarget): string {
 }
 
 function successMessage(target: ActionTarget): string | undefined {
+  if (isRemove(target)) return `${target.label}を参加から外しました。`;
   if (target.kind === "disableDevice") {
     return `${target.label}を無効にしました。このデバイスからの記録は入らず、相手のデバイスとしても数えません。`;
   }
@@ -141,7 +132,7 @@ function successMessage(target: ActionTarget): string | undefined {
     return `${count} 件の出会いに、${count * 2} 人分のポイントを付けました。`;
   }
   if (target.kind === "approve") {
-    const points = target.points === undefined ? "" : `（+${target.points} ポイント）`;
+    const points = target.points === undefined ? "" : `（${formatSignedPoints(target.points)}）`;
     return `${target.label}を承認しました${points}。`;
   }
   if (target.kind === "reject") return `${target.label}を非承認にしました。`;
@@ -165,6 +156,10 @@ const failureTitles: Record<ActionKind, string> = {
   grantEncounters: "ポイントを付けられませんでした",
 };
 
+function failureTitle(target: ActionTarget): string {
+  return isRemove(target) ? "参加から外せませんでした" : failureTitles[target.kind];
+}
+
 /** API が返した error を、利用者に伝える文にする */
 function failureMessage(status: number, error: string | undefined): string {
   switch (error) {
@@ -186,18 +181,26 @@ function failureMessage(status: number, error: string | undefined): string {
       return "ほかの運営が先に有効に戻しています。最新の一覧を読み込み直しました。";
     case "already_cancelled":
       return "この出会いはすでに取り消されています。最新の一覧を読み込み直しました。";
+    case "invalid_input":
+      // 非承認の理由は送る前に同じスキーマで確かめているので、ふつうは出ない
+      return "メンバーに伝える理由を受け付けられませんでした。理由を見直して、もう一度お試しください。";
   }
+  if (status === 429) return RATE_LIMITED_MESSAGE;
   if (status === 404) return "対象が見つかりませんでした。最新の一覧を読み込み直しました。";
   if (status === 403) return "この操作は運営のみ利用できます。";
   return "処理に失敗しました。もう一度お試しください。";
 }
 
-function callApi(kind: ActionKind, id: string) {
+/** 操作の API を呼ぶ。reason は非承認でメンバーに伝える理由（整えたあとの値。なければ null） */
+function callApi(kind: ActionKind, id: string, reason: string | null) {
   switch (kind) {
     case "approve":
       return client.api.admin.progress[":progressId"].approve.$post({ param: { progressId: id } });
     case "reject":
-      return client.api.admin.progress[":progressId"].reject.$post({ param: { progressId: id } });
+      return client.api.admin.progress[":progressId"].reject.$post({
+        param: { progressId: id },
+        json: { reason },
+      });
     case "reverse":
       return client.api.admin["point-entries"][":entryId"].reverse.$post({
         param: { entryId: id },
@@ -221,7 +224,9 @@ function callApi(kind: ActionKind, id: string) {
 
 /**
  * 確認を挟む操作の、問いかけ・補足・確定ボタンの文。
- * 承認・メンバーの解除・デバイスを有効に戻す は、あとで取り消せるので確認しない
+ * 承認・メンバーの解除・デバイスを有効に戻す は、あとで取り消せるので確認しない。
+ * メンバーの無効化・非承認・承認の取り消しの 3 つは、運営の画面からは元に戻せないか、戻しても元どおりにならないので、
+ * 確定ボタンを赤くする（danger）。補足には、元に戻せるかどうかを書く
  */
 function confirmTexts(target: ActionTarget) {
   if (target.kind === "disableDevice") {
@@ -255,21 +260,30 @@ function confirmTexts(target: ActionTarget) {
       detail:
         "ログイン中のセッションは切れ、参加中・承認待ちのタスクから外れます。獲得済みのポイントは残ります。有効に戻しても、外れたタスクは戻りません。",
       confirmLabel: "無効化を確定する",
+      danger: true,
     };
   }
   if (target.kind === "reject") {
+    const remove = isRemove(target);
     return {
-      question: `${target.label}を非承認にしますか？`,
-      detail: "参加が取り消されます。",
-      confirmLabel: "非承認を確定する",
+      question: remove
+        ? `${target.label}を参加から外しますか？`
+        : `${target.label}を非承認にしますか？`,
+      // 非承認の進捗は外れ（released）になり、運営の API では戻せない。メンバーは募集中なら参加し直せる
+      detail:
+        "参加が取り消されます。運営からは元に戻せません。続けるには、メンバーが参加し直す必要があります。",
+      confirmLabel: remove ? "参加から外す" : "非承認を確定する",
+      danger: true,
     };
   }
   if (target.kind === "reverse") {
-    const points = target.points === undefined ? "" : `${target.points} ポイントを差し引き、`;
+    const points = target.points === undefined ? "" : `${formatPoints(target.points)} を差し引き、`;
     return {
       question: `${target.label}の承認を取り消しますか？`,
-      detail: `${points}承認待ちに戻します。`,
+      // 取り消すと承認待ちに戻るので、もう一度承認できる（そのときの配点で付け直す）
+      detail: `${points}承認待ちに戻します。もう一度承認すれば、ポイントを付け直せます。`,
       confirmLabel: "取り消しを確定する",
+      danger: true,
     };
   }
   return null;
@@ -293,13 +307,13 @@ export function useAdminAction(
   // 同じ描画のうちに 2 回押されても止められるよう、state ではなく ref で見る
   const pending = useRef(false);
 
-  async function send(target: ActionTarget) {
+  async function send(target: ActionTarget, reason: string | null = null) {
     if (pending.current) return;
     pending.current = true;
     setBusy(true);
     setResult(null);
     try {
-      const res = await callApi(target.kind, target.id);
+      const res = await callApi(target.kind, target.id, reason);
       if (res.ok) {
         const body: unknown = await res.json().catch(() => null);
         // 承認で付いた点数は、一覧を読んだ時点ではなく承認した時点の配点なので、応答の値を出す。
@@ -336,7 +350,7 @@ export function useAdminAction(
       }
       setResult({
         kind: "error",
-        title: failureTitles[target.kind],
+        title: failureTitle(target),
         message: failureMessage(status, error),
       });
       if (status === 409 || status === 404) onDone(target, false);
@@ -344,7 +358,7 @@ export function useAdminAction(
       console.error("運営の操作に失敗しました", e);
       setResult({
         kind: "error",
-        title: failureTitles[target.kind],
+        title: failureTitle(target),
         message: failureMessage(0, undefined),
       });
     } finally {
@@ -366,10 +380,13 @@ export function useAdminAction(
     setConfirming({ target, opener });
   }
 
-  /** 確認で「確定する」が押されたとき。応答が返るまで確認は開いたままにし、「送信中…」を出す */
-  function confirm() {
+  /**
+   * 確認で「確定する」が押されたとき。応答が返るまで確認は開いたままにし、「送信中…」を出す。
+   * reason は非承認でメンバーに伝える理由（RejectConfirm が確かめて整えた値。なければ null）
+   */
+  function confirm(reason: string | null = null) {
     if (!confirming || pending.current) return;
-    void send(confirming.target);
+    void send(confirming.target, reason);
   }
 
   /** 確認で「やめる」（か Esc）が押されたとき。開いたボタンへのフォーカスの戻しは ConfirmAction が行う */
@@ -402,7 +419,10 @@ export type RowActions = Pick<
   "busy" | "locked" | "confirming" | "confirmingOpener" | "request" | "confirm" | "cancel"
 >;
 
-/** 行の中の操作ボタン 1 つ。押したボタンを控えて、確認をやめたときにフォーカスを戻せるようにする */
+/**
+ * 行の中の操作ボタン 1 つ。押したボタンを控えて、確認をやめたときにフォーカスを戻せるようにする。
+ * 同じ名前のボタンが行の数だけ並ぶので、読み上げでは誰の何への操作かを添える（「承認する（◯◯ さんの『タスク名』）」）
+ */
 export function ActionButton({
   target,
   actions,
@@ -422,6 +442,7 @@ export function ActionButton({
       onClick={(e) => actions.request(target, e.currentTarget)}
     >
       {children}
+      <span className="sr-only">（{target.label}）</span>
     </Button>
   );
 }
@@ -446,15 +467,95 @@ export function RowConfirm({
     current !== undefined && current.kind === confirming.kind && current.id === confirming.id;
   const texts = confirmTexts(sameTarget ? current : confirming);
   if (!texts) return null;
+  // 非承認（参加から外すも）は、メンバーに伝える理由を書ける。確認を閉じると部品ごと消えるので、書きかけも消える
+  if (confirming.kind === "reject") return <RejectConfirm texts={texts} actions={actions} />;
   return (
     <ConfirmAction
       question={texts.question}
       detail={<p>{texts.detail}</p>}
       confirmLabel={texts.confirmLabel}
+      danger={texts.danger}
       opener={actions.confirmingOpener}
       busy={actions.busy}
-      onConfirm={actions.confirm}
+      onConfirm={() => actions.confirm()}
       onCancel={actions.cancel}
     />
+  );
+}
+
+/**
+ * 非承認・「参加から外す」の確認。確認の中に、メンバーに伝える理由（任意）の入力欄を置く（#65）。
+ * 確定を押したら、送る前に API と同じスキーマ（adminRejectBodySchema）で確かめる。200 文字を超えるなどで通らなければ、
+ * 送らずに欄にエラーを付けてフォーカスを移す（maxLength で黙って切らない。maxLength は UTF-16 で数えるのでスキーマとずれる）。
+ * 送信中は readOnly にする（disabled にするとフォーカスが外れる）。Enter は改行にしたいので form にはしない
+ */
+function RejectConfirm({
+  texts,
+  actions,
+}: {
+  texts: NonNullable<ReturnType<typeof confirmTexts>>;
+  actions: RowActions;
+}) {
+  const id = useId();
+  const [value, setValue] = useState("");
+  const [error, setError] = useState<string | undefined>(undefined);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  function confirm() {
+    if (actions.busy) return;
+    const parsed = adminRejectBodySchema.safeParse({ reason: value });
+    if (!parsed.success) {
+      setError(parsed.error.issues[0]?.message ?? "理由を見直してください");
+      inputRef.current?.focus();
+      return;
+    }
+    actions.confirm(parsed.data.reason ?? null);
+  }
+
+  const describedBy = [`${id}-hint`, `${id}-count`, error && `${id}-error`]
+    .filter(Boolean)
+    .join(" ");
+
+  return (
+    <ConfirmAction
+      question={texts.question}
+      detail={<p>{texts.detail}</p>}
+      confirmLabel={texts.confirmLabel}
+      danger={texts.danger}
+      opener={actions.confirmingOpener}
+      busy={actions.busy}
+      onConfirm={confirm}
+      onCancel={actions.cancel}
+    >
+      <div className="flex w-full flex-col gap-2">
+        <label htmlFor={id} className="font-bold text-ink">
+          メンバーに伝える理由（任意、200 文字まで）
+        </label>
+        <p id={`${id}-hint`} className="text-sm text-ink-muted">
+          理由はメンバーの画面に表示されます。
+        </p>
+        <textarea
+          id={id}
+          ref={inputRef}
+          rows={3}
+          value={value}
+          readOnly={actions.busy}
+          onChange={(e) => {
+            setValue(e.target.value);
+            // 直し始めたら、エラーは消す
+            setError(undefined);
+          }}
+          aria-describedby={describedBy}
+          aria-invalid={error ? true : undefined}
+          className={`${inputClass} ${borderFor(error)}`}
+        />
+        <RemainingCount id={id} value={value} max={RELEASED_NOTE_MAX} />
+        {error && (
+          <p id={`${id}-error`} className="text-sm font-bold text-red-700">
+            ＊{error}
+          </p>
+        )}
+      </div>
+    </ConfirmAction>
   );
 }

@@ -4,6 +4,7 @@ import {
   adminApproveResponseSchema,
   adminParticipantsResponseSchema,
   adminRecentGrantsResponseSchema,
+  adminRejectBodySchema,
   adminRejectResponseSchema,
   adminReverseResponseSchema,
   adminSubmissionsResponseSchema,
@@ -12,10 +13,21 @@ import { and, asc, desc, eq, exists, inArray, ne, notExists, sql } from "drizzle
 import { type DrizzleD1Database, drizzle } from "drizzle-orm/d1";
 import { alias } from "drizzle-orm/sqlite-core";
 import { Hono } from "hono";
+import { jsonBodyLimit } from "../body-limit";
 import { pointEntries, progress, tasks, users } from "../db/schema";
 import { displayName, notifyMemberApproved, runAfterResponse } from "../discord/notify";
 import type { AppEnv } from "../env";
+import { optionalJson } from "../json-body";
+import { LIST_READ_LIMIT, limitList } from "../list-limit";
+import {
+  approvedNotification,
+  releasableProgress,
+  releasedNotification,
+  reversedNotification,
+} from "../notifications/statements";
+import { participantCountSql } from "./member-tasks";
 import { closedReasonsOf } from "./recruitment";
+import { resetReviewNotification } from "./review-notify";
 
 // 運営の承認・非承認・承認の取り消しと、運営が見る一覧（#11、#28 の 3・4 節）。
 // どの書き込みも「いまの状態がこれなら変える」という条件付きにし、1 件も変わらなかったら成功にしない。
@@ -255,7 +267,7 @@ function progressFailure(
 
 export const adminApprovalRoutes = new Hono<AppEnv>()
 
-  // 承認待ちの一覧。判定の依頼が古い順（同じ日時なら ID 順）
+  // 承認待ちの一覧。判定の依頼が古い順（同じ日時なら ID 順）に上限（LIST_LIMIT）件まで
   .get("/submissions", async (c) => {
     const db = drizzle(c.env.DB);
     const rows = await db
@@ -275,8 +287,9 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
       .innerJoin(users, eq(users.id, progress.userId))
       .innerJoin(tasks, eq(tasks.id, progress.taskId))
       .where(eq(progress.status, "submitted"))
-      .orderBy(asc(progress.updatedAt), asc(progress.id));
-    return c.json(adminSubmissionsResponseSchema.parse({ items: rows }), 200);
+      .orderBy(asc(progress.updatedAt), asc(progress.id))
+      .limit(LIST_READ_LIMIT);
+    return c.json(adminSubmissionsResponseSchema.parse(limitList(rows)), 200);
   })
 
   // 最近の承認（有効な付与）。新しい順。承認画面から取り消せるようにするため
@@ -301,7 +314,7 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
     return c.json(adminRecentGrantsResponseSchema.parse({ items: rows }), 200);
   })
 
-  // タスクごとの参加者（参加中・承認待ち・完了）。完了には有効な付与の行を付ける。
+  // タスクごとの参加者（参加中・承認待ち・完了）を、参加した順に上限（LIST_LIMIT）人まで。完了には有効な付与の行を付ける。
   // 募集の状態は、メンバー向けの一覧・詳細と同じ closedReasonsOf で決める（満員・締め切りも反映する）
   .get("/tasks/:taskId/participants", async (c) => {
     const taskId = c.req.param("taskId");
@@ -317,6 +330,12 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
           status: tasks.status,
           capacity: tasks.capacity,
           closesAt: tasks.closesAt,
+          // 一覧は上限で切るので、定員と比べる人数は別に数える（定員は上限より大きくできる）。
+          // JOIN のない select では drizzle が列の表名を落とすので、入れ子の sql で包んでいる。
+          // 外すとサブクエリの中の id が progress.id に解決されて常に 0 人になるので、外さない
+          participantCount: sql<number>`${participantCountSql}`
+            .mapWith(Number)
+            .as("participant_count"),
         })
         .from(tasks)
         .where(eq(tasks.id, taskId))
@@ -359,10 +378,12 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
             inArray(progress.status, ["in_progress", "submitted", "completed"]),
           ),
         )
-        .orderBy(asc(progress.createdAt), asc(progress.id)),
+        .orderBy(asc(progress.createdAt), asc(progress.id))
+        .limit(LIST_READ_LIMIT),
     ]);
     const [task] = taskRows;
     if (!task) return c.json({ ok: false, error: "not_found" }, 404);
+    const { items, truncated } = limitList(rows);
     const response = adminParticipantsResponseSchema.parse({
       task: {
         id: task.id,
@@ -370,10 +391,10 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
         type: task.type,
         rewardPoints: task.rewardPoints,
         status: task.status,
-        // rows は外れた人（released）を除いた参加者なので、その数が定員の数え方と同じになる
-        closedReasons: closedReasonsOf(task, rows.length, now),
+        closedReasons: closedReasonsOf(task, task.participantCount, now),
       },
-      participants: rows.map(({ grantId, grantPoints, grantCreatedAt, ...row }) => ({
+      truncated,
+      participants: items.map(({ grantId, grantPoints, grantCreatedAt, ...row }) => ({
         ...row,
         grant:
           grantId !== null && grantPoints !== null && grantCreatedAt !== null
@@ -392,18 +413,26 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
     const progressId = c.req.param("progressId");
     const db = drizzle(c.env.DB);
     const entryId = crypto.randomUUID();
+    const now = new Date().toISOString();
     const { insertGrant, complete } = approveStatements(db, {
       entryId,
       progressId,
       adminId: admin.id,
-      now: new Date().toISOString(),
+      now,
     });
 
     try {
       // batch は 1 つのトランザクションで順に流れるので、途中にほかの書き込みは入らない
-      const [inserted, completed, [state]] = await db.batch([
+      const [inserted, completed, , [state]] = await db.batch([
         insertGrant,
         complete,
+        // 本人あての通知（#61）。今回の付与の行が入って完了になったときだけ 1 行入る
+        approvedNotification(db, {
+          notificationId: crypto.randomUUID(),
+          entryId,
+          adminId: admin.id,
+          now,
+        }),
         // 0 件だったときの理由と、通知に出す名前を読む。users.id は選ばない（progress.user_id と同じ列名にしないため）
         db
           .select({
@@ -452,41 +481,62 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
   })
 
   // 非承認。参加中・承認待ちを、運営の理由で外す。台帳には触らない。
-  // #28 は自分の分の非承認に触れていないが、承認・取り消しとそろえて自分の分はできないことにする
-  .post("/progress/:progressId/reject", async (c) => {
-    const admin = c.var.user;
-    if (!admin) return c.json({ ok: false, error: "unauthorized" }, 401);
-    const progressId = c.req.param("progressId");
-    const db = drizzle(c.env.DB);
+  // #28 は自分の分の非承認に触れていないが、承認・取り消しとそろえて自分の分はできないことにする。
+  // 本文 { reason } は任意で、外された本人に見せる理由（#65）。本文なしは理由なしで、いままでどおり通す。
+  // 理由は状態・日時と同じ 1 つの条件付き UPDATE で書く（承認や辞退と競って負けたときに、理由だけが残らないように）
+  .post(
+    "/progress/:progressId/reject",
+    jsonBodyLimit,
+    optionalJson(adminRejectBodySchema),
+    async (c) => {
+      const admin = c.var.user;
+      if (!admin) return c.json({ ok: false, error: "unauthorized" }, 401);
+      const progressId = c.req.param("progressId");
+      const note = c.req.valid("json").reason ?? null;
+      const db = drizzle(c.env.DB);
+      const now = new Date().toISOString();
 
-    try {
-      const [released, [state]] = await db.batch([
-        db
-          .update(progress)
-          .set({ status: "released", releasedReason: "admin", updatedAt: new Date().toISOString() })
-          .where(
-            and(
-              eq(progress.id, progressId),
-              inArray(progress.status, ["in_progress", "submitted"]),
-              ne(progress.userId, admin.id),
-            ),
-          )
-          .returning({ id: progress.id }),
-        selectProgressState(db, progressId),
-      ]);
-      if (released.length > 0) {
-        return c.json(
-          adminRejectResponseSchema.parse({ ok: true, progressId, status: "released" }),
-          200,
-        );
+      try {
+        const [, released, [state]] = await db.batch([
+          // 本人あての通知（#61）。外したあとでは前の状態が分からないので、外す UPDATE の前に同じ条件で作る
+          releasedNotification(db, {
+            notificationId: crypto.randomUUID(),
+            progressId,
+            adminId: admin.id,
+            now,
+          }),
+          db
+            .update(progress)
+            .set({
+              status: "released",
+              releasedReason: "admin",
+              releasedNote: note,
+              updatedAt: now,
+            })
+            .where(releasableProgress(progressId, admin.id))
+            .returning({ id: progress.id }),
+          selectProgressState(db, progressId),
+          // 非承認にできたときだけ、その人・そのタスクの通知の間引きを解く（出し直しを 10 分以内でも運営に知らせる）。
+          // 「この要求で運営の理由で外した行」は、状態・理由・更新日時がこの要求の値と一致する行で見分ける
+          resetReviewNotification(
+            db,
+            sql`select p.task_id, p.user_id from progress p where p.id = ${progressId} and p.status = 'released' and p.released_reason = 'admin' and p.updated_at = ${now}`,
+          ),
+        ]);
+        if (released.length > 0) {
+          return c.json(
+            adminRejectResponseSchema.parse({ ok: true, progressId, status: "released" }),
+            200,
+          );
+        }
+        const failure = progressFailure(state, admin.id);
+        return c.json({ ok: false, error: failure.error }, failure.status);
+      } catch (error) {
+        console.error("非承認に失敗しました", error);
+        return c.json({ ok: false, error: "internal_server_error" }, 500);
       }
-      const failure = progressFailure(state, admin.id);
-      return c.json({ ok: false, error: failure.error }, failure.status);
-    } catch (error) {
-      console.error("非承認に失敗しました", error);
-      return c.json({ ok: false, error: "internal_server_error" }, 500);
-    }
-  })
+    },
+  )
 
   // 承認の取り消し。取り消す付与の行の ID を指定し、符号を反転した行を足して、進捗を承認待ちに戻す
   .post("/point-entries/:entryId/reverse", async (c) => {
@@ -494,17 +544,26 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
     if (!admin) return c.json({ ok: false, error: "unauthorized" }, 401);
     const entryId = c.req.param("entryId");
     const db = drizzle(c.env.DB);
+    const reversalId = crypto.randomUUID();
+    const now = new Date().toISOString();
     const { insertReversal, backToSubmitted } = reverseStatements(db, {
       entryId,
-      reversalId: crypto.randomUUID(),
+      reversalId,
       adminId: admin.id,
-      now: new Date().toISOString(),
+      now,
     });
 
     try {
-      const [inserted, reverted, [state]] = await db.batch([
+      const [inserted, reverted, , [state]] = await db.batch([
         insertReversal,
         backToSubmitted,
+        // 本人あての通知（#61）。今回の取り消しの行が入って承認待ちに戻ったときだけ 1 行入る
+        reversedNotification(db, {
+          notificationId: crypto.randomUUID(),
+          reversalId,
+          adminId: admin.id,
+          now,
+        }),
         // 0 件だったときに理由を見分けるため、元の行と進捗の様子を読む。同じ名前の列は別名にする
         db
           .select({
@@ -524,6 +583,11 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
           .leftJoin(progress, eq(progress.id, pointEntries.progressId))
           .where(eq(pointEntries.id, entryId))
           .limit(1),
+        // 取り消せたとき（この要求の取り消しの行が入ったとき）だけ、その人・そのタスクの通知の間引きを解く
+        resetReviewNotification(
+          db,
+          sql`select p.task_id, p.user_id from point_entries e join progress p on p.id = e.progress_id where e.id = ${reversalId}`,
+        ),
       ]);
       const [entry] = inserted;
       if (entry?.progressId && reverted.length > 0) {

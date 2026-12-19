@@ -1,15 +1,7 @@
-import { taskTextLength } from "@app/shared";
 import type { ReactNode } from "react";
-import { focusRing } from "./Button";
 
 // フォームの入力欄の部品。タスクの作成（AdminTaskNewPage）とデバイスの登録（AdminDevicesPage）で同じ見た目・同じ読み上げにする。
-
-/** 文字の入力欄の見た目。枠の色は borderFor で、エラーがあるかどうかで変える */
-export const inputClass = `w-full rounded-2xl border bg-white px-4 py-3 text-ink ${focusRing}`;
-
-export function borderFor(error: string | undefined) {
-  return error ? "border-2 border-red-700" : "border-sand-600 hover:border-ink";
-}
+// 入力欄の形と枠（inputClass・borderFor）は formStyles.ts、「残り◯文字」は RemainingCount.tsx のものを使う。
 
 /** 項目名の横に付ける「※必須 / 任意」の印 */
 export function RequirementMark({ required = false }: { required?: boolean }) {
@@ -69,20 +61,4 @@ export function describedBy(id: string, hint: boolean, error: string | undefined
     .filter(Boolean)
     .join(" ");
   return { "aria-describedby": ids || undefined, "aria-invalid": error ? true : undefined };
-}
-
-/**
- * 「残り◯文字」の表示。保存するときと同じく、前後の空白を取って NFC にしてからコードポイントで数える（taskTextLength）。
- * 打つたびに読み上げるとうるさいので live region にはせず、aria-describedby で入力欄に結び付ける
- */
-export function RemainingCount({ id, value, max }: { id: string; value: string; max: number }) {
-  const left = max - taskTextLength(value);
-  return (
-    <p
-      id={`${id}-count`}
-      className={`text-sm ${left < 0 ? "font-bold text-red-700" : "text-ink-muted"}`}
-    >
-      {left >= 0 ? `残り${left}文字` : `${-left}文字多すぎます`}
-    </p>
-  );
 }

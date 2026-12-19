@@ -1,11 +1,12 @@
 import { type MeResponse, safeNextPath, sanitizeProfileName } from "@app/shared";
+import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { type Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
-import { users, type UserRow } from "../db/schema";
+import { notifications, users, type UserRow } from "../db/schema";
 import type { AppEnv } from "../env";
 import { pkceChallenge, randomToken, safeEqual } from "./crypto";
-import { endSession, isSecure, startSession } from "./session";
+import { endAllSessions, endSession, isSecure, requireUser, startSession } from "./session";
 
 // GitHub でのログイン（OAuth + PKCE）。流れ:
 //   1. GET /api/auth/login    … state と PKCE の verifier を Cookie に入れ、GitHub の同意画面へ送る。
@@ -37,7 +38,9 @@ type LoginError =
   | "invalid_state"
   | "github_failed"
   | "server_error"
-  | "disabled";
+  | "disabled"
+  /** ログインの開始・戻りの回数が多すぎる（src/rate-limit.ts の authRateLimit） */
+  | "rate_limited";
 
 /** GitHub の API が返すユーザー情報（項目名は GitHub のもの。login がユーザー名） */
 type GitHubUser = { id: number; login: string; name: string | null; avatar_url: string | null };
@@ -46,7 +49,7 @@ function callbackUrl(requestUrl: string): string {
   return `${new URL(requestUrl).origin}/api/auth/callback`;
 }
 
-function loginErrorRedirect(c: Context<AppEnv>, error: LoginError) {
+export function loginErrorRedirect(c: Context<AppEnv>, error: LoginError) {
   return c.redirect(`/login?login_error=${error}`);
 }
 
@@ -63,6 +66,12 @@ function setTxCookie(c: Context<AppEnv>, name: string, value: string) {
 
 function deleteTxCookie(c: Context<AppEnv>, name: string) {
   deleteCookie(c, name, { path: TX_PATH, secure: isSecure(c) });
+}
+
+/** ログインの途中だけ使う 2 つの Cookie（state と戻り先）を消す。戻りの処理と、戻りをレート制限で止めたとき（src/rate-limit.ts）に使う */
+export function clearLoginTxCookies(c: Context<AppEnv>) {
+  deleteTxCookie(c, TX_COOKIE);
+  deleteTxCookie(c, NEXT_COOKIE);
 }
 
 /**
@@ -137,7 +146,9 @@ async function fetchGitHubUser(
 /**
  * ユーザーを保存する（2 回目以降は GitHub の最新の値で更新する）。保存した行を返す。
  * 表示名は sanitizeProfileName で整えてから保存する（制御文字・双方向制御文字を除き、見えない文字だけなら null）。
- * 無効にした日時（disabled_at）は更新しない。再ログインで無効が解けないようにするため
+ * 無効にした日時（disabled_at）は更新しない。再ログインで無効が解けないようにするため。
+ * 通知の既読の境界（notifications_read_seq）は、初めてのログイン（行を作るとき）だけ、その時点の最大の seq にする。
+ * 入る前に出た全員向けの通知を既読の扱いにするため（#61）。2 回目以降のログイン（上書き）では触らない
  */
 async function upsertUser(c: Context<AppEnv>, github: GitHubUser): Promise<UserRow> {
   const now = new Date().toISOString();
@@ -156,6 +167,7 @@ async function upsertUser(c: Context<AppEnv>, github: GitHubUser): Promise<UserR
       githubId: github.id,
       isAdmin: grantAdmin,
       createdAt: now,
+      notificationsReadSeq: sql`(select coalesce(max(${notifications.seq}), 0) from ${notifications})`,
       ...profile,
     })
     .onConflictDoUpdate({
@@ -196,8 +208,7 @@ export const authRoutes = new Hono<AppEnv>()
     const tx = getCookie(c, TX_COOKIE);
     const next = getCookie(c, NEXT_COOKIE);
     // どちらも一度きりの値なので、成否にかかわらず消す
-    deleteTxCookie(c, TX_COOKIE);
-    deleteTxCookie(c, NEXT_COOKIE);
+    clearLoginTxCookies(c);
 
     const code = c.req.query("code");
     const state = c.req.query("state");
@@ -230,6 +241,14 @@ export const authRoutes = new Hono<AppEnv>()
   })
   .post("/logout", async (c) => {
     await endSession(c);
+    return c.json({ ok: true as const });
+  })
+  // すべての端末からログアウトする。本人のセッションを（この端末のものも含めて）すべて消す
+  .post("/logout-all", requireUser, async (c) => {
+    // requireUser を通っているので必ずログイン済み。型の上で null を外すために確かめる
+    const user = c.var.user;
+    if (!user) return c.json({ ok: false as const, error: "unauthorized" }, 401);
+    await endAllSessions(c, user.id);
     return c.json({ ok: true as const });
   })
   // 自分の情報。未ログイン（無効にされた人も含む）なら user は null

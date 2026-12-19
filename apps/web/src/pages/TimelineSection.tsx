@@ -2,8 +2,9 @@ import { type TimelineItem, type TimelineResponse, timelineResponseSchema } from
 import { client, responseError } from "../api";
 import { Card } from "../components/Card";
 import { LoadError, LoadMore, Loading } from "../components/LoadState";
+import { Points } from "../components/Points";
 import { UserLink } from "../components/UserLink";
-import { formatDateTime, formatSignedPoints } from "../format";
+import { formatDateTime } from "../format";
 import { type Page, usePagedList } from "../usePagedList";
 import { useLoad } from "../useLoad";
 
@@ -80,7 +81,7 @@ function TimelineList({ first }: { first: Page<TimelineItem> }) {
                   : `さんが『${item.taskTitle}』をクリア`}
               </span>
               <span className="ml-1 rounded-full bg-pink-100 px-2.5 py-0.5 font-num text-sm font-semibold text-pink-800">
-                {formatSignedPoints(item.points)}
+                <Points value={item.points} signed />
               </span>
             </p>
             <p className="pl-10 text-xs text-ink-muted">

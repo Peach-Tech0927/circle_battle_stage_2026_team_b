@@ -1,7 +1,7 @@
 import { type RankingResponse, rankingResponseSchema } from "@app/shared";
 import { client, responseError } from "../api";
 import { useMe } from "../auth";
-import { formatWeekRange } from "../format";
+import { formatWeekRange, pointsSpeech } from "../format";
 import { useLoad } from "../useLoad";
 import { ButtonLink } from "./Button";
 import { Loading } from "./LoadState";
@@ -16,7 +16,7 @@ async function fetchWeekRanking(): Promise<RankingResponse> {
   return rankingResponseSchema.parse(await res.json());
 }
 
-/** 小窓に出す人数。同じ順位の人が多くても、ここで切る（全員はランキングのページで見られる） */
+/** 小窓に出す人数。同じ順位の人が多くても、ここで切る（続きはランキングのページで見られる） */
 const TOP = 3;
 
 /** 順位の丸。1 位はロゴの黄色で塗る */
@@ -81,10 +81,12 @@ export function WeekRankingPanel({ refreshKey = 0 }: { refreshKey?: number }) {
                     {/* 自分の行は、薄いピンクの背景に加えて言葉でも示す */}
                     {isMe && <span className="text-xs font-bold text-pink-700">（あなた）</span>}
                   </span>
-                  <span className="shrink-0 font-num text-lg font-semibold">
+                  {/* 数字と単位の大きさを変えているので、見える文字を隠し、読み上げ用の文を隣に置く（Points と同じ形） */}
+                  <span aria-hidden="true" className="shrink-0 font-num text-lg font-semibold">
                     {entry.points}
                     <span className="ml-0.5 text-xs">pt</span>
                   </span>
+                  <span className="sr-only">{pointsSpeech(entry.points)}</span>
                 </li>
               );
             })}

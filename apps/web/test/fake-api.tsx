@@ -77,7 +77,7 @@ function CaptureLocation({ onChange }: { onChange: (location: Location) => void 
 
 /**
  * ログイン済みの状態で、アプリ全体を指定した URL から表示する（ルートの登録も一緒に確かめる）。
- * 返す navigate で、表示したまま別の URL へ移れる（移ったあとの表示は findBy で待つ）。
+ * 返す navigate で、表示したまま別の URL へ移れる（移ったあとの表示は findBy で待つ）。back() は履歴を 1 つ戻る。
  * location() は、いまの場所を「パス + クエリ + #」の文字列で返す
  */
 export function renderApp(path: string) {
@@ -95,6 +95,7 @@ export function renderApp(path: string) {
   return {
     ...result,
     navigate: (to: string) => navigate(to),
+    back: () => navigate(-1),
     location: () => {
       const l = current as Location | null;
       return l ? l.pathname + l.search + l.hash : "";

@@ -1,16 +1,19 @@
--- drizzle-kit が生成した SQL を、D1 で流れるように手で直している（docs/encounter-design.html の「表の作り直しの手順」）。
--- 1. D1 では PRAGMA foreign_keys=OFF が効かないため、0004 と同じく先頭で defer_foreign_keys を使う（外部キーの確認を最後にまとめる）。
+-- drizzle-kit が生成した SQL を、D1 で流れるように手で直している（docs/encounter-design.html の「表の作り直しの手順」。
+-- 0007_tasks_closes_at_check.sql と同じ流儀）。
+-- 1. D1 では PRAGMA foreign_keys=OFF が効かないため、0004・0007 と同じく先頭で defer_foreign_keys を使う（外部キーの確認を最後にまとめる）。
 --    生成された PRAGMA foreign_keys=OFF / ON は消した。
 -- 2. devices と encounters を先に作る。新しい point_entries の encounter_id が encounters を参照するため。
 -- 3. SQLite は CHECK を後から変えられないので、point_entries を __new_point_entries として作り直して入れ替える。
+--    point_entries を参照するほかの表はないので、作り直すのは point_entries だけでよい（0007 と違い、progress・tasks は作り直さない）。
 --    reverses_entry_id（自分自身への参照）の参照先は、古い point_entries ではなく __new_point_entries にする。
 --    古い表を指したままだと、古い表を消したところで参照が切れ、最後の外部キーの確認で失敗する。
 --    名前を変えると、参照先の名前も point_entries に書き換わる。
--- 4. 生成された CHECK は "reason" のように表の名前付きで書かれる。SQLite の版によっては
+-- 4. 生成された CHECK は "__new_point_entries"."reason" のように表の名前付きで書かれる。SQLite の版によっては
 --    名前を変えたときに書き換わらず失敗する（0004 の 3. を参照）ので、表の名前を付けない書き方にしている。
 -- 5. 写しの INSERT … SELECT で、古い表に無い encounter_id を読もうとしていたのを外した。SQLite は "encounter_id" を
 --    文字列として読み、エラーにならずに壊れた値が入るため。外したことで、既存の行の encounter_id は NULL になる。
 -- 6. 索引（今ある 5 つと encounter_id の 1 つ）は、名前を変えたあとに作り直す。
+-- 7. はじめは 0007 として作ったが、main に 0007〜0010 が先に入ったので 0011 に振り直した（中身は同じ）。
 PRAGMA defer_foreign_keys = on;--> statement-breakpoint
 CREATE TABLE `devices` (
 	`id` text PRIMARY KEY NOT NULL,
