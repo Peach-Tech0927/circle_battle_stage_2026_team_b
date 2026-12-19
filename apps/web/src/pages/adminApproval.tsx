@@ -121,7 +121,11 @@ function callApi(kind: ActionKind, id: string) {
   }
 }
 
-/** 確認を挟む操作の、問いかけ・補足・確定ボタンの文。承認とメンバーの解除はあとで取り消せるので確認しない */
+/**
+ * 確認を挟む操作の、問いかけ・補足・確定ボタンの文。承認とメンバーの解除はあとで取り消せるので確認しない。
+ * 確認を挟む 3 つはどれも運営の画面からは元に戻せないか、戻しても元どおりにならないので、確定ボタンを赤くする（danger）。
+ * 補足には、元に戻せるかどうかを書く
+ */
 function confirmTexts(target: ActionTarget) {
   if (target.kind === "disable") {
     return {
@@ -129,21 +133,27 @@ function confirmTexts(target: ActionTarget) {
       detail:
         "ログイン中のセッションは切れ、参加中・承認待ちのタスクから外れます。獲得済みのポイントは残ります。有効に戻しても、外れたタスクは戻りません。",
       confirmLabel: "無効化を確定する",
+      danger: true,
     };
   }
   if (target.kind === "reject") {
     return {
       question: `${target.label}を非承認にしますか？`,
-      detail: "参加が取り消されます。",
+      // 非承認の進捗は外れ（released）になり、運営の API では戻せない。メンバーは募集中なら参加し直せる
+      detail:
+        "参加が取り消されます。運営からは元に戻せません。続けるには、メンバーが参加し直す必要があります。",
       confirmLabel: "非承認を確定する",
+      danger: true,
     };
   }
   if (target.kind === "reverse") {
     const points = target.points === undefined ? "" : `${formatPoints(target.points)} を差し引き、`;
     return {
       question: `${target.label}の承認を取り消しますか？`,
-      detail: `${points}承認待ちに戻します。`,
+      // 取り消すと承認待ちに戻るので、もう一度承認できる（そのときの配点で付け直す）
+      detail: `${points}承認待ちに戻します。もう一度承認すれば、ポイントを付け直せます。`,
       confirmLabel: "取り消しを確定する",
+      danger: true,
     };
   }
   return null;
@@ -296,6 +306,7 @@ export function RowConfirm({ ids, actions }: { ids: string[]; actions: RowAction
       question={texts.question}
       detail={<p>{texts.detail}</p>}
       confirmLabel={texts.confirmLabel}
+      danger={texts.danger}
       opener={actions.confirmingOpener}
       busy={actions.busy}
       onConfirm={actions.confirm}

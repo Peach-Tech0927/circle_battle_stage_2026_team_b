@@ -213,6 +213,12 @@ test("非承認は行の中に確認を出し、やめると API を呼ばず、
   const group = within(row).getByRole("group", { name: question });
   expect(document.activeElement).toBe(within(group).getByText(question));
   expect(within(group).getByRole("button", { name: "非承認を確定する" })).toBeTruthy();
+  // 元に戻せるかどうかを伝える
+  expect(
+    within(group).getByText(
+      "参加が取り消されます。運営からは元に戻せません。続けるには、メンバーが参加し直す必要があります。",
+    ),
+  ).toBeTruthy();
   // 確認は結果を知らせる status の中には置かない
   expect(group.closest("[role=status]")).toBeNull();
   // 確認を開いているあいだは、ほかの行の操作を受け付けない
@@ -276,7 +282,11 @@ test("最近の承認は、確認のうえで取り消せる", async () => {
   expect(spokenText(recent)).toContain("付けたポイント20ポイント承認の日時");
   expect(recent.textContent).toContain("2026年12月11日 12:30");
   await userEvent.click(within(recent).getByRole("button", { name: "承認を取り消す" }));
-  expect(recentRowOf("桃 花子").textContent).toContain("20pt を差し引き");
+  expect(
+    within(recentRowOf("桃 花子")).getByText(
+      "20pt を差し引き、承認待ちに戻します。もう一度承認すれば、ポイントを付け直せます。",
+    ),
+  ).toBeTruthy();
   expect(countOf("POST /api/admin/point-entries/e1/reverse")).toBe(0);
   await userEvent.click(
     within(recentRowOf("桃 花子")).getByRole("button", { name: "取り消しを確定する" }),
