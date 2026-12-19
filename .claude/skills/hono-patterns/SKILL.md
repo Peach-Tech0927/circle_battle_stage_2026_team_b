@@ -71,16 +71,17 @@ packages/shared/src/index.ts  画面と API で共有する zod スキーマ・�
 - スキーマは `packages/shared/src/index.ts` に zod で書き、画面と API の両方で同じものを使う。API 側にスキーマを別に書かない。
 - `apps/api` は zod に直接依存していない。`hono/validator` の `validator` と、スキーマを形だけで受け取る `Parser<T>` 型で検証する。`@hono/zod-validator` を足したり、API で `z` を import したりしない（依存が増えるため）。
 - 既存の部品:
-  - 本文（JSON）: `tasks/admin-routes.ts` の `taskJson(schema)`（そのファイルの中だけの関数で、export していない）。Content-Type が JSON でなければ 415、検証に失敗すると 400 `{ ok: false, error: "invalid_input", issues }`。`issues` は zod の issue のままで、画面が項目ごとのエラーに使う。
+  - 本文（JSON）: `apps/api/src/json-input.ts` の `jsonInput(schema)`（本文が必須の操作。タスクとお知らせの作成・編集で使う。本文が任意の操作は `json-body.ts` の `optionalJson`）。Content-Type が JSON でなければ 415、検証に失敗すると 400 `{ ok: false, error: "invalid_input", issues }`。`issues` は zod の issue のままで、画面が項目ごとのエラーに使う。
   - 本文の大きさ: `apps/api/src/body-limit.ts` の `jsonBodyLimit`。64KB（`MAX_BODY_BYTES`）を超える本文を 413 `{ ok: false, error: "payload_too_large" }` で断る（hono の `bodyLimit` の既定はテキストの応答なので、形をそろえてある）。
   - クエリ: `points/validate.ts` の `validQuery(schema, "invalid_xxx")` と `validPageQuery`（カーソル）。失敗すると 400 `{ ok: false, error }`。
   - ハンドラの中では `c.req.valid("json")` / `c.req.valid("query")` で検証済みの値を取る。こうするとクライアント（hc）にも入力の型が伝わる。
-- 別のファイルで JSON の検証が要るときは、`taskJson` をコピーして 3 つ目を作らず、共通の場所へ移すことを提案する（`Parser<T>` はすでに 2 か所にある）。
+- 別のファイルで JSON の検証が要るときは、`jsonInput` か `optionalJson` を使い、同じものを新しく書かない。`Parser<T>`・`isJsonContentType` は `apps/api/src/json-body.ts` に移してある（`points/validate.ts` のクエリ用の `Parser<T>` は別にある）。
 - 本文が要らない操作（判定依頼など）は、本文を受け取らない。
-- **JSON の本文を受け取るルートは、`jsonBodyLimit` → `taskJson(schema)` → ハンドラの順に付ける**（`.post("/", jsonBodyLimit, taskJson(createTaskSchema), async (c) => …)`）。上限は本文を読む前に効かないと意味がないので、validator より前に置く。
-- **415 の理由**: `validator("json")` は Content-Type が JSON でないと本文を読まず `{}` として検証する。そのため全項目が「必須」のエラーになり、原因が分かりにくい。`taskJson` はその前に Content-Type を確かめ（`isJsonContentType`。`application/json` と `application/◯◯+json`、`charset` などは無視）、合わなければ 415 `unsupported_media_type` を返す。
+- 本文が任意の操作（非承認の理由 `{ reason }`）は、`json-body.ts` の `optionalJson(schema)` を使う。本文がなければ `{}` として検証し（本文なしの古い呼び出しを通す）、本文があるのに Content-Type が JSON でなければ 415、検証の失敗は 400 `invalid_input`。これも `jsonBodyLimit` のあとに付ける。
+- **JSON の本文を受け取るルートは、`jsonBodyLimit` → `jsonInput(schema)` → ハンドラの順に付ける**（`.post("/", jsonBodyLimit, jsonInput(createTaskSchema), async (c) => …)`）。上限は本文を読む前に効かないと意味がないので、validator より前に置く。
+- **415 の理由**: `validator("json")` は Content-Type が JSON でないと本文を読まず `{}` として検証する。そのため全項目が「必須」のエラーになり、原因が分かりにくい。`jsonInput` はその前に Content-Type を確かめ（`isJsonContentType`。`application/json` と `application/◯◯+json`、`charset` などは無視）、合わなければ 415 `unsupported_media_type` を返す。
 - 415 の確認も `jsonBodyLimit` も、`api` 全体の middleware にはしない。承認・非承認・取り消し・ログアウトや、hc の `$post({ param })` のように本文も Content-Type もない POST が正しく使われているため。
-- 別のファイルで JSON の本文を受けるときは、上の「`taskJson` を共通の場所へ移す」提案と合わせて、415 の確認と `jsonBodyLimit` を落とさない。検証の観点の一覧は validation-checks スキルにある。
+- 別のファイルで JSON の本文を受けるときは、`jsonInput`（か `optionalJson`）を使い、415 の確認と `jsonBodyLimit` を落とさない。検証の観点の一覧は validation-checks スキルにある。
 
 ## 5. 応答とエラーの形
 
@@ -94,17 +95,17 @@ packages/shared/src/index.ts  画面と API で共有する zod スキーマ・�
 
 ### ステータスコードの使い分け（実際に使っている error 名）
 
-| コード    | いつ                                                                | error の例                                                                                                                                                    |
-| --------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 200 / 201 | 成功。作成は 201                                                    | —                                                                                                                                                             |
-| 204       | 成功して返す本文がない（削除）                                      | —                                                                                                                                                             |
-| 400       | 入力の形が違う                                                      | `invalid_input`（`issues` つき）、`invalid_json`、`invalid_period`、`invalid_cursor`                                                                          |
-| 401       | 未ログイン・セッション切れ                                          | `unauthorized`                                                                                                                                                |
-| 403       | ログイン済みだが権限がない                                          | `forbidden`、`bad_origin`、`own_progress`                                                                                                                     |
-| 404       | 対象がない（URL の ID が見つからない）                              | `not_found`                                                                                                                                                   |
-| 409       | 形は正しいが、いまの状態ではできない・同時に押されて負けた          | `invalid_state`、`invalid_transition`、`already_participating`、`not_recruiting`、`already_granted`、`already_reversed`、`has_point_entries`、`edit_conflict` |
-| 413 / 415 | 本文が大きすぎる（`jsonBodyLimit`） / JSON 以外の本文（`taskJson`） | `payload_too_large`、`unsupported_media_type`                                                                                                                 |
-| 500       | サーバーの不具合                                                    | `internal_server_error`                                                                                                                                       |
+| コード    | いつ                                                                 | error の例                                                                                                                                                    |
+| --------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 200 / 201 | 成功。作成は 201                                                     | —                                                                                                                                                             |
+| 204       | 成功して返す本文がない（削除）                                       | —                                                                                                                                                             |
+| 400       | 入力の形が違う                                                       | `invalid_input`（`issues` つき）、`invalid_json`、`invalid_period`、`invalid_cursor`                                                                          |
+| 401       | 未ログイン・セッション切れ                                           | `unauthorized`                                                                                                                                                |
+| 403       | ログイン済みだが権限がない                                           | `forbidden`、`bad_origin`、`own_progress`                                                                                                                     |
+| 404       | 対象がない（URL の ID が見つからない）                               | `not_found`                                                                                                                                                   |
+| 409       | 形は正しいが、いまの状態ではできない・同時に押されて負けた           | `invalid_state`、`invalid_transition`、`already_participating`、`not_recruiting`、`already_granted`、`already_reversed`、`has_point_entries`、`edit_conflict` |
+| 413 / 415 | 本文が大きすぎる（`jsonBodyLimit`） / JSON 以外の本文（`jsonInput`） | `payload_too_large`、`unsupported_media_type`                                                                                                                 |
+| 500       | サーバーの不具合                                                     | `internal_server_error`                                                                                                                                       |
 
 - 400 と 409 を混ぜない。「入力を直せば通る」なら 400、「状態が変われば通る（やり直しても同じとは限らない）」なら 409。
 - 新しい `error` 名を足したら、画面がそれをどう見せるかも決める。複数の画面で使う名前は `packages/shared` に定数で置く（`ADMIN_ACTION_ERRORS` のように）。
@@ -189,7 +190,7 @@ Discord への通知（`apps/api/src/discord/notify.ts`）が見本。外部に�
 
 次のことが過去に見つかっている。直ったものも、同じ形が別のルートに出やすいので残している。書くときとレビューのときに確かめる。
 
-- 本文なし・`text/plain` の POST が `{}` として検証され、全項目が必須のエラーで返った。JSON の本文を受け取るルートが、`taskJson` と同じく Content-Type を確かめて 415 を返しているか確かめる（4 節）。
+- 本文なし・`text/plain` の POST が `{}` として検証され、全項目が必須のエラーで返った。JSON の本文を受け取るルートが、`jsonInput` と同じく Content-Type を確かめて 415 を返しているか確かめる（4 節）。
 - 作成 API の 201 が、DB の行ではなく入力から組み立てた値を返していた（タスクの作成はまだこの形）。作成・更新の応答が `.returning()` の行か確かめる（7 節）。
 - 本文の大きさに上限がなかった。本文を読むルートに `jsonBodyLimit` が validator より前に付いているか確かめる（4 節）。
 - 検証エラーの形が API ごとにばらばら（`invalid_input` + `issues`、`invalid_period`、`invalid_cursor`、`invalid_json`）で、根っこのエラー文が zod の英語のままだった。新しく足すときは既存の形に合わせ、画面が出す文は日本語にする。

@@ -1,254 +1,9 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "18b97d98-89b6-4fe9-88d5-29d86e6fd0a1",
+  "id": "8f6b227e-8457-4aa9-8444-f6a7d73537c4",
   "prevId": "79e7b167-b570-4c39-b91a-23503fefe771",
   "tables": {
-    "notification_reads": {
-      "name": "notification_reads",
-      "columns": {
-        "user_id": {
-          "name": "user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "notification_id": {
-          "name": "notification_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "read_at": {
-          "name": "read_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "notification_reads_notification_id_idx": {
-          "name": "notification_reads_notification_id_idx",
-          "columns": [
-            "notification_id"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "notification_reads_user_id_users_id_fk": {
-          "name": "notification_reads_user_id_users_id_fk",
-          "tableFrom": "notification_reads",
-          "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "notification_reads_notification_id_notifications_id_fk": {
-          "name": "notification_reads_notification_id_notifications_id_fk",
-          "tableFrom": "notification_reads",
-          "tableTo": "notifications",
-          "columnsFrom": [
-            "notification_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "notification_reads_user_id_notification_id_pk": {
-          "columns": [
-            "user_id",
-            "notification_id"
-          ],
-          "name": "notification_reads_user_id_notification_id_pk"
-        }
-      },
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "notifications": {
-      "name": "notifications",
-      "columns": {
-        "seq": {
-          "name": "seq",
-          "type": "integer",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": true
-        },
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "recipient_id": {
-          "name": "recipient_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "task_id": {
-          "name": "task_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "title": {
-          "name": "title",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "body": {
-          "name": "body",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "points": {
-          "name": "points",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "created_by": {
-          "name": "created_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "notifications_id_unique": {
-          "name": "notifications_id_unique",
-          "columns": [
-            "id"
-          ],
-          "isUnique": true
-        },
-        "notifications_recipient_seq_idx": {
-          "name": "notifications_recipient_seq_idx",
-          "columns": [
-            "recipient_id",
-            "seq"
-          ],
-          "isUnique": false
-        },
-        "notifications_task_id_idx": {
-          "name": "notifications_task_id_idx",
-          "columns": [
-            "task_id"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "notifications_recipient_id_users_id_fk": {
-          "name": "notifications_recipient_id_users_id_fk",
-          "tableFrom": "notifications",
-          "tableTo": "users",
-          "columnsFrom": [
-            "recipient_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "notifications_task_id_tasks_id_fk": {
-          "name": "notifications_task_id_tasks_id_fk",
-          "tableFrom": "notifications",
-          "tableTo": "tasks",
-          "columnsFrom": [
-            "task_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "notifications_created_by_users_id_fk": {
-          "name": "notifications_created_by_users_id_fk",
-          "tableFrom": "notifications",
-          "tableTo": "users",
-          "columnsFrom": [
-            "created_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {
-        "notifications_kind_values": {
-          "name": "notifications_kind_values",
-          "value": "\"notifications\".\"kind\" in ('announcement', 'task_published', 'approved', 'rejected', 'removed', 'reversed')"
-        },
-        "notifications_kind_fields": {
-          "name": "notifications_kind_fields",
-          "value": "(\"notifications\".\"kind\" = 'announcement' and \"notifications\".\"recipient_id\" is null and \"notifications\".\"task_id\" is null and \"notifications\".\"body\" is not null and \"notifications\".\"points\" is null) or (\"notifications\".\"kind\" = 'task_published' and \"notifications\".\"recipient_id\" is null and \"notifications\".\"task_id\" is not null and \"notifications\".\"body\" is null and \"notifications\".\"points\" is not null and \"notifications\".\"points\" >= 1) or (\"notifications\".\"kind\" = 'approved' and \"notifications\".\"recipient_id\" is not null and \"notifications\".\"task_id\" is not null and \"notifications\".\"body\" is null and \"notifications\".\"points\" is not null and \"notifications\".\"points\" >= 1) or (\"notifications\".\"kind\" = 'reversed' and \"notifications\".\"recipient_id\" is not null and \"notifications\".\"task_id\" is not null and \"notifications\".\"body\" is null and \"notifications\".\"points\" is not null and \"notifications\".\"points\" <= -1) or (\"notifications\".\"kind\" in ('rejected', 'removed') and \"notifications\".\"recipient_id\" is not null and \"notifications\".\"task_id\" is not null and \"notifications\".\"body\" is null and \"notifications\".\"points\" is null)"
-        },
-        "notifications_title_length": {
-          "name": "notifications_title_length",
-          "value": "length(\"notifications\".\"title\") between 1 and 50"
-        },
-        "notifications_body_length": {
-          "name": "notifications_body_length",
-          "value": "\"notifications\".\"body\" is null or length(\"notifications\".\"body\") between 1 and 3000"
-        },
-        "notifications_points_integer": {
-          "name": "notifications_points_integer",
-          "value": "\"notifications\".\"points\" is null or typeof(\"notifications\".\"points\") = 'integer'"
-        }
-      }
-    },
     "point_entries": {
       "name": "point_entries",
       "columns": {
@@ -477,6 +232,13 @@
           "notNull": false,
           "autoincrement": false
         },
+        "released_note": {
+          "name": "released_note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "text",
@@ -518,6 +280,15 @@
           ],
           "isUnique": false,
           "where": "\"progress\".\"status\" in ('in_progress', 'submitted')"
+        },
+        "progress_user_admin_released_idx": {
+          "name": "progress_user_admin_released_idx",
+          "columns": [
+            "user_id",
+            "updated_at"
+          ],
+          "isUnique": false,
+          "where": "\"progress\".\"status\" = 'released' and \"progress\".\"released_reason\" = 'admin'"
         }
       },
       "foreignKeys": {
@@ -551,6 +322,10 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {
+        "progress_released_note": {
+          "name": "progress_released_note",
+          "value": "\"progress\".\"released_note\" is null or (\"progress\".\"status\" = 'released' and \"progress\".\"released_reason\" = 'admin' and length(\"progress\".\"released_note\") between 1 and 200)"
+        },
         "progress_status_values": {
           "name": "progress_status_values",
           "value": "\"progress\".\"status\" in ('in_progress', 'submitted', 'completed', 'released')"
@@ -801,14 +576,6 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
-        },
-        "notifications_read_seq": {
-          "name": "notifications_read_seq",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
         },
         "created_at": {
           "name": "created_at",

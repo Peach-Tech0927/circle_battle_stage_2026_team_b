@@ -2,7 +2,7 @@ import { act, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { type Handler, deferred, me, mockApi, publicUser, renderApp } from "../../test/fake-api";
-import { T1, memberTask } from "../../test/tasks";
+import { T1, memberTask, taskDetail } from "../../test/tasks";
 
 // 読み込みに失敗した画面で「もう一度読み込む」を押すと、ボタンが読み込み中の表示に替わって消える。
 // フォーカスを body に落とさないよう、押したらページの h1 へ移し、読み込みが済んでもそこに残すことを、画面ごとに確かめる
@@ -61,7 +61,7 @@ test.each<Case>([
     page: "タスク詳細",
     path: `/tasks/${T1}`,
     key: `GET /api/tasks/${T1}`,
-    success: () => Response.json(memberTask()),
+    success: () => Response.json(taskDetail()),
     others: {},
     before: "タスク",
     // 読み込みが済むと、同じ h1 の文がタスク名に変わる
@@ -128,6 +128,7 @@ test("ホームのあいさつの数字のやり直しも、押したら h1 へ�
       totalRank: null,
       weekRank: null,
       activeTasks: [],
+      adminReleasedTasks: [],
       history: { items: [], nextCursor: null },
     }),
   );

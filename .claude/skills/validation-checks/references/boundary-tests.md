@@ -145,7 +145,7 @@ test("Content-Type が JSON でない本文は 415", async () => {
     headers: { "Content-Type": "text/plain", Cookie: cookie },
     body: JSON.stringify(validInput),
   });
-  // taskJson を通らないルートでは 400（全項目が必須のエラー）になる。JSON を受けるルートを足したらこのテストも足す
+  // jsonInput を通らないルートでは 400（全項目が必須のエラー）になる。JSON を受けるルートを足したらこのテストも足す
   expect(res.status).toBe(415);
 });
 

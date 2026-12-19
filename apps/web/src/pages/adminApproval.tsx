@@ -1,9 +1,11 @@
-import { adminApproveResponseSchema } from "@app/shared";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { RELEASED_NOTE_MAX, adminApproveResponseSchema, adminRejectBodySchema } from "@app/shared";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { client, failureOf, type LoadFailure } from "../api";
 import type { ActionResultValue } from "../components/ActionResult";
 import { Button } from "../components/Button";
 import { ConfirmAction } from "../components/ConfirmAction";
+import { borderFor, inputClass } from "../components/formStyles";
+import { RemainingCount } from "../components/RemainingCount";
 import { formatPoints, formatSignedPoints } from "../format";
 
 // 運営画面（承認画面 AdminSubmissionsPage、参加者の画面 AdminParticipantsPage、メンバーの画面 AdminMembersPage）で共通の道具。
@@ -125,18 +127,25 @@ function failureMessage(status: number, error: string | undefined): string {
       return "ほかの運営が先に無効にしています。最新の一覧を読み込み直しました。";
     case "not_disabled":
       return "ほかの運営が先に有効に戻しています。最新の一覧を読み込み直しました。";
+    case "invalid_input":
+      // 非承認の理由は送る前に同じスキーマで確かめているので、ふつうは出ない
+      return "メンバーに伝える理由を受け付けられませんでした。理由を見直して、もう一度お試しください。";
   }
   if (status === 404) return "対象が見つかりませんでした。最新の一覧を読み込み直しました。";
   if (status === 403) return "この操作は運営のみ利用できます。";
   return "処理に失敗しました。もう一度お試しください。";
 }
 
-function callApi(kind: ActionKind, id: string) {
+/** 操作の API を呼ぶ。reason は非承認でメンバーに伝える理由（整えたあとの値。なければ null） */
+function callApi(kind: ActionKind, id: string, reason: string | null) {
   switch (kind) {
     case "approve":
       return client.api.admin.progress[":progressId"].approve.$post({ param: { progressId: id } });
     case "reject":
-      return client.api.admin.progress[":progressId"].reject.$post({ param: { progressId: id } });
+      return client.api.admin.progress[":progressId"].reject.$post({
+        param: { progressId: id },
+        json: { reason },
+      });
     case "reverse":
       return client.api.admin["point-entries"][":entryId"].reverse.$post({
         param: { entryId: id },
@@ -204,13 +213,13 @@ export function useAdminAction(onDone: (target: ActionTarget, ok: boolean) => vo
   // 同じ描画のうちに 2 回押されても止められるよう、state ではなく ref で見る
   const pending = useRef(false);
 
-  async function send(target: ActionTarget) {
+  async function send(target: ActionTarget, reason: string | null = null) {
     if (pending.current) return;
     pending.current = true;
     setBusy(true);
     setResult(null);
     try {
-      const res = await callApi(target.kind, target.id);
+      const res = await callApi(target.kind, target.id, reason);
       if (res.ok) {
         // 承認で付いた点数は、一覧を読んだ時点ではなく承認した時点の配点なので、応答の値を出す
         const points =
@@ -269,10 +278,13 @@ export function useAdminAction(onDone: (target: ActionTarget, ok: boolean) => vo
     setConfirming({ target, opener });
   }
 
-  /** 確認で「確定する」が押されたとき。応答が返るまで確認は開いたままにし、「送信中…」を出す */
-  function confirm() {
+  /**
+   * 確認で「確定する」が押されたとき。応答が返るまで確認は開いたままにし、「送信中…」を出す。
+   * reason は非承認でメンバーに伝える理由（RejectConfirm が確かめて整えた値。なければ null）
+   */
+  function confirm(reason: string | null = null) {
     if (!confirming || pending.current) return;
-    void send(confirming.target);
+    void send(confirming.target, reason);
   }
 
   /** 確認で「やめる」（か Esc）が押されたとき。開いたボタンへのフォーカスの戻しは ConfirmAction が行う */
@@ -335,6 +347,8 @@ export function RowConfirm({ ids, actions }: { ids: string[]; actions: RowAction
   if (!confirming || !ids.includes(confirming.id)) return null;
   const texts = confirmTexts(confirming);
   if (!texts) return null;
+  // 非承認（参加から外すも）は、メンバーに伝える理由を書ける。確認を閉じると部品ごと消えるので、書きかけも消える
+  if (confirming.kind === "reject") return <RejectConfirm texts={texts} actions={actions} />;
   return (
     <ConfirmAction
       question={texts.question}
@@ -343,8 +357,85 @@ export function RowConfirm({ ids, actions }: { ids: string[]; actions: RowAction
       danger={texts.danger}
       opener={actions.confirmingOpener}
       busy={actions.busy}
-      onConfirm={actions.confirm}
+      onConfirm={() => actions.confirm()}
       onCancel={actions.cancel}
     />
+  );
+}
+
+/**
+ * 非承認・「参加から外す」の確認。確認の中に、メンバーに伝える理由（任意）の入力欄を置く（#65）。
+ * 確定を押したら、送る前に API と同じスキーマ（adminRejectBodySchema）で確かめる。200 文字を超えるなどで通らなければ、
+ * 送らずに欄にエラーを付けてフォーカスを移す（maxLength で黙って切らない。maxLength は UTF-16 で数えるのでスキーマとずれる）。
+ * 送信中は readOnly にする（disabled にするとフォーカスが外れる）。Enter は改行にしたいので form にはしない
+ */
+function RejectConfirm({
+  texts,
+  actions,
+}: {
+  texts: NonNullable<ReturnType<typeof confirmTexts>>;
+  actions: RowActions;
+}) {
+  const id = useId();
+  const [value, setValue] = useState("");
+  const [error, setError] = useState<string | undefined>(undefined);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  function confirm() {
+    if (actions.busy) return;
+    const parsed = adminRejectBodySchema.safeParse({ reason: value });
+    if (!parsed.success) {
+      setError(parsed.error.issues[0]?.message ?? "理由を見直してください");
+      inputRef.current?.focus();
+      return;
+    }
+    actions.confirm(parsed.data.reason ?? null);
+  }
+
+  const describedBy = [`${id}-hint`, `${id}-count`, error && `${id}-error`]
+    .filter(Boolean)
+    .join(" ");
+
+  return (
+    <ConfirmAction
+      question={texts.question}
+      detail={<p>{texts.detail}</p>}
+      confirmLabel={texts.confirmLabel}
+      danger={texts.danger}
+      opener={actions.confirmingOpener}
+      busy={actions.busy}
+      onConfirm={confirm}
+      onCancel={actions.cancel}
+    >
+      <div className="flex w-full flex-col gap-2">
+        <label htmlFor={id} className="font-bold text-ink">
+          メンバーに伝える理由（任意、200 文字まで）
+        </label>
+        <p id={`${id}-hint`} className="text-sm text-ink-muted">
+          理由はメンバーの画面に表示されます。
+        </p>
+        <textarea
+          id={id}
+          ref={inputRef}
+          rows={3}
+          value={value}
+          readOnly={actions.busy}
+          onChange={(e) => {
+            setValue(e.target.value);
+            // 直し始めたら、エラーは消す
+            setError(undefined);
+          }}
+          aria-describedby={describedBy}
+          aria-invalid={error ? true : undefined}
+          className={`${inputClass} ${borderFor(error)}`}
+        />
+        <RemainingCount id={id} value={value} max={RELEASED_NOTE_MAX} />
+        {error && (
+          <p id={`${id}-error`} className="text-sm font-bold text-red-700">
+            ＊{error}
+          </p>
+        )}
+      </div>
+    </ConfirmAction>
   );
 }

@@ -190,6 +190,29 @@ export const memberTaskSchema = taskBaseSchema.extend({
     .extend({ status: z.enum(["in_progress", "submitted", "completed"]) })
     .nullable(),
 });
+
+/**
+ * 運営に外された参加の知らせ（タスクの詳細の adminRelease）。外された本人にだけ返す。
+ * 取り消した運営の名前は含めない
+ */
+export const adminReleaseSchema = z.object({
+  /** 外された日時（ISO 8601, UTC。progress.updated_at） */
+  releasedAt: z.string(),
+  /** 運営が書いた理由。書かなかった・この機能の前に外された・無効化で外れたときは null */
+  note: z.string().nullable(),
+});
+export type AdminRelease = z.infer<typeof adminReleaseSchema>;
+
+/**
+ * メンバー向けのタスクの詳細（GET /api/tasks/:taskId）の応答。一覧と共通の memberTaskSchema に adminRelease を足したもの。
+ * adminRelease は「その人のそのタスクでの直近の参加が運営に外されたもので、外されてから 30 日以内」のときだけ入り、ほかは null。
+ * 一覧（GET /api/tasks）には足さない（理由を返す場所を詳細だけにするため）
+ */
+export const memberTaskDetailSchema = memberTaskSchema.extend({
+  adminRelease: adminReleaseSchema.nullable(),
+});
+export type MemberTaskDetail = z.infer<typeof memberTaskDetailSchema>;
+
 /**
  * GET /api/tasks の応答。新しい順に LIST_LIMIT 件まで。
  * truncated は、それより古いタスクがあって切り捨てたかどうか
@@ -277,15 +300,22 @@ export function taskTextLength(value: string): number {
 
 /**
  * タイトル・説明の値（整えたあと）の問題を 1 つ返す。問題がなければ undefined。
- * 確かめる順番は 単独サロゲート → 改行（タイトルだけ） → 使えない文字 → 見えない文字だけ → 文字数 で、最初に見つかったものだけを返す
+ * 確かめる順番は 単独サロゲート → 改行（タイトルだけ） → 使えない文字 → 見えない文字だけ → 文字数 で、最初に見つかったものだけを返す。
+ * invisibleMessage は見えない文字だけのときの文。任意の項目（非承認の理由）では「入力してください」がそぐわないので差し替える
  */
-function taskTextProblem(value: string, label: string, max: number, multiLine: boolean) {
+function taskTextProblem(
+  value: string,
+  label: string,
+  max: number,
+  multiLine: boolean,
+  invisibleMessage = `${label}を入力してください`,
+) {
   if (LONE_SURROGATE.test(value)) return `${label}に使えない文字が含まれています`;
   if (!multiLine && /[\r\n]/.test(value)) return `${label}に改行は使えません`;
   if ((multiLine ? FORBIDDEN_MULTI_LINE : FORBIDDEN_SINGLE_LINE).test(value)) {
     return `${label}に使えない文字が含まれています`;
   }
-  if (isInvisibleOnly(value)) return `${label}を入力してください`;
+  if (isInvisibleOnly(value)) return invisibleMessage;
   // コードポイントで数える（DB の length() と同じ）
   if ([...value].length > max) return `${label}は${max}文字以内にしてください`;
   return undefined;
@@ -534,6 +564,17 @@ export const activeTaskSchema = z.object({
   }),
 });
 
+/** マイページの「運営に取り消された参加」の 1 件。理由（note）は含めない（タスクの詳細でだけ見せる） */
+export const adminReleasedTaskSchema = z.object({
+  progressId: z.string(),
+  task: z.object({ id: z.string(), title: z.string() }),
+  /** 外された日時（ISO 8601, UTC） */
+  releasedAt: z.string(),
+});
+
+/** マイページに出す「運営に取り消された参加」の件数の上限 */
+export const ADMIN_RELEASED_TASKS_LIMIT = 20;
+
 /** GET /api/me/history の応答（マイページの獲得履歴の続き） */
 export const myHistoryResponseSchema = z.object({
   items: z.array(myHistoryItemSchema),
@@ -544,6 +585,11 @@ export const myHistoryResponseSchema = z.object({
 export const mySummaryResponseSchema = pointStandingSchema.extend({
   user: userSchema,
   activeTasks: z.array(activeTaskSchema),
+  /**
+   * 直近の参加が運営に外されたもので、外されてから 30 日以内のタスク。外された日時の新しい順に
+   * ADMIN_RELEASED_TASKS_LIMIT 件まで
+   */
+  adminReleasedTasks: z.array(adminReleasedTaskSchema),
   history: myHistoryResponseSchema,
 });
 
@@ -565,6 +611,7 @@ export const userProfileResponseSchema = pointStandingSchema.extend({
 export type PublicHistoryItem = z.infer<typeof publicHistoryItemSchema>;
 export type MyHistoryItem = z.infer<typeof myHistoryItemSchema>;
 export type ActiveTask = z.infer<typeof activeTaskSchema>;
+export type AdminReleasedTask = z.infer<typeof adminReleasedTaskSchema>;
 export type MyHistoryResponse = z.infer<typeof myHistoryResponseSchema>;
 export type MySummaryResponse = z.infer<typeof mySummaryResponseSchema>;
 export type UserHistoryResponse = z.infer<typeof userHistoryResponseSchema>;
@@ -672,6 +719,44 @@ export const adminApproveResponseSchema = z.object({
   /** 足した付与の行 */
   entry: adminPointEntrySchema,
 });
+
+// ---- 非承認・参加から外すときに、メンバーに伝える理由（#65） ----
+
+/** 理由の上限（文字数）。DB の CHECK progress_released_note（length() between 1 and 200）と同じ */
+export const RELEASED_NOTE_MAX = 200;
+
+/**
+ * 理由の文字列。改行を \n にそろえる → 前後の空白を取る → NFC の順に整え、空になったら null（理由なし）にする。
+ * 空でなければタスクの説明と同じ決まり（taskTextProblem）で確かめる。改行とタブは使えるが、ほかの制御文字・双方向制御文字・
+ * 単独サロゲートは断り、見えない文字だけの値も断る（空白だけは理由なしとして通す）。長さはコードポイントで数える（DB の length() と同じ）。
+ * 画面の「残り◯文字」は、同じ順に整えて数える taskTextLength で出せる
+ */
+const releasedNoteText = z
+  .string("理由は文字列で指定してください")
+  .overwrite(normalizeNewlines)
+  .trim()
+  .normalize("NFC")
+  .superRefine((value, ctx) => {
+    if (value === "") return;
+    const message = taskTextProblem(
+      value,
+      "理由",
+      RELEASED_NOTE_MAX,
+      true,
+      "理由が見えない文字だけになっています",
+    );
+    if (message) ctx.addIssue({ code: "custom", message });
+  })
+  .transform((value) => (value === "" ? null : value));
+
+/**
+ * POST /api/admin/progress/:progressId/reject の本文（任意）。本文なし・{}・reason が空文字や null なら理由なし。
+ * reason が文字列でも null でもない本文、知らない項目がある本文は断る（黙って理由なしにしない）
+ */
+export const adminRejectBodySchema = z.strictObject(
+  { reason: releasedNoteText.nullable().optional() },
+  "本文は { reason } の形で指定してください",
+);
 
 /** POST /api/admin/progress/:progressId/reject の応答 */
 export const adminRejectResponseSchema = z.object({

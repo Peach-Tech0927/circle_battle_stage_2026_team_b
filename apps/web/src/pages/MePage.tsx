@@ -1,5 +1,6 @@
 import {
   type ActiveTask,
+  type AdminReleasedTask,
   type MyHistoryItem,
   type MyHistoryResponse,
   type MySummaryResponse,
@@ -21,7 +22,7 @@ import { PageTitle } from "../components/PageTitle";
 import { PointStanding } from "../components/PointStanding";
 import { Points } from "../components/Points";
 import { TextLink } from "../components/TextLink";
-import { displayName, formatDateTime } from "../format";
+import { displayName, formatDateTime, formatMonthDay } from "../format";
 import { myStatusTone } from "../taskDisplay";
 import { type Page, usePagedList } from "../usePagedList";
 import { useLoad } from "../useLoad";
@@ -107,6 +108,7 @@ function MeContent({ data }: { data: MySummaryResponse }) {
             ))}
           </ul>
         )}
+        <AdminReleasedTasks items={data.adminReleasedTasks} />
       </Card>
 
       <Card title="獲得履歴">
@@ -115,6 +117,35 @@ function MeContent({ data }: { data: MySummaryResponse }) {
 
       <LogoutAllSection />
     </>
+  );
+}
+
+/**
+ * 運営に取り消された参加（直近の参加が運営に外されたもので、外されてから 30 日以内）。0 件なら小見出しごと出さない。
+ * 理由はここには出さず、タスクの詳細で見せる（#65）
+ */
+function AdminReleasedTasks({ items }: { items: AdminReleasedTask[] }) {
+  if (items.length === 0) return null;
+  return (
+    <div className="flex w-full flex-col gap-2">
+      <h3 className="font-bold text-ink">運営に取り消された参加</h3>
+      <ul aria-label="運営に取り消された参加" className="flex w-full flex-col gap-2">
+        {items.map((item) => (
+          <li
+            key={item.progressId}
+            className="flex flex-col gap-1 rounded-2xl bg-sand-50 px-4 py-3"
+          >
+            <TextLink to={`/tasks/${encodeURIComponent(item.task.id)}`} className="break-all">
+              {item.task.title}
+            </TextLink>
+            <p className="text-sm text-ink-muted">
+              取り消された日:{" "}
+              <time dateTime={item.releasedAt}>{formatMonthDay(item.releasedAt)}</time>
+            </p>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
