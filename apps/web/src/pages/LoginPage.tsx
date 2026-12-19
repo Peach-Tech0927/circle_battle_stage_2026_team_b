@@ -10,7 +10,7 @@ import { PageTitle } from "../components/PageTitle";
 const RETRY_LATER = "時間をおいて再度お試しください。続く場合は運営に連絡してください。";
 
 /**
- * API（apps/api/src/auth/routes.ts）が返す login_error ごとの文。利用者に向けて書く（設定の直し方は README に書く）。
+ * API（apps/api/src/auth/routes.ts）が返す login_error ごとの文。利用者に向けて書く（設定の直し方は docs/development.md に書く）。
  * ここにない値は URL を書き換えれば誰でも入れられるので、値そのものは画面に出さない
  */
 const LOGIN_ERRORS: Record<string, string> = {
