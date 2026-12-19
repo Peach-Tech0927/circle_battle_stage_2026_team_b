@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router";
 import { beforeEach, expect, test, vi } from "vitest";
+import { spokenText, visibleText } from "../../test/text";
 import { AuthProvider, useAuth } from "../auth";
 import { AdminSubmissionsPage } from "./AdminSubmissionsPage";
 
@@ -29,7 +30,7 @@ const submission = (id: string, name: string, title: string): AdminSubmission =>
   user: user(`user-${id}`, name),
   task: { id: `task-${id}`, title, type: "contribution", rewardPoints: 30 },
   joinedAt: "2026-12-01T00:00:00.000Z",
-  // 日本時間では 2026/12/10 09:00
+  // 日本時間では 2026年12月10日 09:00
   submittedAt: "2026-12-10T00:00:00.000Z",
 });
 
@@ -122,9 +123,15 @@ test("承認待ちの一覧に、メンバー・タスク・種類・配点・�
   expect(within(row).getByRole("link", { name: "写真を撮る" }).getAttribute("href")).toBe(
     "/admin/tasks/task-p1/participants",
   );
+  // 名前はメンバー画面と同じく、そのユーザーのページへのリンク
+  expect(within(row).getByRole("link", { name: "桃 花子" }).getAttribute("href")).toBe(
+    "/users/user-p1",
+  );
   expect(row.textContent).toContain("貢献タスク");
-  expect(row.textContent).toContain("30 ポイント");
-  expect(row.textContent).toContain("2026/12/10 09:00");
+  // ポイントと日時は、メンバー画面と同じ書き方。ポイントは読み上げでは「30ポイント」
+  expect(visibleText(row)).toContain("配点30pt依頼の日時");
+  expect(spokenText(row)).toContain("配点30ポイント依頼の日時");
+  expect(row.textContent).toContain("2026年12月10日 09:00");
   expect(within(row).getByRole("button", { name: "承認する" })).toBeTruthy();
   expect(within(row).getByRole("button", { name: "非承認にする" })).toBeTruthy();
 });
@@ -177,9 +184,7 @@ test("承認すると、結果を出して一覧を読み直す", async () => {
 
   const notice = await screen.findByRole("status");
   expect(notice.textContent).toContain("承認しました");
-  expect(notice.textContent).toContain(
-    "桃 花子 さんの「写真を撮る」を承認しました（+45 ポイント）",
-  );
+  expect(notice.textContent).toContain("桃 花子 さんの「写真を撮る」を承認しました（+45pt）");
   expect(await screen.findByText("承認待ちの参加はありません。")).toBeTruthy();
   expect(countOf("POST /api/admin/progress/p1/approve")).toBe(1);
   expect(countOf("GET /api/admin/submissions")).toBe(2);
@@ -264,9 +269,14 @@ test("最近の承認は、確認のうえで取り消せる", async () => {
   await renderPage();
 
   const recent = recentRowOf("桃 花子");
-  expect(recent.textContent).toContain("2026/12/11 12:30");
+  expect(within(recent).getByRole("link", { name: "桃 花子" }).getAttribute("href")).toBe(
+    "/users/user-e1",
+  );
+  expect(visibleText(recent)).toContain("付けたポイント20pt承認の日時");
+  expect(spokenText(recent)).toContain("付けたポイント20ポイント承認の日時");
+  expect(recent.textContent).toContain("2026年12月11日 12:30");
   await userEvent.click(within(recent).getByRole("button", { name: "承認を取り消す" }));
-  expect(recentRowOf("桃 花子").textContent).toContain("20 ポイントを差し引き");
+  expect(recentRowOf("桃 花子").textContent).toContain("20pt を差し引き");
   expect(countOf("POST /api/admin/point-entries/e1/reverse")).toBe(0);
   await userEvent.click(
     within(recentRowOf("桃 花子")).getByRole("button", { name: "取り消しを確定する" }),

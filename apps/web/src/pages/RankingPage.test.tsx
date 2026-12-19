@@ -3,6 +3,7 @@ import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { callsTo, deferred, me, mockApi, publicUser, renderApp } from "../../test/fake-api";
+import { spokenText, visibleText } from "../../test/text";
 
 // 日本時間の 2026-12-14（月）0:00 〜 2026-12-21（月）0:00 の手前
 const week = { weekStart: "2026-12-13T15:00:00.000Z", nextWeekStart: "2026-12-20T15:00:00.000Z" };
@@ -40,21 +41,25 @@ test("同点は同じ順位で並び、自分の行には「あなた」が付�
   const rows = within(list).getAllByRole("listitem");
   // 行の文字にはアイコンの代わりの 1 文字も入るので、順位・名前・ポイントの並びで確かめる
   expect(rows).toHaveLength(3);
-  expect(rows[0]!.textContent).toMatch(/^1位.*あおい30pt$/);
-  expect(rows[1]!.textContent).toMatch(/^1位.*自分あなた30pt$/);
+  // ポイントは、見える文字は「30pt」、読み上げでは「30ポイント」
+  expect(visibleText(rows[0])).toMatch(/^1位.*あおい30pt$/);
+  expect(spokenText(rows[0])).toMatch(/^1位.*あおい30ポイント$/);
+  expect(visibleText(rows[1])).toMatch(/^1位.*自分あなた30pt$/);
+  expect(spokenText(rows[1])).toMatch(/^1位.*自分あなた30ポイント$/);
   // 表示名がない人は GitHub のユーザー名
-  expect(rows[2]!.textContent).toMatch(/^3位.*c-gh10pt$/);
+  expect(visibleText(rows[2])).toMatch(/^3位.*c-gh10pt$/);
+  expect(spokenText(rows[2])).toMatch(/^3位.*c-gh10ポイント$/);
   expect(within(rows[0]!).queryByText("あなた")).toBeNull();
   // 名前はそのユーザーのページへのリンク
   expect(within(rows[0]!).getByRole("link", { name: "あおい" }).getAttribute("href")).toBe(
     "/users/a",
   );
   expect(screen.getByText("あなたの順位").nextElementSibling?.textContent).toBe("1位");
-  expect(screen.getByText("あなたの今週の合計").nextElementSibling?.textContent).toBe("30pt");
+  expect(visibleText(screen.getByText("あなたの今週の合計").nextElementSibling)).toBe("30pt");
   expect(screen.getByText("期間: 12月14日（月）〜12月20日（日）（日本時間）")).toBeTruthy();
 });
 
-test("順位がない（合計 0 以下）ときは「—」を出し、だれも載っていなければその旨を出す", async () => {
+test("順位がない（合計 0 以下）ときは「なし」を出し、だれも載っていなければその旨を出す", async () => {
   mockApi({
     "GET /api/ranking": () => Response.json(ranking("week", [], { rank: null, points: -10 })),
     "GET /api/ranking/rising": () => Response.json(noRising),
@@ -62,8 +67,11 @@ test("順位がない（合計 0 以下）ときは「—」を出し、だれ�
   renderApp("/ranking");
 
   expect(await screen.findByText("今週はまだ、ポイントを獲得した人がいません。")).toBeTruthy();
-  expect(screen.getByText("あなたの順位").nextElementSibling?.textContent).toBe("—");
-  expect(screen.getByText("あなたの今週の合計").nextElementSibling?.textContent).toBe("-10pt");
+  expect(screen.getByText("あなたの順位").nextElementSibling?.textContent).toBe("なし");
+  expect(visibleText(screen.getByText("あなたの今週の合計").nextElementSibling)).toBe("-10pt");
+  expect(spokenText(screen.getByText("あなたの今週の合計").nextElementSibling)).toBe(
+    "マイナス10ポイント",
+  );
   expect(screen.queryByRole("list", { name: "今週のランキング" })).toBeNull();
 });
 

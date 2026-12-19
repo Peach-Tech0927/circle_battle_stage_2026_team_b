@@ -16,8 +16,9 @@ import { LoadError, LoadMore, Loading } from "../components/LoadState";
 import { Notice } from "../components/Notice";
 import { PageTitle } from "../components/PageTitle";
 import { PointStanding } from "../components/PointStanding";
+import { Points } from "../components/Points";
 import { TextLink } from "../components/TextLink";
-import { displayName, formatDateTime, formatSignedPoints } from "../format";
+import { displayName, formatDateTime } from "../format";
 import { isId } from "../ids";
 import { type Page, usePagedList } from "../usePagedList";
 import { useLoad } from "../useLoad";
@@ -147,7 +148,7 @@ function UserHistoryList({ userId, first }: { userId: string; first: Page<Public
               </p>
             </div>
             <p className="shrink-0 font-num text-lg font-semibold">
-              {formatSignedPoints(item.points)}
+              <Points value={item.points} signed />
             </p>
           </li>
         ))}

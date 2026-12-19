@@ -14,8 +14,9 @@ import { Card } from "../components/Card";
 import { LoadError, LoadMore, Loading } from "../components/LoadState";
 import { PageTitle } from "../components/PageTitle";
 import { PointStanding } from "../components/PointStanding";
+import { Points } from "../components/Points";
 import { TextLink } from "../components/TextLink";
-import { displayName, formatDateTime, formatPoints, formatSignedPoints } from "../format";
+import { displayName, formatDateTime } from "../format";
 import { myStatusTone } from "../taskDisplay";
 import { type Page, usePagedList } from "../usePagedList";
 import { useLoad } from "../useLoad";
@@ -94,7 +95,7 @@ function MeContent({ data }: { data: MySummaryResponse }) {
                   <Badge tone={myStatusTone(active)}>{ACTIVE_STATUS_LABELS[active.status]}</Badge>
                 </div>
                 <p className="text-sm text-ink-muted">
-                  {TASK_TYPE_LABELS[active.task.type]}・{formatPoints(active.task.rewardPoints)}
+                  {TASK_TYPE_LABELS[active.task.type]}・<Points value={active.task.rewardPoints} />
                 </p>
               </li>
             ))}
@@ -163,7 +164,7 @@ function MyHistoryRow({ item }: { item: MyHistoryItem }) {
           reversedGrant ? "text-ink-muted line-through" : "text-ink"
         }`}
       >
-        {formatSignedPoints(item.points)}
+        <Points value={item.points} signed />
       </p>
     </li>
   );

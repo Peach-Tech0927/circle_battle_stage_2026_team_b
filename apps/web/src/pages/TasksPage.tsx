@@ -13,6 +13,7 @@ import { LoadError, Loading } from "../components/LoadState";
 import { PageTitle } from "../components/PageTitle";
 import { PillNav } from "../components/PillNav";
 import { WeekRankingPanel } from "../components/WeekRankingPanel";
+import { pointsSpeech } from "../format";
 import {
   closesAtLabel,
   myStatusLabel,
@@ -50,15 +51,20 @@ function PointBubble({ task }: { task: MemberTask }) {
     <span
       className={`row-span-2 flex h-14 min-w-14 shrink-0 flex-col items-center justify-center rounded-2xl px-1.5 sm:row-span-1 sm:h-16 sm:min-w-16 ${color}`}
     >
-      {/* 4 桁以上（最大 10000）は、札からはみ出さないよう文字を小さくする */}
+      {/* 4 桁以上（最大 10000）は、札からはみ出さないよう文字を小さくする。
+          数字と単位は見た目のためだけに分けているので隠し、読み上げ用の文を札の中に置く */}
       <span
+        aria-hidden="true"
         className={`font-num leading-none font-bold ${
           task.rewardPoints >= 1000 ? "text-lg" : "text-xl sm:text-2xl"
         }`}
       >
         {task.rewardPoints}
       </span>
-      <span className="font-num text-xs font-semibold">pt</span>
+      <span aria-hidden="true" className="font-num text-xs font-semibold">
+        pt
+      </span>
+      <span className="sr-only">{pointsSpeech(task.rewardPoints)}</span>
     </span>
   );
 }

@@ -14,14 +14,14 @@ import { ButtonLink } from "../components/Button";
 import { Card } from "../components/Card";
 import { LoadError, Loading } from "../components/LoadState";
 import { PageTitle } from "../components/PageTitle";
-import { displayName } from "../format";
+import { Points } from "../components/Points";
+import { UserLink } from "../components/UserLink";
+import { displayName, formatDateTime } from "../format";
 import { isId } from "../ids";
 import {
   ActionButton,
   RowConfirm,
   type RowActions,
-  UserBadge,
-  formatJst,
   useAdminAction,
   useLatestLoad,
 } from "./adminApproval";
@@ -93,7 +93,9 @@ function Participants({ taskId }: { taskId: string }) {
               <dt className="font-bold text-ink-muted">種類</dt>
               <dd>{TASK_TYPE_LABELS[data.task.type]}</dd>
               <dt className="font-bold text-ink-muted">いまの配点</dt>
-              <dd>{data.task.rewardPoints} ポイント</dd>
+              <dd>
+                <Points value={data.task.rewardPoints} />
+              </dd>
               <dt className="font-bold text-ink-muted">募集</dt>
               {/* メンバーのタスク詳細と同じく、満員・締め切りも反映した状態を出す */}
               <dd>
@@ -143,17 +145,17 @@ function ParticipantRow({
   const { grant } = participant;
   return (
     <li className="flex flex-col gap-3 rounded-2xl bg-sand-50 p-4">
-      <UserBadge user={participant.user} />
+      <UserLink user={participant.user} />
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
         <dt className="font-bold text-ink-muted">状態</dt>
         <dd>{statusLabels[participant.status]}</dd>
         <dt className="font-bold text-ink-muted">参加した日時</dt>
-        <dd>{formatJst(participant.joinedAt)}</dd>
+        <dd>{formatDateTime(participant.joinedAt)}</dd>
         {grant && (
           <>
             <dt className="font-bold text-ink-muted">付けたポイント</dt>
             <dd>
-              {grant.points} ポイント（{formatJst(grant.createdAt)} に承認）
+              <Points value={grant.points} />（{formatDateTime(grant.createdAt)} に承認）
             </dd>
           </>
         )}

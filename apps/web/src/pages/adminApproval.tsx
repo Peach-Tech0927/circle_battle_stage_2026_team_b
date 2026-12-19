@@ -1,39 +1,14 @@
-import { type PublicUser, adminApproveResponseSchema } from "@app/shared";
+import { adminApproveResponseSchema } from "@app/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { client, failureOf, type LoadFailure } from "../api";
 import type { ActionResultValue } from "../components/ActionResult";
-import { Avatar } from "../components/Avatar";
 import { Button } from "../components/Button";
 import { ConfirmAction } from "../components/ConfirmAction";
-import { displayName } from "../format";
+import { formatPoints, formatSignedPoints } from "../format";
 
 // 運営画面（承認画面 AdminSubmissionsPage、参加者の画面 AdminParticipantsPage、メンバーの画面 AdminMembersPage）で共通の道具。
-// 承認・非承認・取り消し・メンバーの無効化と解除の呼び出しと結果の文、読み直しの世代管理、日時とメンバーの表示をまとめる。
-// 結果の表示（ActionResult）と確認（ConfirmAction）は、メンバーの画面と共通の部品を使う。
-
-const jstFormat = new Intl.DateTimeFormat("ja-JP", {
-  timeZone: "Asia/Tokyo",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-});
-
-/** ISO 8601（UTC）を日本時間で出す。端末のタイムゾーンには左右されない */
-export function formatJst(iso: string): string {
-  return jstFormat.format(new Date(iso));
-}
-
-/** メンバーのアイコンと名前 */
-export function UserBadge({ user }: { user: PublicUser }) {
-  return (
-    <span className="flex min-w-0 items-center gap-2">
-      <Avatar url={user.avatarUrl} name={displayName(user)} />
-      <span className="min-w-0 font-bold break-all">{displayName(user)}</span>
-    </span>
-  );
-}
+// 承認・非承認・取り消し・メンバーの無効化と解除の呼び出しと結果の文、読み直しの世代管理をまとめる。
+// 結果の表示（ActionResult）と確認（ConfirmAction）、日時とポイントの書き方（format.ts）、名前（UserLink）は、メンバーの画面と共通のものを使う。
 
 /**
  * 一覧を読み、reload で読み直す。読み直しのたびに前の読み込みの結果を捨てる（effect の後片付けで ignore を立てる）。
@@ -84,7 +59,7 @@ const successTitles: Record<ActionKind, string> = {
 
 function successMessage(target: ActionTarget): string {
   if (target.kind === "approve") {
-    const points = target.points === undefined ? "" : `（+${target.points} ポイント）`;
+    const points = target.points === undefined ? "" : `（${formatSignedPoints(target.points)}）`;
     return `${target.label}を承認しました${points}。`;
   }
   if (target.kind === "reject") return `${target.label}を非承認にしました。`;
@@ -164,7 +139,7 @@ function confirmTexts(target: ActionTarget) {
     };
   }
   if (target.kind === "reverse") {
-    const points = target.points === undefined ? "" : `${target.points} ポイントを差し引き、`;
+    const points = target.points === undefined ? "" : `${formatPoints(target.points)} を差し引き、`;
     return {
       question: `${target.label}の承認を取り消しますか？`,
       detail: `${points}承認待ちに戻します。`,

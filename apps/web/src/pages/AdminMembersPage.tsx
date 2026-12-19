@@ -6,13 +6,12 @@ import { Badge } from "../components/Badge";
 import { Card } from "../components/Card";
 import { LoadError, Loading } from "../components/LoadState";
 import { PageTitle } from "../components/PageTitle";
-import { displayName } from "../format";
+import { UserLink } from "../components/UserLink";
+import { displayName, formatDateTime } from "../format";
 import {
   ActionButton,
   RowConfirm,
   type RowActions,
-  UserBadge,
-  formatJst,
   useAdminAction,
   useLatestLoad,
 } from "./adminApproval";
@@ -86,7 +85,7 @@ function MemberRow({
   return (
     <li className="flex flex-col gap-3 rounded-2xl bg-sand-50 p-4">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <UserBadge user={member} />
+        <UserLink user={member} />
         {member.isAdmin && <Badge>運営</Badge>}
         <Badge tone="neutral">{disabled ? "無効" : "有効"}</Badge>
       </div>
@@ -96,7 +95,7 @@ function MemberRow({
         {member.disabledAt !== null && (
           <>
             <dt className="font-bold text-ink-muted">無効にした日時</dt>
-            <dd>{formatJst(member.disabledAt)}</dd>
+            <dd>{formatDateTime(member.disabledAt)}</dd>
           </>
         )}
       </dl>

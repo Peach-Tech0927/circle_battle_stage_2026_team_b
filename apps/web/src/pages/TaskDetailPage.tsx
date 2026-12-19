@@ -10,8 +10,8 @@ import { Card } from "../components/Card";
 import { ConfirmAction } from "../components/ConfirmAction";
 import { LoadError, Loading } from "../components/LoadState";
 import { PageTitle } from "../components/PageTitle";
+import { Points } from "../components/Points";
 import { TextLink } from "../components/TextLink";
-import { formatPoints } from "../format";
 import { isId } from "../ids";
 import {
   closesAtLabel,
@@ -105,7 +105,9 @@ function TaskFacts({ task }: { task: MemberTask }) {
     <dl className="grid w-full grid-cols-2 gap-2 sm:grid-cols-3">
       <Fact label="種類">{TASK_TYPE_LABELS[task.type]}</Fact>
       <Fact label="ポイント">
-        <span className="font-num text-xl font-semibold">{formatPoints(task.rewardPoints)}</span>
+        <span className="font-num text-xl font-semibold">
+          <Points value={task.rewardPoints} />
+        </span>
       </Fact>
       <Fact label="募集">
         <Badge tone={recruitmentTone(task)}>{recruitmentLabel(task)}</Badge>

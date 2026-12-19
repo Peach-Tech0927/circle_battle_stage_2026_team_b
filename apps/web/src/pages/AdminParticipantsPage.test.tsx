@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { beforeEach, expect, test, vi } from "vitest";
+import { spokenText, visibleText } from "../../test/text";
 import { AuthProvider, useAuth } from "../auth";
 import { AdminParticipantsPage } from "./AdminParticipantsPage";
 
@@ -112,7 +113,14 @@ test("状態ごとに出せる操作だけを出し、完了には付けたポ�
   expect(buttonNames("桃 花子")).toEqual(["非承認にする"]);
   expect(rowOf("梅 次郎").textContent).toContain("承認待ち");
   expect(buttonNames("梅 次郎")).toEqual(["承認する", "非承認にする"]);
-  expect(rowOf("桜 三郎").textContent).toContain("25 ポイント（2026/12/03 09:00 に承認）");
+  // ポイントと日時は、メンバー画面と同じ書き方。ポイントは読み上げでは「25ポイント」
+  expect(visibleText(rowOf("桜 三郎"))).toContain("25pt（2026年12月3日 09:00 に承認）");
+  expect(spokenText(rowOf("桜 三郎"))).toContain("25ポイント（2026年12月3日 09:00 に承認）");
+  expect(rowOf("桜 三郎").textContent).toContain("参加した日時2026年12月1日 09:00");
+  // 名前はメンバー画面と同じく、そのユーザーのページへのリンク
+  expect(within(rowOf("桜 三郎")).getByRole("link", { name: "桜 三郎" }).getAttribute("href")).toBe(
+    "/users/user-p3",
+  );
   expect(buttonNames("桜 三郎")).toEqual(["承認を取り消す"]);
   expect(buttonNames("運営 太郎")).toEqual([]);
   expect(rowOf("運営 太郎").textContent).toContain("自分の分は操作できません");

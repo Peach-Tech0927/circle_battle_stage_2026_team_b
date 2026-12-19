@@ -54,6 +54,10 @@ test("名前・GitHub 名・運営かどうか・状態を出す。自分には�
   expect(await screen.findByRole("heading", { name: "メンバー（3 人）" })).toBeTruthy();
 
   const taro = rowOf("桃 太郎");
+  // 名前はメンバー画面と同じく、そのユーザーのページへのリンク（無効な人のページも開ける）
+  expect(within(taro).getByRole("link", { name: "桃 太郎" }).getAttribute("href")).toBe(
+    "/users/u1",
+  );
   expect(within(taro).getByText("u1-gh")).toBeTruthy();
   expect(within(taro).getByText("有効")).toBeTruthy();
   expect(within(taro).queryByText("運営")).toBeNull();
@@ -63,8 +67,9 @@ test("名前・GitHub 名・運営かどうか・状態を出す。自分には�
   const u2 = rowOf("u2-gh");
   expect(within(u2).getByText("運営")).toBeTruthy();
   expect(within(u2).getByText("無効")).toBeTruthy();
-  // 日本時間
-  expect(within(u2).getByText("2026/12/10 09:00")).toBeTruthy();
+  expect(within(u2).getByRole("link", { name: "u2-gh" }).getAttribute("href")).toBe("/users/u2");
+  // 日本時間。メンバー画面と同じ書き方
+  expect(within(u2).getByText("2026年12月10日 09:00")).toBeTruthy();
   expect(within(u2).getByRole("button", { name: "有効に戻す" })).toBeTruthy();
 
   const mine = rowOf("自分");
