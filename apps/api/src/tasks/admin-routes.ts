@@ -2,55 +2,11 @@ import { closesAtPastIssues, createTaskSchema, updateTaskSchema } from "@app/sha
 import { and, eq, notExists } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { Hono } from "hono";
-import { validator } from "hono/validator";
 import { pointEntries, progress, tasks } from "../db/schema";
 import { jsonBodyLimit } from "../body-limit";
 import type { AppEnv } from "../env";
+import { jsonInput } from "../json-input";
 import { editTask } from "./task-edit";
-
-/** 400 で返すエラー 1 件。zod の issue のうち、画面が項目ごとのエラーを出すのに使う部分 */
-type InputIssue = { code: string; path: PropertyKey[]; message: string };
-
-/** zod のスキーマのうち、ここで使う部分。api は zod に直接依存しないので、形だけで受け取る */
-type Parser<T> = {
-  safeParse(
-    value: unknown,
-  ): { success: true; data: T } | { success: false; error: { issues: InputIssue[] } };
-};
-
-/**
- * JSON として読む Content-Type か。hono の validator と同じ判定（application/json と application/◯◯+json。charset などの付加は無視）。
- * これに当たらない本文を、validator は読まずに {} として渡してくる
- */
-function isJsonContentType(contentType: string | undefined): boolean {
-  const mediaType = (contentType ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
-  return /^application\/([\w.-]+\+)?json$/.test(mediaType);
-}
-
-/**
- * 本文を検証し、RPC クライアントにも入力の型を伝える。
- * Content-Type が JSON でなければ 415 で断る（{} として検証すると、全項目が未入力のエラーになって原因が分かりにくいため）。
- * 本文のない POST・DELETE を落とさないよう、アプリ全体ではなく本文を受けるルートにだけ掛ける
- */
-const taskJson = <T>(schema: Parser<T>) =>
-  validator("json", (value, c) => {
-    if (!isJsonContentType(c.req.header("Content-Type"))) {
-      return c.json({ ok: false, error: "unsupported_media_type" }, 415);
-    }
-    const result = schema.safeParse(value);
-
-    if (!result.success) {
-      return c.json(
-        {
-          ok: false,
-          error: "invalid_input",
-          issues: result.error.issues,
-        },
-        400,
-      );
-    }
-    return result.data;
-  });
 
 /**
  * 外部キー違反のエラーかどうか。D1 のエラーは drizzle に包まれて cause に入ることがあるので、cause もたどる
@@ -68,7 +24,7 @@ export function isForeignKeyError(error: unknown): boolean {
 export const adminTaskRoutes = new Hono<AppEnv>()
 
   // タスクの作成
-  .post("/", jsonBodyLimit, taskJson(createTaskSchema), async (c) => {
+  .post("/", jsonBodyLimit, jsonInput(createTaskSchema), async (c) => {
     const user = c.var.user;
     // requireAdmin を通っているので、ここに来る時点で必ずログイン済み。
     // 型の上では null がありうるので、下で user.id を使うために確かめている。
@@ -110,7 +66,7 @@ export const adminTaskRoutes = new Hono<AppEnv>()
   })
 
   // タスクの編集（部分更新）。送った項目だけを変える
-  .patch("/:taskId", jsonBodyLimit, taskJson(updateTaskSchema), async (c) => {
+  .patch("/:taskId", jsonBodyLimit, jsonInput(updateTaskSchema), async (c) => {
     const input = c.req.valid("json");
     const taskId = c.req.param("taskId");
     const db = drizzle(c.env.DB);
