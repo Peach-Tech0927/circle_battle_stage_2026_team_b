@@ -382,7 +382,8 @@ function TaskDetail({ taskId }: { taskId: string }) {
             <p>{cannotJoinMessage(task)}</p>
           ))}
 
-        {my !== null && my.status !== "completed" && (
+        {/* 判定の依頼の前（参加中）だけに出す。承認待ちでは、下の「運営の確認を待っています。」だけにする */}
+        {my?.status === "in_progress" && (
           <p>
             取り組んだ成果は Discord
             で提出してください。提出したら「判定をお願いする」を押すと、運営が確認します。

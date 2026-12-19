@@ -178,6 +178,14 @@ describe("状態ごとのボタン", () => {
     expect(button("判定の依頼を取り下げる")).not.toBeNull();
     expect(button("辞退する")).not.toBeNull();
     expect(button("判定をお願いする")).toBeNull();
+    // 判定の依頼は済んでいるので、「判定をお願いする」を押すよう促す文は出さず、待っていることだけを伝える
+    expect(within(myCard()).getByText("運営の確認を待っています。")).toBeTruthy();
+    expect(within(myCard()).queryByText(/判定をお願いする/)).toBeNull();
+  });
+
+  test("参加中なら、成果を提出して「判定をお願いする」を押すよう促す", async () => {
+    await openWith(memberTask({ myProgress: inProgress }));
+    expect(within(myCard()).getByText(/提出したら「判定をお願いする」を押すと/)).toBeTruthy();
   });
 
   test("完了なら操作のボタンは出さない", async () => {

@@ -8,6 +8,7 @@ import { WeekRankingPanel } from "../components/WeekRankingPanel";
 import { pointsSpeech } from "../format";
 import {
   closesAtLabel,
+  isSubdued,
   myStatusLabel,
   myStatusTone,
   participantLabel,
@@ -26,9 +27,9 @@ function typeFrom(value: string | null): TaskType | null {
   return TASK_TYPES.find((type) => type === value) ?? null;
 }
 
-/** ポイントの丸い札。成長タスクは緑、それ以外はピンク。募集していないタスクは灰色にして控えめにする */
+/** ポイントの丸い札。成長タスクは緑、それ以外はピンク。控えめに出すタスク（isSubdued）は灰色にする */
 function PointBubble({ task }: { task: MemberTask }) {
-  const closed = task.recruitmentStatus !== "open";
+  const closed = isSubdued(task);
   const color = closed
     ? "bg-sand-200 text-ink-muted"
     : task.type === "growth"
@@ -61,7 +62,7 @@ function PointBubble({ task }: { task: MemberTask }) {
  * （読み上げでは、リンクの名前はタイトルだけになる）
  */
 function TaskRow({ task }: { task: MemberTask }) {
-  const closed = task.recruitmentStatus !== "open";
+  const closed = isSubdued(task);
   return (
     <li
       className={`relative grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-2 rounded-3xl p-4 transition-shadow sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:gap-x-5 sm:pr-5 ${
