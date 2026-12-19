@@ -5,9 +5,12 @@ import wranglerConfig from "../../web/wrangler.jsonc?raw";
 import { app } from "../src/index";
 import {
   AUTH_RATE_LIMITER,
+  DEVICE_IP_RATE_LIMITER,
+  DEVICE_RATE_LIMITER,
   RATE_LIMIT_RETRY_AFTER_SECONDS,
   WRITE_RATE_LIMITER,
 } from "../src/rate-limit";
+import { assignDevice, registerDevice, run } from "./encounter-helpers";
 import { login, loginAsAdmin, loginAsMember } from "./helpers";
 
 // レート制限（#44、src/rate-limit.ts）。テストの env には Rate Limiting のバインディングが無いので、
@@ -27,7 +30,14 @@ function fakeLimiter(limit: number) {
   return { limiter, keys };
 }
 
-type Limiters = { WRITE_RATE_LIMITER?: RateLimit; AUTH_RATE_LIMITER?: RateLimit };
+type Limiters = {
+  WRITE_RATE_LIMITER?: RateLimit;
+  AUTH_RATE_LIMITER?: RateLimit;
+  DEVICE_IP_RATE_LIMITER?: RateLimit;
+  DEVICE_RATE_LIMITER?: RateLimit;
+  /** DB を差し替えるとき（「DB を読まない」ことを確かめる） */
+  DB?: unknown;
+};
 
 function send(path: string, init: RequestInit, limiters: Limiters) {
   return app.request(path, init, { ...env, ...limiters });
@@ -297,6 +307,170 @@ describe("ログインの開始と GitHub からの戻りのレート制限（IP
   });
 });
 
+describe("名札デバイスの API のレート制限（鍵の前に IP ごと、鍵のあとにデバイスごと）", () => {
+  /** 形の正しい（DB の行とは合わない）鍵 */
+  const wrongKey = "A".repeat(43);
+  const body = { peerBeaconId: "a1b2c3d4e5f6", ageSec: 0 };
+
+  /** デバイスとして出会いを送る。ip を省くと CF-Connecting-IP を付けない */
+  const sendDevice = (apiKey: string, ip: string | null, limiters: Limiters, cookie?: string) =>
+    send(
+      "/api/device/encounters",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+          ...(ip ? { "CF-Connecting-IP": ip } : {}),
+          ...(cookie ? { Cookie: cookie } : {}),
+        },
+        body: JSON.stringify(body),
+      },
+      limiters,
+    );
+
+  /** 持ち主のいる有効なデバイス（鍵と ID） */
+  async function ownedDevice() {
+    const admin = await loginAsAdmin();
+    const member = await loginAsMember();
+    const created = await registerDevice(admin.cookie);
+    expect((await assignDevice(created.device.id, member.user.id, admin.cookie)).status).toBe(200);
+    return { apiKey: created.apiKey, id: created.device.id };
+  }
+
+  test("IP の枠を超えたら、鍵を確かめる前に 429 と Retry-After: 60 を返し、DB を読まない", async () => {
+    const ip = fakeLimiter(0);
+    const member = await loginAsMember();
+    // DB に触ったら例外にする。鍵の確認（requireDevice）や loadUser（Cookie 付き）が DB を読めば 500 になる
+    const untouchable = new Proxy(
+      {},
+      {
+        get() {
+          throw new Error("DB を読みました");
+        },
+      },
+    );
+    const res = await sendDevice(
+      wrongKey,
+      "203.0.113.10",
+      { DEVICE_IP_RATE_LIMITER: ip.limiter, DB: untouchable },
+      member.cookie,
+    );
+    expect(res.status).toBe(429);
+    expect(res.headers.get("Retry-After")).toBe(String(RATE_LIMIT_RETRY_AFTER_SECONDS));
+    expect(await res.json()).toEqual({ ok: false, error: "rate_limited" });
+    expect(ip.keys).toEqual(["device:ip:203.0.113.10"]);
+  });
+
+  test("鍵が違う要求も IP の枠で数え、デバイスの枠は使わない（超えるまでは今までどおり 401）", async () => {
+    const ip = fakeLimiter(2);
+    const device = fakeLimiter(100);
+    const limiters = { DEVICE_IP_RATE_LIMITER: ip.limiter, DEVICE_RATE_LIMITER: device.limiter };
+    expect((await sendDevice(wrongKey, "203.0.113.11", limiters)).status).toBe(401);
+    expect((await sendDevice(wrongKey, "203.0.113.11", limiters)).status).toBe(401);
+    expect((await sendDevice(wrongKey, "203.0.113.11", limiters)).status).toBe(429);
+    expect(ip.keys).toEqual(Array(3).fill("device:ip:203.0.113.11"));
+    expect(device.keys).toEqual([]);
+    // 別の IP は別枠
+    expect((await sendDevice(wrongKey, "203.0.113.12", limiters)).status).toBe(401);
+  });
+
+  test("鍵を確かめたあと、デバイスの ID ごとに数え、超えたら 429 と Retry-After: 60 を返す", async () => {
+    const d = await ownedDevice();
+    const ip = fakeLimiter(100);
+    const device = fakeLimiter(1);
+    const limiters = { DEVICE_IP_RATE_LIMITER: ip.limiter, DEVICE_RATE_LIMITER: device.limiter };
+    expect((await sendDevice(d.apiKey, "203.0.113.13", limiters)).status).toBe(200);
+    const res = await sendDevice(d.apiKey, "203.0.113.13", limiters);
+    expect(res.status).toBe(429);
+    expect(res.headers.get("Retry-After")).toBe(String(RATE_LIMIT_RETRY_AFTER_SECONDS));
+    expect(await res.json()).toEqual({ ok: false, error: "rate_limited" });
+    expect(device.keys).toEqual([`device:${d.id}`, `device:${d.id}`]);
+    expect(ip.keys).toEqual(Array(2).fill("device:ip:203.0.113.13"));
+  });
+
+  test("IP の枠とデバイスの枠は別々（デバイスの枠を使い切っても、同じ IP のほかのデバイスは通る）", async () => {
+    const a = await ownedDevice();
+    const b = await ownedDevice();
+    const ip = fakeLimiter(100);
+    const device = fakeLimiter(1);
+    const limiters = { DEVICE_IP_RATE_LIMITER: ip.limiter, DEVICE_RATE_LIMITER: device.limiter };
+    expect((await sendDevice(a.apiKey, "203.0.113.14", limiters)).status).toBe(200);
+    expect((await sendDevice(a.apiKey, "203.0.113.14", limiters)).status).toBe(429);
+    expect((await sendDevice(b.apiKey, "203.0.113.14", limiters)).status).toBe(200);
+    expect(device.keys).toEqual([`device:${a.id}`, `device:${a.id}`, `device:${b.id}`]);
+  });
+
+  test("デバイスの枠が残っていても、IP の枠を超えたら 429", async () => {
+    const d = await ownedDevice();
+    const ip = fakeLimiter(1);
+    const device = fakeLimiter(100);
+    const limiters = { DEVICE_IP_RATE_LIMITER: ip.limiter, DEVICE_RATE_LIMITER: device.limiter };
+    expect((await sendDevice(d.apiKey, "203.0.113.15", limiters)).status).toBe(200);
+    expect((await sendDevice(d.apiKey, "203.0.113.15", limiters)).status).toBe(429);
+    // IP の枠で止めた要求は、デバイスの枠を使わない
+    expect(device.keys).toEqual([`device:${d.id}`]);
+  });
+
+  test("無効なデバイスは、IP の枠だけを数えて今までどおり 403（デバイスの枠は使わない）", async () => {
+    const d = await ownedDevice();
+    await run("UPDATE devices SET status = 'disabled' WHERE id = ?", d.id);
+    const ip = fakeLimiter(100);
+    const device = fakeLimiter(0);
+    const res = await sendDevice(d.apiKey, "203.0.113.16", {
+      DEVICE_IP_RATE_LIMITER: ip.limiter,
+      DEVICE_RATE_LIMITER: device.limiter,
+    });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ ok: false, error: "device_disabled" });
+    expect(ip.keys).toEqual(["device:ip:203.0.113.16"]);
+    expect(device.keys).toEqual([]);
+  });
+
+  test("CF-Connecting-IP が無ければ、素通しにせず固定のキーでまとめて数える", async () => {
+    const ip = fakeLimiter(0);
+    const res = await sendDevice(wrongKey, null, { DEVICE_IP_RATE_LIMITER: ip.limiter });
+    expect(res.status).toBe(429);
+    expect(ip.keys).toEqual(["device:ip:unknown"]);
+  });
+
+  test("ログインの枠・書き込みの枠とは別に数える（デバイスの要求は書き込みの制限に数えない）", async () => {
+    const d = await ownedDevice();
+    const write = fakeLimiter(0);
+    const auth = fakeLimiter(0);
+    const res = await sendDevice(d.apiKey, "203.0.113.17", {
+      WRITE_RATE_LIMITER: write.limiter,
+      AUTH_RATE_LIMITER: auth.limiter,
+    });
+    expect(res.status).toBe(200);
+    expect(write.keys).toEqual([]);
+    expect(auth.keys).toEqual([]);
+  });
+
+  test("バインディングが無ければ制限しない", async () => {
+    const d = await ownedDevice();
+    for (let i = 0; i < 31; i++) {
+      expect((await sendDevice(d.apiKey, "203.0.113.18", {})).status).toBe(200);
+    }
+  });
+
+  test("limit() が例外を投げたら、ログに残して通す（どちらの段も）", async () => {
+    const d = await ownedDevice();
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const broken: RateLimit = {
+      limit: async () => {
+        throw new Error("rate limiter is down");
+      },
+    };
+    const res = await sendDevice(d.apiKey, "203.0.113.19", {
+      DEVICE_IP_RATE_LIMITER: broken,
+      DEVICE_RATE_LIMITER: broken,
+    });
+    expect(res.status).toBe(200);
+    expect(errors).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("wrangler.jsonc の設定", () => {
   /** コメントと末尾のカンマを除いて読む（このファイルの書き方の範囲で足りる簡単な読み方） */
   const config = JSON.parse(
@@ -311,13 +485,19 @@ describe("wrangler.jsonc の設定", () => {
 
   test("ratelimits の name が、コードで使うバインディングの名前と一致する（ずれると本番で黙って素通しになる）", () => {
     expect(config.ratelimits.map((r) => r.name).sort()).toEqual(
-      [AUTH_RATE_LIMITER, WRITE_RATE_LIMITER].sort(),
+      [AUTH_RATE_LIMITER, WRITE_RATE_LIMITER, DEVICE_IP_RATE_LIMITER, DEVICE_RATE_LIMITER].sort(),
     );
   });
 
-  test("上限はどちらも 60 秒 30 回で、namespace_id は重ならない整数", () => {
+  test("上限は 60 秒に、デバイスの IP の枠だけ 120 回・ほかは 30 回で、namespace_id は重ならない整数", () => {
+    const limits: Record<string, number> = {
+      [WRITE_RATE_LIMITER]: 30,
+      [AUTH_RATE_LIMITER]: 30,
+      [DEVICE_IP_RATE_LIMITER]: 120,
+      [DEVICE_RATE_LIMITER]: 30,
+    };
     for (const r of config.ratelimits) {
-      expect(r.simple).toEqual({ limit: 30, period: RATE_LIMIT_RETRY_AFTER_SECONDS });
+      expect(r.simple).toEqual({ limit: limits[r.name], period: RATE_LIMIT_RETRY_AFTER_SECONDS });
       expect(r.namespace_id).toMatch(/^\d+$/);
     }
     expect(new Set(config.ratelimits.map((r) => r.namespace_id)).size).toBe(
