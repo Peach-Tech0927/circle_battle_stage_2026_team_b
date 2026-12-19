@@ -112,8 +112,9 @@ export function Layout() {
       <header className="mx-auto max-w-6xl px-4 pt-4 sm:px-8 sm:pt-5">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
           <div className="flex items-center gap-2">
+            {/* ロゴはいまいる画面のホームへ戻る。運営画面では運営のホーム、それ以外ではメンバー画面のホームへ移す */}
             <Link
-              to="/"
+              to={inAdmin ? "/admin" : "/"}
               className={`flex items-center gap-2 rounded-full pr-2 text-lg font-black text-ink ${focusRing}`}
             >
               {/* 隣にアプリ名があるので、ロゴは読み上げない */}
