@@ -29,12 +29,12 @@ export function memberTask(overrides: Partial<MemberTask> = {}): MemberTask {
 }
 
 /**
- * タスクの詳細（GET /api/tasks/:taskId）の応答。一覧の 1 件に、運営に外された参加の知らせ（adminRelease）を足したもの。
+ * タスクの詳細（GET /api/tasks/:taskId）の応答。一覧の 1 件に、運営に外された参加の知らせ（adminRelease）と差し戻しの知らせ（adminReturn）を足したもの。
  * 知らせは既定でなし（null）
  */
 export function taskDetail(overrides: Partial<MemberTaskDetail> = {}): MemberTaskDetail {
-  const { adminRelease = null, ...task } = overrides;
-  return { ...memberTask(task), adminRelease };
+  const { adminRelease = null, adminReturn = null, ...task } = overrides;
+  return { ...memberTask(task), adminRelease, adminReturn };
 }
 
 /** 自分の進捗。参加・判定依頼などの API の応答と、一覧・詳細の myProgress に使う */

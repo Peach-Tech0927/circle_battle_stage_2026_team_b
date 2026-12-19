@@ -1,5 +1,6 @@
 import {
   type AdminRelease,
+  type AdminReturn,
   type MemberTask,
   type MemberTaskDetail,
   TASK_TYPE_LABELS,
@@ -153,6 +154,28 @@ function AdminReleaseNotice({ release, canRejoin }: { release: AdminRelease; can
           <p>理由は運営に確認してください。</p>
         )}
         {canRejoin && <p>続けるには、もう一度参加してください。</p>}
+      </div>
+    </Notice>
+  );
+}
+
+/**
+ * 判定の依頼が差し戻されたことの知らせ（#78）。参加中のあいだだけ API が返す。
+ * 外されたとき（AdminReleaseNotice）と取り違えないよう、参加が続いていることと、次にすることを必ず添える
+ */
+function AdminReturnNotice({ returned }: { returned: AdminReturn }) {
+  return (
+    <Notice kind="info" title="運営が判定の依頼を差し戻しました" live={false}>
+      <div className="flex flex-col gap-2">
+        <p>
+          差し戻された日:{" "}
+          <time dateTime={returned.returnedAt}>{formatMonthDay(returned.returnedAt)}</time>
+        </p>
+        <div>
+          <p className="font-bold">直してほしい点</p>
+          <p className="leading-relaxed break-all whitespace-pre-wrap">{returned.note}</p>
+        </div>
+        <p>参加は続いています。直したら、もう一度「判定をお願いする」を押してください。</p>
       </div>
     </Notice>
   );
@@ -429,6 +452,10 @@ function TaskDetail({ taskId }: { taskId: string }) {
           ) : (
             <p>{cannotJoinMessage(task)}</p>
           ))}
+
+        {my?.status === "in_progress" && task.adminReturn && (
+          <AdminReturnNotice returned={task.adminReturn} />
+        )}
 
         {/* 判定の依頼の前（参加中）だけに出す。承認待ちでは、下の「運営の確認を待っています。」だけにする */}
         {my?.status === "in_progress" && (

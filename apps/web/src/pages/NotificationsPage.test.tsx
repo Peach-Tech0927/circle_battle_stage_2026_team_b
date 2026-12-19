@@ -55,6 +55,7 @@ test("種類ごとの見出しの文を、新しい順に出す。点数は見�
           item({ id: "a5", kind: "removed", points: null }),
           item({ id: "a6", kind: "reversed", points: -10 }),
           item({ id: "a7", kind: "encounter_granted", title: "もも", points: 10, taskId: null }),
+          item({ id: "a8", kind: "returned", points: null }),
         ],
         nextCursor: null,
       }),
@@ -70,6 +71,7 @@ test("種類ごとの見出しの文を、新しい順に出す。点数は見�
     "『部室の掃除』の参加から外されました",
     "『部室の掃除』の承認が取り消されました（−10pt）",
     "もも さんと会いました（+10pt）",
+    "『部室の掃除』の判定の依頼が差し戻されました",
   ];
   expect(rows()).toHaveLength(expected.length);
   rows().forEach((row, index) => expect(visibleText(row)).toContain(expected[index]));

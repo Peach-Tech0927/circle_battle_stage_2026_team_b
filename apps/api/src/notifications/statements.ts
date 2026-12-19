@@ -103,6 +103,39 @@ export function releasedNotification(
   );
 }
 
+/**
+ * 差し戻しの通知（#78）。差し戻しの batch の「参加中に戻す」より前に、同じ条件（returnableProgress）で置く。
+ * 直してほしい点は通知に写さず、タスクの詳細で読む（非承認の理由と同じ）
+ */
+export function returnedNotification(
+  db: Db,
+  { notificationId, progressId, adminId, now }: NotificationInput & { progressId: string },
+) {
+  return db.insert(notifications).select(
+    db
+      .select({
+        seq: sql<null>`null`.as("seq"),
+        id: sql<string>`${notificationId}`.as("id"),
+        kind: sql<"returned">`'returned'`.as("kind"),
+        recipientId: progress.userId,
+        taskId: progress.taskId,
+        title: tasks.title,
+        body: sql<null>`null`.as("body"),
+        points: sql<null>`null`.as("points"),
+        createdBy: sql<string>`${adminId}`.as("created_by"),
+        createdAt: sql<string>`${now}`.as("created_at"),
+        updatedAt: sql<string>`${now}`.as("updated_at"),
+      })
+      .from(progress)
+      .innerJoin(tasks, eq(tasks.id, progress.taskId))
+      .where(returnableProgress(progressId, adminId)),
+  );
+}
+
+/** 差し戻せる進捗（ほかの人の承認待ち）の条件。参加中に戻す UPDATE と通知の INSERT で同じものを使う */
+export const returnableProgress = (progressId: string, adminId: string) =>
+  and(eq(progress.id, progressId), eq(progress.status, "submitted"), ne(progress.userId, adminId));
+
 /** 非承認で外せる進捗の条件。外す UPDATE と通知の INSERT で同じものを使う */
 export const releasableProgress = (progressId: string, adminId: string) =>
   and(

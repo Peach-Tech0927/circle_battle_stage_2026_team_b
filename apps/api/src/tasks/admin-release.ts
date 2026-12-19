@@ -1,5 +1,5 @@
 import { ADMIN_RELEASED_TASKS_LIMIT } from "@app/shared";
-import { and, desc, eq, gte, ne, notExists, sql } from "drizzle-orm";
+import { and, desc, eq, gte, isNotNull, ne, notExists, sql } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
 import { alias } from "drizzle-orm/sqlite-core";
 import { progress, tasks } from "../db/schema";
@@ -57,6 +57,25 @@ export function selectAdminRelease(db: Db, userId: string, taskId: string, since
     .from(progress)
     .where(and(eq(progress.taskId, taskId), adminReleasedCondition(db, userId, since)))
     .orderBy(desc(progress.updatedAt), desc(progress.id))
+    .limit(1);
+}
+
+/**
+ * タスクの詳細の adminReturn。本人が参加中で、その参加が差し戻されたことがあるときだけ 1 行返す（#78）。
+ * 依頼し直したら（承認待ち）出さず、取り下げて参加中に戻ったらまた出す（直してほしい点はまだ生きているため）
+ */
+export function selectAdminReturn(db: Db, userId: string, taskId: string) {
+  return db
+    .select({ returnedAt: progress.returnedAt, note: progress.returnedNote })
+    .from(progress)
+    .where(
+      and(
+        eq(progress.taskId, taskId),
+        eq(progress.userId, userId),
+        eq(progress.status, "in_progress"),
+        isNotNull(progress.returnedAt),
+      ),
+    )
     .limit(1);
 }
 

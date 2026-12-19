@@ -13,6 +13,7 @@ export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
   removed: "参加の取り消し",
   reversed: "承認の取り消し",
   encounter_granted: "出会い",
+  returned: "差し戻し",
 };
 
 /**
@@ -37,6 +38,7 @@ function PointsSuffix({ text, speech }: { text: string; speech: string }) {
  *   removed        … 『タスク名』の参加から外されました
  *   reversed       … 『タスク名』の承認が取り消されました（−10pt）
  *   encounter_granted … 相手の名前 さんと会いました（+10pt）（ホームのお祝いのカードと同じ言い方。名前は付与した時点の写し）
+ *   returned       … 『タスク名』の判定の依頼が差し戻されました
  */
 export function NotificationHeadline({
   item,
@@ -79,6 +81,8 @@ export function NotificationHeadline({
           )}
         </>
       );
+    case "returned":
+      return <>『{title}』の判定の依頼が差し戻されました</>;
   }
 }
 

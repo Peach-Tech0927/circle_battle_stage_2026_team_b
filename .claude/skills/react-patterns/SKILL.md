@@ -104,7 +104,7 @@ description: "apps/web（React 19 + react-router + Tailwind v4 + index.css の�
 
 ## フォーム
 
-`apps/web/src/pages/AdminTaskNewPage.tsx` が手本で、お知らせの作成・編集（`AdminNotificationFormPage.tsx`）も同じ部品を使っている。入力欄の枠の `Field`・`RequirementMark`、aria 属性の `describedBy`、エラーの割り当ての `toFieldErrors`、`scrollBehavior` と、要約の文（`INVALID_INPUT_MESSAGE`・`FAILED_MESSAGE`）は `components/FormField.tsx`、送信の結果の `SubmitResult`（見出しと成功の本文を受け取る）と状態の型 `Submit` は `components/SubmitResult.tsx` に切り出してある。次のフォームもこれを使い、コピーして増やさない。`RadioOptions`・`toInteger` はまだ `AdminTaskNewPage.tsx` の中だけにあるので、使うときは同じように切り出す。「残り◯文字」の `RemainingCount`（`components/RemainingCount.tsx`）と入力欄の見た目の `inputClass`・`borderFor`（`components/formStyles.ts`）は、非承認の理由の入力欄（`adminApproval.tsx` の `RejectConfirm`）と共有するために切り出してある。
+`apps/web/src/pages/AdminTaskNewPage.tsx` が手本で、お知らせの作成・編集（`AdminNotificationFormPage.tsx`）も同じ部品を使っている。入力欄の枠の `Field`・`RequirementMark`、aria 属性の `describedBy`、エラーの割り当ての `toFieldErrors`、`scrollBehavior` と、要約の文（`INVALID_INPUT_MESSAGE`・`FAILED_MESSAGE`）は `components/FormField.tsx`、送信の結果の `SubmitResult`（見出しと成功の本文を受け取る）と状態の型 `Submit` は `components/SubmitResult.tsx` に切り出してある。次のフォームもこれを使い、コピーして増やさない。`RadioOptions`・`toInteger` はまだ `AdminTaskNewPage.tsx` の中だけにあるので、使うときは同じように切り出す。「残り◯文字」の `RemainingCount`（`components/RemainingCount.tsx`）と入力欄の見た目の `inputClass`・`borderFor`（`components/formStyles.ts`）は、非承認の理由の入力欄（`adminApproval.tsx` の `ReasonConfirm`）と共有するために切り出してある。
 
 `SubmitResult` と `ActionResult` の使い分け: ボタン 1 つで行う操作の結果は `ActionResult`。フォームの送信の結果は `SubmitResult` の形（成功なら作ったものへのリンク、失敗なら項目ごとのエラーへのリンクを並べた要約、401 なら `SessionExpired` に、ログインし直すと入力が消えることを添える。出たらフォーカスを移し、フォームの上にあるのでページの先頭までスクロールする）。囲みの作り（`role="group"`、見出しを名前・本文を説明、中は live にしない）は `ActionResult` と同じ。
 

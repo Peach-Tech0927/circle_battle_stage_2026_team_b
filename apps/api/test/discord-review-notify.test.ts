@@ -275,7 +275,7 @@ describe("判定の依頼の通知の間引き（同じ人・同じタスクで 
   });
 });
 
-describe("運営が非承認にした・承認を取り消した直後の出し直しは、10 分以内でも送る", () => {
+describe("運営が差し戻した・非承認にした・承認を取り消した直後の出し直しは、10 分以内でも送る", () => {
   /** 運営の操作。承認の通知（メンバー向け）は URL を入れないので送らない */
   async function adminPost(path: string, cookie: string) {
     const res = await app.request(path, { method: "POST", headers: { Cookie: cookie } }, env);
@@ -332,6 +332,26 @@ describe("運営が非承認にした・承認を取り消した直後の出し�
       resubmittedAt?.updated_at,
     );
     expect(before?.updated_at).toBeTruthy();
+  });
+
+  test("差し戻しの直後に依頼し直すと送る（#78）", async () => {
+    const spy = mockFetch();
+    const { member, task } = await setUp();
+    const admin = await login({ isAdmin: true });
+
+    expect((await post("submit", task.id, member.cookie)).status).toBe(200);
+    const res = await app.request(
+      `/api/admin/progress/${await progressId(task.id, member.user.id)}/return`,
+      {
+        method: "POST",
+        headers: { Cookie: admin.cookie, "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: "写真を足してください" }),
+      },
+      env,
+    );
+    expect(res.status).toBe(200);
+    expect((await post("submit", task.id, member.cookie)).status).toBe(200);
+    expect(spy).toHaveBeenCalledTimes(2);
   });
 
   test("承認の取り消しの直後に取り下げて依頼し直すと送る", async () => {

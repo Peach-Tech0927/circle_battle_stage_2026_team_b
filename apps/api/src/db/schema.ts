@@ -159,6 +159,14 @@ export const progress = sqliteTable(
      * これも ADD COLUMN で足した（0010）ので、released_note のあとに置く
      */
     submitNotifiedAt: text("submit_notified_at"),
+    /**
+     * 運営が判定の依頼を最後に差し戻した日時（ISO 8601, UTC、ミリ秒付き）と、本人に伝える直してほしい点（#78）。
+     * 差し戻したことがなければ両方 null。もう一度差し戻すと上書きする。依頼し直しても消さない
+     * （本人に見せるのは参加中のあいだだけ。取り下げたときに、もう一度読めるようにするため）。
+     * これも ADD COLUMN で足した（0013）
+     */
+    returnedAt: text("returned_at"),
+    returnedNote: text("returned_note"),
   },
   (table) => [
     uniqueIndex("progress_active_task_user_unique")
@@ -179,6 +187,11 @@ export const progress = sqliteTable(
     check(
       "progress_released_note",
       sql`${table.releasedNote} is null or (${table.status} = 'released' and ${table.releasedReason} = 'admin' and length(${table.releasedNote}) between 1 and 200)`,
+    ),
+    // 差し戻しの日時と理由は、必ず組で持つ。上限の 200 は released_note と同じ
+    check(
+      "progress_returned_note",
+      sql`(${table.returnedAt} is null and ${table.returnedNote} is null) or (${table.returnedAt} is not null and ${table.returnedNote} is not null and length(${table.returnedNote}) between 1 and 200)`,
     ),
     check("progress_status_values", sql`${table.status} in (${sqlStringList(PROGRESS_STATUSES)})`),
     check(
@@ -371,7 +384,7 @@ export const pointEntries = sqliteTable(
 );
 
 /**
- * ベルに入る通知（#61）。運営が手で書くお知らせ（announcement）と、自動で作る 6 種類（タスクの 5 種類と、出会いの付与 encounter_granted）。
+ * ベルに入る通知（#61）。運営が手で書くお知らせ（announcement）と、自動で作る 7 種類（タスクの 6 種類と、出会いの付与 encounter_granted）。
  * 並び・続きのカーソル・既読の境界には、作られた順の通し番号 seq を使う（日時は表示にだけ使う）。
  * AUTOINCREMENT にするのは、いちばん新しい行を消したあとに同じ番号が使い回され、
  * 「その番号まで既読」の人に新しい通知が既読に見えるのを防ぐため。
@@ -418,7 +431,7 @@ export const notifications = sqliteTable(
     // kind ごとの決まり。points の比較は NULL だと CHECK を通ってしまうので、is not null を必ず付ける
     check(
       "notifications_kind_fields",
-      sql`(${table.kind} = 'announcement' and ${table.recipientId} is null and ${table.taskId} is null and ${table.body} is not null and ${table.points} is null) or (${table.kind} = 'task_published' and ${table.recipientId} is null and ${table.taskId} is not null and ${table.body} is null and ${table.points} is not null and ${table.points} >= 1) or (${table.kind} = 'approved' and ${table.recipientId} is not null and ${table.taskId} is not null and ${table.body} is null and ${table.points} is not null and ${table.points} >= 1) or (${table.kind} = 'reversed' and ${table.recipientId} is not null and ${table.taskId} is not null and ${table.body} is null and ${table.points} is not null and ${table.points} <= -1) or (${table.kind} in ('rejected', 'removed') and ${table.recipientId} is not null and ${table.taskId} is not null and ${table.body} is null and ${table.points} is null) or (${table.kind} = 'encounter_granted' and ${table.recipientId} is not null and ${table.taskId} is null and ${table.body} is null and ${table.points} is not null and ${table.points} >= 1)`,
+      sql`(${table.kind} = 'announcement' and ${table.recipientId} is null and ${table.taskId} is null and ${table.body} is not null and ${table.points} is null) or (${table.kind} = 'task_published' and ${table.recipientId} is null and ${table.taskId} is not null and ${table.body} is null and ${table.points} is not null and ${table.points} >= 1) or (${table.kind} = 'approved' and ${table.recipientId} is not null and ${table.taskId} is not null and ${table.body} is null and ${table.points} is not null and ${table.points} >= 1) or (${table.kind} = 'reversed' and ${table.recipientId} is not null and ${table.taskId} is not null and ${table.body} is null and ${table.points} is not null and ${table.points} <= -1) or (${table.kind} in ('rejected', 'removed', 'returned') and ${table.recipientId} is not null and ${table.taskId} is not null and ${table.body} is null and ${table.points} is null) or (${table.kind} = 'encounter_granted' and ${table.recipientId} is not null and ${table.taskId} is null and ${table.body} is null and ${table.points} is not null and ${table.points} >= 1)`,
     ),
     check("notifications_title_length", sql`length(${table.title}) between 1 and 50`),
     check(

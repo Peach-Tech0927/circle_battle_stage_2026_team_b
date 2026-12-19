@@ -772,7 +772,7 @@ describe("notifications（#61）", () => {
     return { userId: await insertUser(), taskId: await insertTask() };
   }
 
-  test("7 種類とも、kind ごとの決まりに合う行は入る", async () => {
+  test("8 種類とも、kind ごとの決まりに合う行は入る", async () => {
     const { userId, taskId } = await setup();
     const rows: NotificationValues[] = [
       { kind: "announcement", body: "本文" },
@@ -781,6 +781,7 @@ describe("notifications（#61）", () => {
       { kind: "reversed", recipientId: userId, taskId, points: -10 },
       { kind: "rejected", recipientId: userId, taskId },
       { kind: "removed", recipientId: userId, taskId },
+      { kind: "returned", recipientId: userId, taskId },
       { kind: "encounter_granted", recipientId: userId, points: 10 },
     ];
     for (const row of rows) {

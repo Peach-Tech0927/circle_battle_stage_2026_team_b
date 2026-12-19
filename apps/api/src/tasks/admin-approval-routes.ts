@@ -6,6 +6,8 @@ import {
   adminRecentGrantsResponseSchema,
   adminRejectBodySchema,
   adminRejectResponseSchema,
+  adminReturnBodySchema,
+  adminReturnResponseSchema,
   adminReverseResponseSchema,
   adminSubmissionsResponseSchema,
 } from "@app/shared";
@@ -18,18 +20,21 @@ import { pointEntries, progress, tasks, users } from "../db/schema";
 import { displayName, notifyMemberApproved, runAfterResponse } from "../discord/notify";
 import type { AppEnv } from "../env";
 import { optionalJson } from "../json-body";
+import { jsonInput } from "../json-input";
 import { LIST_READ_LIMIT, limitList } from "../list-limit";
 import {
   approvedNotification,
   releasableProgress,
   releasedNotification,
+  returnableProgress,
+  returnedNotification,
   reversedNotification,
 } from "../notifications/statements";
 import { participantCountSql } from "./member-tasks";
 import { closedReasonsOf } from "./recruitment";
 import { resetReviewNotification } from "./review-notify";
 
-// 運営の承認・非承認・承認の取り消しと、運営が見る一覧（#11、#28 の 3・4 節）。
+// 運営の承認・差し戻し・非承認・承認の取り消しと、運営が見る一覧（#11、#28 の 3・4 節）。
 // どの書き込みも「いまの状態がこれなら変える」という条件付きにし、1 件も変わらなかったら成功にしない。
 // 承認と取り消しは「条件付きで台帳に行を足す → 足せたときだけ progress を変える」の順に 1 回の batch で流す。
 // 逆の順にすると、状態を先に変えたせいで「承認待ちのときだけ」の条件で台帳に 1 行も入らなくなるため。
@@ -255,7 +260,7 @@ const selectProgressState = (db: Db, progressId: string) =>
 /** 断るときの応答 */
 type Failure = { status: 403 | 404 | 409; error: AdminActionError | "not_found" };
 
-/** 0 件だった承認・非承認の理由 */
+/** 0 件だった承認・差し戻し・非承認の理由 */
 function progressFailure(
   state: { status: string; userId: string } | undefined,
   adminId: string,
@@ -533,6 +538,56 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
         return c.json({ ok: false, error: failure.error }, failure.status);
       } catch (error) {
         console.error("非承認に失敗しました", error);
+        return c.json({ ok: false, error: "internal_server_error" }, 500);
+      }
+    },
+  )
+
+  // 差し戻し（#78）。承認待ちを参加中に戻し、直してほしい点を本人に伝える。参加は続くので、定員の枠は空かない。
+  // 理由は状態・日時と同じ 1 つの条件付き UPDATE で書く（承認・取り下げ・辞退と競って負けたときに、理由だけが残らないように）
+  .post(
+    "/progress/:progressId/return",
+    jsonBodyLimit,
+    jsonInput(adminReturnBodySchema),
+    async (c) => {
+      const admin = c.var.user;
+      if (!admin) return c.json({ ok: false, error: "unauthorized" }, 401);
+      const progressId = c.req.param("progressId");
+      const note = c.req.valid("json").reason;
+      const db = drizzle(c.env.DB);
+      const now = new Date().toISOString();
+
+      try {
+        const [, returned, [state]] = await db.batch([
+          // 本人あての通知。戻したあとでは「承認待ちだった」ことが分からないので、UPDATE の前に同じ条件で作る
+          returnedNotification(db, {
+            notificationId: crypto.randomUUID(),
+            progressId,
+            adminId: admin.id,
+            now,
+          }),
+          db
+            .update(progress)
+            .set({ status: "in_progress", returnedAt: now, returnedNote: note, updatedAt: now })
+            .where(returnableProgress(progressId, admin.id))
+            .returning({ id: progress.id }),
+          selectProgressState(db, progressId),
+          // 差し戻せたときだけ、通知の間引きを解く（直して出し直したことを、10 分以内でも運営に知らせる）
+          resetReviewNotification(
+            db,
+            sql`select p.task_id, p.user_id from progress p where p.id = ${progressId} and p.status = 'in_progress' and p.returned_at = ${now} and p.updated_at = ${now}`,
+          ),
+        ]);
+        if (returned.length > 0) {
+          return c.json(
+            adminReturnResponseSchema.parse({ ok: true, progressId, status: "in_progress" }),
+            200,
+          );
+        }
+        const failure = progressFailure(state, admin.id);
+        return c.json({ ok: false, error: failure.error }, failure.status);
+      } catch (error) {
+        console.error("差し戻しに失敗しました", error);
         return c.json({ ok: false, error: "internal_server_error" }, 500);
       }
     },

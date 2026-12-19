@@ -12,7 +12,7 @@ export function AdminHomePage() {
 
       <Card title="承認">
         <p>
-          メンバーから判定の依頼が届いた参加を確認し、承認か非承認を選びます。承認の取り消しもここから行います。
+          メンバーから判定の依頼が届いた参加を確認し、承認・差し戻し・非承認を選びます。承認の取り消しもここから行います。
         </p>
         <ButtonLink to="/admin/submissions" variant="outline">
           承認待ちを見る
