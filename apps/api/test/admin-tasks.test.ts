@@ -544,17 +544,34 @@ describe("PATCH /api/admin/tasks/:taskId（部分更新）", () => {
     expect(await rowOf(task.id)).toEqual(before);
   });
 
-  test("成長タスクに定員だけを送ると、今の値と合わせて確かめて 400", async () => {
+  test.each([
+    ["定員", { capacity: 5 }, ["capacity"]],
+    ["締め切り", { closesAt: daysLater(7) }, ["closesAt"]],
+  ])("成長タスクに%sだけを送ると、今の値と合わせて確かめて 400", async (_, body, paths) => {
     const { cookie } = await loginAsAdmin();
     const task = await createTask(cookie, growthInput);
     const before = await rowOf(task.id);
-    const res = await sendJson("PATCH", `/api/admin/tasks/${task.id}`, { capacity: 5 }, cookie);
+    const res = await sendJson("PATCH", `/api/admin/tasks/${task.id}`, body, cookie);
     expect(res.status).toBe(400);
-    const body = (await res.json()) as { error: string; issues: { path: string[] }[] };
-    expect(body.error).toBe("invalid_input");
-    expect(body.issues.map((issue) => issue.path[0])).toEqual(["capacity"]);
+    const resBody = (await res.json()) as { error: string; issues: { path: string[] }[] };
+    expect(resBody.error).toBe("invalid_input");
+    expect(resBody.issues.map((issue) => issue.path[0])).toEqual(paths);
     expect(await rowOf(task.id)).toEqual(before);
   });
+
+  test.each([
+    ["定員", { capacity: null }],
+    ["締め切り", { closesAt: null }],
+  ])(
+    "成長タスクに%sの null だけを送るのは 200（今の値と合わせても「なし」のまま）",
+    async (_, body) => {
+      const { cookie } = await loginAsAdmin();
+      const task = await createTask(cookie, growthInput);
+      const res = await sendJson("PATCH", `/api/admin/tasks/${task.id}`, body, cookie);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ type: "growth", capacity: null, closesAt: null });
+    },
+  );
 
   test("成長タスクでも、タイトルだけなら編集できる（今の定員・締め切りは null のまま）", async () => {
     const { cookie } = await loginAsAdmin();
