@@ -7,7 +7,8 @@ import { progress, tasks } from "../db/schema";
 // 運営に外された参加を、外された本人に知らせるための読み取り（#65）。
 // 対象は「その人のそのタスクでの直近の参加（progress の行）が運営に外されたもの（released・admin）で、外されてから 30 日以内」。
 // 運営の非承認・「参加から外す」・メンバーの無効化で外れた参加は、DB で区別せずどれも対象にする。
-// 理由（released_note）を読むのはタスクの詳細だけで、条件はログイン中の本人の ID とタスクの ID に固定する。
+// メンバー向けに理由（released_note）を読むのはタスクの詳細だけで、条件はログイン中の本人の ID とタスクの ID に固定する。
+// 運営は、参加者の一覧（admin-approval-routes.ts）で別に読む（#78）。
 
 type Db = DrizzleD1Database;
 

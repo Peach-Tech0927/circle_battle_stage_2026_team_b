@@ -1,9 +1,11 @@
 import { ButtonLink } from "../components/Button";
 import { Card } from "../components/Card";
 import { PageTitle } from "../components/PageTitle";
+import { usePendingSubmissions } from "../pendingSubmissions";
 
 // 運営画面のホーム。運営の人だけが開ける。
 export function AdminHomePage() {
+  const { count } = usePendingSubmissions();
   return (
     <>
       <PageTitle title="運営画面">
@@ -11,6 +13,12 @@ export function AdminHomePage() {
       </PageTitle>
 
       <Card title="承認">
+        {/* 読めるまで（と、読めなかったとき）は何も出さない */}
+        {count !== null && (
+          <p className="font-bold">
+            {count > 0 ? `いま、承認待ちが ${count} 件あります。` : "いま、承認待ちはありません。"}
+          </p>
+        )}
         <p>
           メンバーから判定の依頼が届いた参加を確認し、承認・差し戻し・非承認を選びます。承認の取り消しもここから行います。
         </p>

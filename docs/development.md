@@ -349,15 +349,16 @@ Workers の Rate Limiting バインディングで、短いあいだに同じ人
 
 運営が判定の依頼（承認待ち）を承認・差し戻し・非承認し、間違えた承認を取り消すための API です。URL は `/api/admin/` 以下で、運営以外は断られます（未ログインは 401、メンバーは 403）。応答の形は `packages/shared/src/index.ts` の `adminSubmissionsResponseSchema` などにあり、ルートは `apps/api/src/tasks/admin-approval-routes.ts` にあります。
 
-| URL                                              | すること                                                                                                            |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/admin/submissions`                     | 承認待ちの参加を、判定の依頼が古い順に 200 件まで返す（誰が・どのタスク・いつ参加・いつ依頼）                       |
-| `GET /api/admin/recent-grants`                   | 最近の承認（取り消されていない付与）を新しい順に 20 件。取り消しに使う付与の行の ID を含む                          |
-| `GET /api/admin/tasks/:taskId/participants`      | タスクの参加者（参加中・承認待ち・完了）を参加した順に 200 人までと、募集の状態の理由。完了には付与の行の ID と点数 |
-| `POST /api/admin/progress/:progressId/approve`   | 承認。承認待ちだけを完了にし、台帳にその時点の配点で付与の行を足す                                                  |
-| `POST /api/admin/progress/:progressId/return`    | 差し戻し。承認待ちを参加中に戻す（参加の枠は空かない）。本文 `{ reason }` は必須                                    |
-| `POST /api/admin/progress/:progressId/reject`    | 非承認。参加中・承認待ちを外れ（`released`、理由は `admin`）にする。台帳には触らない。本文 `{ reason }` は任意      |
-| `POST /api/admin/point-entries/:entryId/reverse` | 承認の取り消し。指定した付与の行の符号を反転した行を足し、進捗を承認待ちに戻す                                      |
+| URL                                              | すること                                                                                                                                      |
+| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/admin/submissions`                     | 承認待ちの参加を、判定の依頼が古い順に 200 件まで返す（誰が・どのタスク・いつ参加・いつ依頼）                                                 |
+| `GET /api/admin/submissions/count`               | 承認待ちの件数 `{ count }`。上限で切らない。運営のナビとホームに出す                                                                          |
+| `GET /api/admin/recent-grants`                   | 最近の承認（取り消されていない付与）を新しい順に 20 件。取り消しに使う付与の行の ID を含む                                                    |
+| `GET /api/admin/tasks/:taskId/participants`      | タスクの参加者（参加中・承認待ち・完了）を参加した順に 200 人までと、タスクの説明、募集の状態の理由、外れた記録。完了には付与の行の ID と点数 |
+| `POST /api/admin/progress/:progressId/approve`   | 承認。承認待ちだけを完了にし、台帳にその時点の配点で付与の行を足す                                                                            |
+| `POST /api/admin/progress/:progressId/return`    | 差し戻し。承認待ちを参加中に戻す（参加の枠は空かない）。本文 `{ reason }` は必須                                                              |
+| `POST /api/admin/progress/:progressId/reject`    | 非承認。参加中・承認待ちを外れ（`released`、理由は `admin`）にする。台帳には触らない。本文 `{ reason }` は任意                                |
+| `POST /api/admin/point-entries/:entryId/reverse` | 承認の取り消し。指定した付与の行の符号を反転した行を足し、進捗を承認待ちに戻す                                                                |
 
 - 断るときは `{ ok: false, error }` を返します。`error` は、対象がない `not_found`（404）、自分の分の `own_progress`（403）、状態が変わっていた `invalid_state`（409）、同じ人・同じタスクに有効な付与がある `already_granted`（409）、取り消し済みの `already_reversed`（409）、付与ではない行を指定した `not_reversible`（409）です。
 - 運営は、自分の分を承認・差し戻し・非承認・取り消しできません。
@@ -365,6 +366,7 @@ Workers の Rate Limiting バインディングで、短いあいだに同じ人
 - 承認と取り消しは、「条件付きで台帳に行を足す → 足せたときだけ進捗を変える」を 1 回の `batch()` で行います。2 人が同時に押しても、台帳に入るのは 1 行だけで、もう 1 人には 409 が返ります。
 - 承認が成功すると、メンバー向けの Discord チャンネルに通知を送ります（「Discord 通知の設定」）。
 - 差し戻しの本文 `{ "reason": string }` は、本人に見せる「直してほしい点」です（#78。`adminReturnBodySchema`）。整え方と上限（200 文字）は非承認の理由と同じですが、必須なので、空や空白だけは 400 `invalid_input` です。日時と一緒に `progress.returned_at`・`returned_note` に書き、もう一度差し戻すと上書きします。承認待ちでなければ 409 `invalid_state` で、何も変えません。
+- 参加者の応答には、運営があとから経緯を確かめるための記録も入ります（#78）。`participants` の `lastReturn`（`{ returnedAt, note }` か `null`）はその参加の最後の差し戻し、`released` は外れた参加（辞退は `member`、運営が外したものは `admin`）で、書いた理由 `note` も返します。外れた日時の新しい順に 200 件までで、同じ人が何度も外れていればその数だけ並びます。非承認・参加から外す・メンバーの無効化は DB で区別していないので、どれも `admin` です。
 - 承認・差し戻し・非承認・取り消しが成功すると、同じ `batch()` の中で本人あての通知（ベル）を 1 件作ります（`approved`、承認待ちからの非承認は `rejected`、参加中からは `removed`、取り消しは `reversed`、差し戻しは `returned`）。断られた操作では作りません。
 - 判定の依頼の日時は `progress.updated_at` です。承認を取り消して承認待ちに戻った参加では、取り消した日時になります。
 
@@ -413,12 +415,12 @@ Workers の Rate Limiting バインディングで、短いあいだに同じ人
 | 辞退する               | `DELETE /api/tasks/:taskId/participation`            | 参加中・承認待ち                   | 自分の進捗（`released`・本人）                        |
 
 - 一覧・詳細は `packages/shared` の `memberTaskSchema` の形で返します。タスクの項目に加えて、参加人数 `participantCount`（参加中・承認待ち・完了の合計）、募集の状態 `recruitmentStatus`（`open` / `closed`）とその理由 `closedReasons`（`manual` 手動で終了 / `deadline_passed` 締め切りを過ぎた / `capacity_reached` 満員）、自分の外れていない進捗 `myProgress`（参加の API が返すのと同じ形。外れたあと・未参加なら `null`）が入ります。
-- 詳細だけは `memberTaskDetailSchema` の形で、`adminRelease`（`{ releasedAt, note }` か `null`）を足して返します。自分のそのタスクでの直近の参加が運営に外されたもの（非承認・参加から外す・メンバーの無効化）で、外されてから 720 時間（30 日）以内のときだけ入ります。参加し直すと消え、そのあと自分で辞退しても戻りません。`note` は運営が書いた理由（なければ `null`）で、本人以外には返しません（一覧・`/api/users/:userId`・運営の API にも出しません）。
+- 詳細だけは `memberTaskDetailSchema` の形で、`adminRelease`（`{ releasedAt, note }` か `null`）を足して返します。自分のそのタスクでの直近の参加が運営に外されたもの（非承認・参加から外す・メンバーの無効化）で、外されてから 720 時間（30 日）以内のときだけ入ります。参加し直すと消え、そのあと自分で辞退しても戻りません。`note` は運営が書いた理由（なければ `null`）で、メンバーの中では本人だけに返します（一覧・`/api/users/:userId` には出しません）。運営は、参加者の API の `released` で見られます（#78）。
 - タスクを作るのは運営だけなので、一覧・詳細は作成者（`createdBy`）を返しません。返すと誰が運営か分かってしまうためです（#28 の 6 節）。作成者は運営向けの作成・編集 API（`taskSchema`）だけが返します。
 - 参加などの操作の応答は自分の進捗（`myProgressSchema`）だけです。画面は、成功したら詳細を読み直して参加人数や募集の状態を更新します。
 - 募集中かどうかは、一覧・詳細も参加の API も、運営の参加者の API（`closedReasons`）も `closedReasonsOf`（`apps/api/src/tasks/recruitment.ts`）で決めます。参加の SQL の条件（`participation.ts`）と食い違わないことは `apps/api/test/member-tasks.test.ts` で確かめています。片方を変えたら、もう片方も合わせます。
 - 募集終了・締め切り・満員で止まるのは新しい参加だけです。参加済みの人の判定依頼・取り下げ・辞退は続けられます。
-- 詳細には `adminReturn`（`{ returnedAt, note }` か `null`）も足して返します。自分が参加中で、その参加が差し戻されたことがあるときだけ入ります（#78）。依頼し直して承認待ちになると `null` になり、取り下げるとまた入ります。本人以外には返しません。
+- 詳細には `adminReturn`（`{ returnedAt, note }` か `null`）も足して返します。自分が参加中で、その参加が差し戻されたことがあるときだけ入ります（#78）。依頼し直して承認待ちになると `null` になり、取り下げるとまた入ります。メンバーの中では本人だけに返し、運営は参加者の API の `lastReturn` で見られます。
 - 判定依頼が成功すると（取り下げてから依頼し直したときも）、運営向けの Discord チャンネルに通知を送ります（「Discord 通知の設定」）。ただし同じ人・同じタスクでは 10 分に 1 回までです（運営が差し戻した・非承認にした・承認を取り消したあとの出し直しは、10 分以内でも送ります）。409 で状態が変わらなかったときは送りません。
 - 断るときは `{ "ok": false, "error": "…" }` を返します。404 は `not_found`。409 は `already_participating`（参加中・承認待ち。`status` つき）、`already_completed`（完了済み）、`not_recruiting`（募集していない。`closedReasons` つき）、`not_participating`（参加していない）、`invalid_transition`（いまの状態ではできない操作。`status` つき）です。
 
@@ -509,7 +511,7 @@ const list = await send("GET", "/api/tasks", member.cookie);
 - [React Testing Library](https://testing-library.com/docs/react-testing-library/intro/) で画面を組み立て、ボタンの名前やラベルなど、利用者に見えるもので要素を探します（`screen.getByRole("button", { name: "投稿" })` など）。
 - 入力やクリックは `@testing-library/user-event` で行います。
 - `useNavigate` などを使うページは、`<MemoryRouter>` で囲んで表示します。
-- 本物の API には届かないので、API を呼ぶ処理を試すときは `fetch` を `vi.spyOn` で差し替えます。ログインが必要なページは、`apps/web/test/fake-api.tsx` の `mockApi`（「GET /api/ranking」のようにパスごとに応答を決める）と `renderApp`（ログイン済みの状態でアプリ全体を指定の URL から表示する）を使うと手早く書けます。ログイン状態の確認（`GET /api/auth/me`）と、ヘッダーのベルが読む未読の件数（`GET /api/notifications/unread-count`）は、用意しなければそれぞれログイン中・0 件として答えます。
+- 本物の API には届かないので、API を呼ぶ処理を試すときは `fetch` を `vi.spyOn` で差し替えます。ログインが必要なページは、`apps/web/test/fake-api.tsx` の `mockApi`（「GET /api/ranking」のようにパスごとに応答を決める）と `renderApp`（ログイン済みの状態でアプリ全体を指定の URL から表示する）を使うと手早く書けます。ログイン状態の確認（`GET /api/auth/me`）と、ヘッダーのベルが読む未読の件数（`GET /api/notifications/unread-count`）、運営のナビが読む承認待ちの件数（`GET /api/admin/submissions/count`）は、用意しなければそれぞれログイン中・0 件・0 件として答えます。
 - 同じ API が何度も呼ばれ、呼ばれるたびに違う応答を返したいとき（操作のあとに詳細を読み直すなど）は、`apps/web/test/tasks.ts` の `mockApiInOrder` を使います。タスクの応答の見本（`memberTask`・`myProgress`）もここにあります。
 - 見た目（色やクラス）はテストしません。設定は `apps/web/vitest.config.ts` にあります。
 

@@ -56,12 +56,16 @@ describe("adminParticipantsResponseSchema", () => {
     joinedAt: "2026-12-18T00:00:00.000Z",
     updatedAt: "2026-12-19T00:00:00.000Z",
     grant: { entryId: "e1", points: 10, createdAt: "2026-12-19T00:00:00.000Z" },
+    lastReturn: null,
   };
+  const fullTask = { ...task, description: "机と床", status: "open", closedReasons: [] };
+  const noReleased = { released: [], releasedTruncated: false };
   const parse = (override: Record<string, unknown>) =>
     adminParticipantsResponseSchema.safeParse({
-      task: { ...task, status: "open", closedReasons: [] },
+      task: fullTask,
       participants: [{ ...participant, ...override }],
       truncated: false,
+      ...noReleased,
     });
 
   test("完了には付与を、ほかの状態には null を入れられる", () => {
@@ -69,16 +73,40 @@ describe("adminParticipantsResponseSchema", () => {
     expect(parse({ status: "in_progress", grant: null }).success).toBe(true);
   });
 
-  test("外れた人（released）は含めない", () => {
+  test("外れた人（released）は participants に含めない", () => {
     expect(parse({ status: "released", grant: null }).success).toBe(false);
+  });
+
+  test("外れた記録は released に入れ、外れ方は member か admin だけ、理由は null でもよい", () => {
+    const item = {
+      progressId: "p2",
+      user,
+      releasedReason: "admin",
+      joinedAt: "2026-12-18T00:00:00.000Z",
+      releasedAt: "2026-12-19T00:00:00.000Z",
+      note: null,
+    };
+    const withReleased = (fields: Record<string, unknown>) =>
+      adminParticipantsResponseSchema.safeParse({
+        task: fullTask,
+        participants: [],
+        truncated: false,
+        released: [{ ...item, ...fields }],
+        releasedTruncated: false,
+      }).success;
+    expect(withReleased({})).toBe(true);
+    expect(withReleased({ releasedReason: "member" })).toBe(true);
+    expect(withReleased({ note: "連絡がつかないため" })).toBe(true);
+    expect(withReleased({ releasedReason: "disabled" })).toBe(false);
   });
 
   test("タスクには募集の状態の理由（closedReasons）が要り、決まった値だけを受け付ける", () => {
     const withTask = (taskFields: Record<string, unknown>) =>
       adminParticipantsResponseSchema.safeParse({
-        task: { ...task, status: "open", ...taskFields },
+        task: { ...task, description: "机と床", status: "open", ...taskFields },
         participants: [],
         truncated: false,
+        ...noReleased,
       }).success;
     expect(withTask({ closedReasons: ["capacity_reached", "deadline_passed"] })).toBe(true);
     expect(withTask({})).toBe(false);

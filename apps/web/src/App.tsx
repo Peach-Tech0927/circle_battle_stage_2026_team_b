@@ -26,6 +26,7 @@ import { RankingPage } from "./pages/RankingPage";
 import { UserPage } from "./pages/UserPage";
 import { TaskDetailPage } from "./pages/TaskDetailPage";
 import { TasksPage } from "./pages/TasksPage";
+import { PendingSubmissionsProvider } from "./pendingSubmissions";
 import { UnreadCountProvider } from "./unreadCount";
 
 // ページの一覧と、誰が開けるかの決まり。
@@ -102,41 +103,43 @@ function RequireAdmin() {
 
 export function App() {
   return (
-    // 未読の件数は、ページを移っても捨てないよう、Layout の外側で 1 つだけ持つ
+    // 未読の件数と承認待ちの件数は、ページを移っても捨てないよう、Layout の外側で 1 つだけ持つ
     <UnreadCountProvider>
-      <Routes>
-        <Route element={<Layout />}>
-          <Route element={<WaitForAuth />}>
-            <Route path="/login" element={<LoginPage />} />
-            <Route element={<RequireUser />}>
-              <Route path="/" element={<MemberHomePage />} />
-              <Route path="/ranking" element={<RankingPage />} />
-              <Route path="/me" element={<MePage />} />
-              <Route path="/users/:userId" element={<UserPage />} />
-              <Route path="/tasks" element={<TasksPage />} />
-              <Route path="/tasks/:taskId" element={<TaskDetailPage />} />
-              <Route path="/notifications" element={<NotificationsPage />} />
-              <Route path="/notifications/:id" element={<NotificationDetailPage />} />
-              {/* 運営用のページは、必ずこの中に足す（中に入れたものは、すべて運営チェックを通る） */}
-              <Route path="/admin" element={<RequireAdmin />}>
-                <Route index element={<AdminHomePage />} />
-                <Route path="tasks" element={<AdminTasksPage />} />
-                <Route path="tasks/new" element={<AdminTaskNewPage />} />
-                <Route path="tasks/:taskId/edit" element={<AdminTaskEditPage />} />
-                <Route path="submissions" element={<AdminSubmissionsPage />} />
-                <Route path="tasks/:taskId/participants" element={<AdminParticipantsPage />} />
-                <Route path="members" element={<AdminMembersPage />} />
-                <Route path="notifications/new" element={<AdminNotificationFormPage />} />
-                <Route path="notifications/:id/edit" element={<AdminNotificationFormPage />} />
-                <Route path="devices" element={<AdminDevicesPage />} />
-                <Route path="encounters" element={<AdminEncountersPage />} />
+      <PendingSubmissionsProvider>
+        <Routes>
+          <Route element={<Layout />}>
+            <Route element={<WaitForAuth />}>
+              <Route path="/login" element={<LoginPage />} />
+              <Route element={<RequireUser />}>
+                <Route path="/" element={<MemberHomePage />} />
+                <Route path="/ranking" element={<RankingPage />} />
+                <Route path="/me" element={<MePage />} />
+                <Route path="/users/:userId" element={<UserPage />} />
+                <Route path="/tasks" element={<TasksPage />} />
+                <Route path="/tasks/:taskId" element={<TaskDetailPage />} />
+                <Route path="/notifications" element={<NotificationsPage />} />
+                <Route path="/notifications/:id" element={<NotificationDetailPage />} />
+                {/* 運営用のページは、必ずこの中に足す（中に入れたものは、すべて運営チェックを通る） */}
+                <Route path="/admin" element={<RequireAdmin />}>
+                  <Route index element={<AdminHomePage />} />
+                  <Route path="tasks" element={<AdminTasksPage />} />
+                  <Route path="tasks/new" element={<AdminTaskNewPage />} />
+                  <Route path="tasks/:taskId/edit" element={<AdminTaskEditPage />} />
+                  <Route path="submissions" element={<AdminSubmissionsPage />} />
+                  <Route path="tasks/:taskId/participants" element={<AdminParticipantsPage />} />
+                  <Route path="members" element={<AdminMembersPage />} />
+                  <Route path="notifications/new" element={<AdminNotificationFormPage />} />
+                  <Route path="notifications/:id/edit" element={<AdminNotificationFormPage />} />
+                  <Route path="devices" element={<AdminDevicesPage />} />
+                  <Route path="encounters" element={<AdminEncountersPage />} />
+                  <Route path="*" element={<NotFoundPage />} />
+                </Route>
                 <Route path="*" element={<NotFoundPage />} />
               </Route>
-              <Route path="*" element={<NotFoundPage />} />
             </Route>
           </Route>
-        </Route>
-      </Routes>
+        </Routes>
+      </PendingSubmissionsProvider>
     </UnreadCountProvider>
   );
 }

@@ -644,7 +644,9 @@ test("非承認の確認に理由の欄があり、補足と残り文字数が�
   expect(field.tagName).toBe("TEXTAREA");
   // 黙って切らないよう、maxLength は付けない
   expect(field.getAttribute("maxlength")).toBeNull();
-  expect(describedText(field)).toBe("理由はメンバーの画面に表示されます。 残り200文字");
+  expect(describedText(field)).toBe(
+    "理由はメンバーの画面と、運営の参加者の画面に表示されます。 残り200文字",
+  );
   expect(field.getAttribute("aria-invalid")).toBeNull();
 
   // 開いたときのフォーカスは、いままでどおり問いかけの文

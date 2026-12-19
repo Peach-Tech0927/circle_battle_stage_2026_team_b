@@ -26,6 +26,8 @@ description: "apps/web（React 19 + react-router + Tailwind v4 + index.css の�
 | タスクの状態の言葉                                         | `recruitmentLabel`、`myStatusLabel`、`conflictMessage`、`isSubdued` など                      | `apps/web/src/taskDisplay.ts`                                           |
 | フォームの入力欄の枠・エラー・送信の結果                   | `Field`、`describedBy`、`toFieldErrors`、`SubmitResult`                                       | `apps/web/src/components/FormField.tsx`、`SubmitResult.tsx`             |
 | お知らせの未読の件数・既読にする                           | `useUnreadCount`（`count`・`markRead`・`markAllRead`・`isMarked`）                            | `apps/web/src/unreadCount.tsx`                                          |
+| 承認待ちの件数（運営のナビとホーム）                       | `usePendingSubmissions`（`count`・`refresh`）。`useAdminAction` は操作のあとに取り直す        | `apps/web/src/pendingSubmissions.tsx`                                   |
+| リンクの右上の件数の丸                                     | `CountBadge`（読み上げないので、件数はリンクの `aria-label` で伝える）                        | `apps/web/src/components/CountBadge.tsx`                                |
 | 押すと消えるボタンのあとのフォーカス                       | `focusPageTitle`（いまのページの h1 へ移す）                                                  | `apps/web/src/components/PageTitle.tsx`                                 |
 | ボタン・リンク                                             | `Button`、`ButtonLink`、`ButtonAnchor`、`TextLink`、`focusRing`                               | `apps/web/src/components/Button.tsx`、`TextLink.tsx`                    |
 | 枠・結果表示・見出し                                       | `Card`、`Notice`、`PageTitle`、`Badge`                                                        | `apps/web/src/components/`                                              |
@@ -53,7 +55,7 @@ description: "apps/web（React 19 + react-router + Tailwind v4 + index.css の�
 - **派生値は state にしない**。表示用の文字列や絞り込んだ一覧は、描画のたびに計算する（`TasksPage` は種類ごとに `filter` している）。state と props を `useEffect` で同期させると、一瞬古い値が出たり描画が二重になったりする。
 - **共有・戻るで再現したい表示条件は URL のクエリに持つ**。`RankingPage` は期間を `?period=total` に持ち、`useSearchParams` で読んでいる。知らない値は既定値に倒す（`periodFrom`）。タブ・絞り込み・並び順・ページ番号を足すときも同じ形にする。
 - **フォームの入力値は文字列のまま持ち、送る直前に変換する**（`AdminTaskNewPage` の `FormValues` と `toInput`）。数値の欄を `number` の state にすると、入力途中の値や空欄を表せない。
-- アプリ全体で要るのは、ログイン状態（`auth.tsx` の `AuthProvider`）と、お知らせの未読の件数（`unreadCount.tsx` の `UnreadCountProvider`。ヘッダーのベルとお知らせの一覧・詳細で共有し、ページを移っても捨てないため `App` の中で 1 つだけ持つ）の 2 つで、どちらも Context にある。それ以外の Context やグローバルな状態の仕組みは足さない。
+- アプリ全体で要るのは、ログイン状態（`auth.tsx` の `AuthProvider`）と、承認待ちの件数（`pendingSubmissions.tsx`。運営の画面のナビとホームで共有する）と、お知らせの未読の件数（`unreadCount.tsx` の `UnreadCountProvider`。ヘッダーのベルとお知らせの一覧・詳細で共有し、ページを移っても捨てないため `App` の中で 1 つだけ持つ）の 3 つで、どれも Context にある。それ以外の Context やグローバルな状態の仕組みは足さない。
 
 ## データの読み込み
 

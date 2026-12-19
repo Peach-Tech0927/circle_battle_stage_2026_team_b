@@ -683,6 +683,14 @@ export const adminSubmissionsResponseSchema = z.object({
   truncated: z.boolean(),
 });
 
+/**
+ * GET /api/admin/submissions/count の応答。承認待ちの参加の数（上限なし）。
+ * 一覧は LIST_LIMIT 件で切るので、運営のナビとホームに出す件数は別に数える（#78）
+ */
+export const adminSubmissionCountResponseSchema = z.object({
+  count: z.number().int().nonnegative(),
+});
+
 /** 有効な付与（取り消されていない、タスク完了の付与）の行。承認の取り消しには entryId を使う */
 const adminGrantSchema = z.object({
   entryId: z.string(),
@@ -691,7 +699,7 @@ const adminGrantSchema = z.object({
   createdAt: z.string(),
 });
 
-/** タスクの参加者 1 人。外れた人（released）は含めない */
+/** タスクの参加者 1 人。外れた人（released）は含めず、adminReleasedParticipantSchema で別に返す */
 export const adminParticipantSchema = z.object({
   progressId: z.string(),
   status: z.enum(["in_progress", "submitted", "completed"]),
@@ -701,20 +709,42 @@ export const adminParticipantSchema = z.object({
   updatedAt: z.string(),
   /** completed のときだけ、有効な付与の行。ほかの状態では null */
   grant: adminGrantSchema.nullable(),
+  /** この参加の最後の差し戻し（日時と、運営が書いた直してほしい点）。差し戻したことがなければ null。状態によらず返す */
+  lastReturn: adminReturnSchema.nullable(),
+});
+
+/** タスクから外れた参加 1 件（#78）。同じ人が参加し直して、何度も外れることがある */
+export const adminReleasedParticipantSchema = z.object({
+  progressId: z.string(),
+  user: publicUserSchema,
+  /**
+   * member は本人の辞退、admin は運営が外したもの。
+   * 非承認・「参加から外す」・メンバーの無効化は DB で区別していないので、どれも admin になる
+   */
+  releasedReason: z.enum(PROGRESS_RELEASED_REASONS),
+  joinedAt: z.string(),
+  releasedAt: z.string(),
+  /** 運営が書いた、本人に伝えた理由。書かなかったとき・辞退・無効化では null */
+  note: z.string().nullable(),
 });
 
 /**
  * GET /api/admin/tasks/:taskId/participants の応答。参加者は参加した順に LIST_LIMIT 人まで。
- * truncated は、それより後に参加した人がいて切り捨てたかどうか
+ * truncated は、それより後に参加した人がいて切り捨てたかどうか。
+ * released は外れた参加で、外れた日時の新しい順に LIST_LIMIT 件まで（releasedTruncated は、それより古いものを切り捨てたかどうか）
  */
 export const adminParticipantsResponseSchema = z.object({
   task: adminTaskSummarySchema.extend({
+    /** 何をしたら完了か。承認するかどうかを決めるときに読む */
+    description: z.string(),
     status: taskStatusSchema,
     /** 新しく参加できない理由。空なら募集中。メンバー向けの memberTaskSchema の closedReasons と同じ決め方 */
     closedReasons: z.array(closedReasonSchema),
   }),
   participants: z.array(adminParticipantSchema),
   truncated: z.boolean(),
+  released: z.array(adminReleasedParticipantSchema),
+  releasedTruncated: z.boolean(),
 });
 
 /** 最近の承認 1 件（有効な付与の行）。取り消されたものは含めない */
@@ -886,6 +916,7 @@ export type AdminMemberActionResponse = z.infer<typeof adminMemberActionResponse
 export type AdminSubmission = z.infer<typeof adminSubmissionSchema>;
 export type AdminSubmissionsResponse = z.infer<typeof adminSubmissionsResponseSchema>;
 export type AdminParticipant = z.infer<typeof adminParticipantSchema>;
+export type AdminReleasedParticipant = z.infer<typeof adminReleasedParticipantSchema>;
 export type AdminParticipantsResponse = z.infer<typeof adminParticipantsResponseSchema>;
 export type AdminRecentGrant = z.infer<typeof adminRecentGrantSchema>;
 export type AdminRecentGrantsResponse = z.infer<typeof adminRecentGrantsResponseSchema>;
