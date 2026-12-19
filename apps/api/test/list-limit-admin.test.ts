@@ -4,7 +4,7 @@ import {
   LIST_LIMIT,
 } from "@app/shared";
 import { describe, expect, test } from "vitest";
-import { progress, tasks, users } from "../src/db/schema";
+import { pointEntries, progress, tasks, users } from "../src/db/schema";
 import { insertMany, loginAsAdmin, send } from "./helpers";
 
 // 運営が見る一覧（承認待ち・参加者）の件数の上限（#48）。
@@ -54,7 +54,7 @@ async function insertTask(id: string, capacity: number | null = null) {
 type ProgressInput = {
   id: string;
   userId: string;
-  status: "in_progress" | "submitted" | "released";
+  status: "in_progress" | "submitted" | "completed" | "released";
   at: string;
 };
 
@@ -157,6 +157,77 @@ describe("GET /api/admin/tasks/:taskId/participants（参加者）の上限", ()
     expect(over.participants.map((p) => p.progressId)).toEqual(
       Array.from({ length: LIST_LIMIT }, (_, i) => `part-${pad(i)}`),
     );
+  });
+
+  test("承認の取り消しと再承認があった人が混ざっても、1 人 1 行のまま上限で切る", async () => {
+    const admin = await loginAsAdmin();
+    await insertTask("task-regrant");
+    const userIds = await insertUsers("regrant-user", LIST_LIMIT + 1);
+    const get = async () => {
+      const res = await send("GET", "/api/admin/tasks/task-regrant/participants", admin.cookie);
+      expect(res.status).toBe(200);
+      return (await res.json()) as AdminParticipantsResponse;
+    };
+
+    // 0 番目の人は完了。付与 → 取り消し → 再付与で、台帳に 3 行ある
+    await insertProgressRows("task-regrant", [
+      { id: "regrant-0000", userId: userIds[0]!, status: "completed", at: minutesAfter(0) },
+      ...Array.from({ length: LIST_LIMIT - 1 }, (_, k) => ({
+        id: `regrant-${pad(k + 1)}`,
+        userId: userIds[k + 1]!,
+        status: "in_progress" as const,
+        at: minutesAfter(k + 1),
+      })),
+    ]);
+    const base = { userId: userIds[0]!, progressId: "regrant-0000", taskTitle: "タスク" };
+    await insertMany(pointEntries, [
+      {
+        ...base,
+        id: "grant-1",
+        points: 10,
+        reason: "task",
+        dedupeKey: "grant:1",
+        createdAt: minutesAfter(1),
+      },
+      {
+        ...base,
+        id: "reversal-1",
+        points: -10,
+        reason: "reversal",
+        reversesEntryId: "grant-1",
+        dedupeKey: "reverse:grant-1",
+        createdAt: minutesAfter(2),
+      },
+      {
+        ...base,
+        id: "grant-2",
+        points: 20,
+        reason: "task",
+        dedupeKey: "grant:2",
+        createdAt: minutesAfter(3),
+      },
+    ]);
+
+    const check = async (truncated: boolean) => {
+      const body = await get();
+      expect(body.truncated).toBe(truncated);
+      expect(body.participants).toHaveLength(LIST_LIMIT);
+      const ids = body.participants.map((p) => p.progressId);
+      expect(new Set(ids).size).toBe(LIST_LIMIT);
+      // 有効な付与（再付与の行）だけが付く
+      expect(body.participants[0]?.grant).toMatchObject({ entryId: "grant-2", points: 20 });
+    };
+    await check(false);
+
+    await insertProgressRows("task-regrant", [
+      {
+        id: `regrant-${pad(LIST_LIMIT)}`,
+        userId: userIds[LIST_LIMIT]!,
+        status: "in_progress",
+        at: minutesAfter(LIST_LIMIT + 1),
+      },
+    ]);
+    await check(true);
   });
 
   test("一覧を上限で切っても、満員かどうかは切る前の人数で決める", async () => {

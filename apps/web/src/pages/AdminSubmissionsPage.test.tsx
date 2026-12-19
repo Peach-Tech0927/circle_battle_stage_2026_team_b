@@ -153,6 +153,40 @@ test("承認待ちを上限で切ったときは、一覧の下に古い順で�
   expect(list.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
+test("上限で切った一覧で 1 件承認しても、切ったことの案内は残る", async () => {
+  server.submissions = [
+    submission("p1", "桃 花子", "写真を撮る"),
+    submission("p2", "梅 次郎", "紹介文"),
+  ];
+  server.submissionsTruncated = true;
+  handler = (path, method) => {
+    if (method === "POST" && path === "/api/admin/progress/p1/approve") {
+      server.submissions = server.submissions.filter((item) => item.progressId !== "p1");
+      return Response.json({
+        ok: true,
+        progressId: "p1",
+        status: "completed",
+        entry: {
+          id: "e1",
+          userId: "user-p1",
+          points: 30,
+          taskTitle: "写真を撮る",
+          createdAt: "2026-12-12T00:00:00.000Z",
+        },
+      });
+    }
+    return defaultHandler(path, method);
+  };
+  await renderPage();
+
+  await userEvent.click(within(rowOf("桃 花子")).getByRole("button", { name: "承認する" }));
+  await screen.findByRole("status");
+  await waitFor(() => expect(countOf("GET /api/admin/submissions")).toBe(2));
+  await waitFor(() => expect(screen.queryByText("桃 花子")).toBeNull());
+  expect(rowOf("梅 次郎")).toBeTruthy();
+  expect(screen.getByText("依頼が古い順に 200 件までを表示しています。")).toBeTruthy();
+});
+
 test("一覧が空なら、そのことを伝える", async () => {
   await renderPage();
   expect(screen.getByText("承認待ちの参加はありません。")).toBeTruthy();

@@ -316,7 +316,9 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
           status: tasks.status,
           capacity: tasks.capacity,
           closesAt: tasks.closesAt,
-          // 一覧は上限で切るので、定員と比べる人数は別に数える（定員は上限より大きくできる）
+          // 一覧は上限で切るので、定員と比べる人数は別に数える（定員は上限より大きくできる）。
+          // JOIN のない select では drizzle が列の表名を落とすので、入れ子の sql で包んでいる。
+          // 外すとサブクエリの中の id が progress.id に解決されて常に 0 人になるので、外さない
           participantCount: sql<number>`${participantCountSql}`
             .mapWith(Number)
             .as("participant_count"),
