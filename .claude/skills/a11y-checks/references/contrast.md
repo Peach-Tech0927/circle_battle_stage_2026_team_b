@@ -87,9 +87,9 @@ console.log(ratio("#a3245f", "#ffffff"));
 | ink-muted / sand-50     | 6.04  | OK     | 一覧の行の補足                                     |
 | ink-muted / sand-200    | 5.30  | OK     | `Badge` の `neutral`                               |
 | ink-muted / pink-100    | 5.41  | OK     |                                                    |
-| ink-muted / pink-50     | 5.99  | OK     | 成功の `Notice` の本文                             |
+| ink-muted / pink-50     | 5.99  | OK     | `Notice` の面に補足の文を置くとき（本文は ink）    |
 | ink-muted / mint-100    | 5.67  | OK     |                                                    |
-| ink-muted / red-50      | 5.82  | OK     | エラーの `Notice` の本文                           |
+| ink-muted / red-50      | 5.82  | OK     | `Notice` の面に補足の文を置くとき（本文は ink）    |
 | pink-700 / white        | 7.06  | OK     | リンク（`TextLink`）、テキストのボタン             |
 | pink-700 / pink-50      | 6.53  | OK     | テキストのボタンの hover                           |
 | pink-700 / pink-100     | 5.89  | OK     |                                                    |
