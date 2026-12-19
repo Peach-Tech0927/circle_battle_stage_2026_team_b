@@ -180,6 +180,19 @@ describe("非承認・参加から外す", () => {
     expect(await notificationsOfTask(task.id)).toHaveLength(1);
   });
 
+  test("ない ID（404）では作らない", async () => {
+    const admin = await loginAsAdmin();
+    const count = () =>
+      env.DB.prepare("SELECT count(*) AS n FROM notifications").first<{ n: number }>();
+    const before = await count();
+    const res = await post(
+      "/api/admin/progress/00000000-0000-4000-8000-000000000000/reject",
+      admin.cookie,
+    );
+    expect(res.status).toBe(404);
+    expect(await count()).toEqual(before);
+  });
+
   test("完了（409）・自分の分（403）では作らない", async () => {
     const completed = await setUp("completed");
     expect(

@@ -388,3 +388,15 @@ describe("GET /api/notifications/:id（お知らせの詳細）", () => {
     }
   });
 });
+
+describe("users の新しい列（notifications_read_seq）を応答に出さない", () => {
+  test("/api/me/summary の user に境界の列は入らない", async () => {
+    const member = await freshMember();
+    const res = await send("GET", "/api/me/summary", member.cookie);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { user: Record<string, unknown> };
+    expect(Object.keys(body.user).sort()).toEqual(
+      ["avatarUrl", "githubUsername", "id", "isAdmin", "name"].sort(),
+    );
+  });
+});
