@@ -52,6 +52,9 @@ const CLOSES_AT_CHECK = normalizeTableSql(
 /** 0007 を流す前に保存した値 */
 let rowsBefore: Record<string, unknown[]>;
 let schemaBefore: SchemaRow[];
+/** 0007 を流した直後に保存した値。あとのテストが行を足す前の状態で比べる */
+let rowsAfter: Record<string, unknown[]>;
+let schemaAfter: SchemaRow[];
 /** ログイン中の Cookie。sessions.id には SHA-256 を入れる（src/auth/session.ts） */
 const memberToken = randomToken();
 const adminToken = randomToken();
@@ -107,6 +110,8 @@ beforeAll(async () => {
 
   // 0007 だけを流す。適用済みのものは d1_migrations に記録されているので、全部渡しても 0007 から流れる
   await applyD1Migrations(db, env.TEST_MIGRATIONS);
+  rowsAfter = await dumpRows();
+  schemaAfter = await dumpSchema();
 });
 
 describe("行が入った DB に 0007 を流す", () => {
@@ -122,7 +127,7 @@ describe("行が入った DB に 0007 を流す", () => {
     expect(rowsBefore.tasks).toHaveLength(4);
     expect(rowsBefore.progress).toHaveLength(7);
     expect(rowsBefore.point_entries).toHaveLength(5);
-    expect(await dumpRows()).toEqual(rowsBefore);
+    expect(rowsAfter).toEqual(rowsBefore);
   });
 
   test("外部キーの違反がない", async () => {
@@ -153,7 +158,6 @@ describe("行が入った DB に 0007 を流す", () => {
   });
 
   test("テーブルと索引の定義が、tasks の CHECK が 1 つ増えたほかは流す前と同じ", async () => {
-    const schemaAfter = await dumpSchema();
     // 同じテーブル・索引（自動で作られる sqlite_autoindex を含む）がそろっている
     expect(schemaAfter.map(({ type, name, tbl_name }) => ({ type, name, tbl_name }))).toEqual(
       schemaBefore.map(({ type, name, tbl_name }) => ({ type, name, tbl_name })),
