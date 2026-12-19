@@ -38,7 +38,9 @@ type LoginError =
   | "invalid_state"
   | "github_failed"
   | "server_error"
-  | "disabled";
+  | "disabled"
+  /** ログインの開始・戻りの回数が多すぎる（src/rate-limit.ts の authRateLimit） */
+  | "rate_limited";
 
 /** GitHub の API が返すユーザー情報（項目名は GitHub のもの。login がユーザー名） */
 type GitHubUser = { id: number; login: string; name: string | null; avatar_url: string | null };
@@ -47,7 +49,7 @@ function callbackUrl(requestUrl: string): string {
   return `${new URL(requestUrl).origin}/api/auth/callback`;
 }
 
-function loginErrorRedirect(c: Context<AppEnv>, error: LoginError) {
+export function loginErrorRedirect(c: Context<AppEnv>, error: LoginError) {
   return c.redirect(`/login?login_error=${error}`);
 }
 
@@ -64,6 +66,12 @@ function setTxCookie(c: Context<AppEnv>, name: string, value: string) {
 
 function deleteTxCookie(c: Context<AppEnv>, name: string) {
   deleteCookie(c, name, { path: TX_PATH, secure: isSecure(c) });
+}
+
+/** ログインの途中だけ使う 2 つの Cookie（state と戻り先）を消す。戻りの処理と、戻りをレート制限で止めたとき（src/rate-limit.ts）に使う */
+export function clearLoginTxCookies(c: Context<AppEnv>) {
+  deleteTxCookie(c, TX_COOKIE);
+  deleteTxCookie(c, NEXT_COOKIE);
 }
 
 /**
@@ -200,8 +208,7 @@ export const authRoutes = new Hono<AppEnv>()
     const tx = getCookie(c, TX_COOKIE);
     const next = getCookie(c, NEXT_COOKIE);
     // どちらも一度きりの値なので、成否にかかわらず消す
-    deleteTxCookie(c, TX_COOKIE);
-    deleteTxCookie(c, NEXT_COOKIE);
+    clearLoginTxCookies(c);
 
     const code = c.req.query("code");
     const state = c.req.query("state");

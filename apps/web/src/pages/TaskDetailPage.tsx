@@ -7,7 +7,7 @@ import {
 } from "@app/shared";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router";
-import { client, failureOf, type LoadFailure, responseError } from "../api";
+import { client, failureOf, type LoadFailure, RATE_LIMITED_MESSAGE, responseError } from "../api";
 import { useMe } from "../auth";
 import { ActionResult, type ActionResultValue } from "../components/ActionResult";
 import { Badge } from "../components/Badge";
@@ -322,6 +322,11 @@ function TaskDetail({ taskId }: { taskId: string }) {
       }
       if (status === 401) {
         setResult({ kind: "unauthorized" });
+        return;
+      }
+      // 操作が多すぎた（レート制限）。状態は変わっていないので、読み直さない
+      if (status === 429) {
+        setResult({ kind: "error", title: failed, message: RATE_LIMITED_MESSAGE });
         return;
       }
       throw new Error(`API が ${status} を返しました`);

@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
-import type { LoadFailure } from "../api";
+import { type LoadFailure, RATE_LIMITED_MESSAGE } from "../api";
 import { useAuth } from "../auth";
 import { Button, focusRing } from "./Button";
 import { Notice } from "./Notice";
@@ -72,6 +72,7 @@ export function SessionExpired({
 
 /**
  * 読み込みに失敗したことと、やり直しのボタンを出す。401 のときは、ログインし直す案内にする。
+ * 429（レート制限）のときは、本文を操作の結果と同じ「操作が多すぎます…」にする（GET は制限しないので、ふつうは出ない）。
  * やり直すと読み込み中に戻ってボタンが消えるので、押したら先にページの見出しへフォーカスを移す（body に落とさない）
  */
 export function LoadError({
@@ -87,7 +88,9 @@ export function LoadError({
   return (
     <div className="flex w-full flex-col items-start gap-3">
       <Notice kind="error" title={title}>
-        通信の状態か、サーバーに問題がある可能性があります。少し待ってから、もう一度お試しください。
+        {reason === "rate_limited"
+          ? RATE_LIMITED_MESSAGE
+          : "通信の状態か、サーバーに問題がある可能性があります。少し待ってから、もう一度お試しください。"}
       </Notice>
       <Button
         variant="outline"
@@ -164,9 +167,11 @@ export function LoadMore({
   }
   return (
     <div className="flex w-full flex-col items-start gap-3">
-      {error === "failed" && (
+      {error !== null && (
         <Notice kind="error" title="続きを読み込めませんでした">
-          もう一度「もっと見る」を押してください。
+          {error === "rate_limited"
+            ? RATE_LIMITED_MESSAGE
+            : "もう一度「もっと見る」を押してください。"}
         </Notice>
       )}
       <div className="flex flex-wrap items-center gap-3">

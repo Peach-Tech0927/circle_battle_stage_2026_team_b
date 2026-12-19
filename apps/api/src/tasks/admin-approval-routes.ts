@@ -27,6 +27,7 @@ import {
 } from "../notifications/statements";
 import { participantCountSql } from "./member-tasks";
 import { closedReasonsOf } from "./recruitment";
+import { resetReviewNotification } from "./review-notify";
 
 // 運営の承認・非承認・承認の取り消しと、運営が見る一覧（#11、#28 の 3・4 節）。
 // どの書き込みも「いまの状態がこれなら変える」という条件付きにし、1 件も変わらなかったら成功にしない。
@@ -489,7 +490,6 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
       const progressId = c.req.param("progressId");
       const note = c.req.valid("json").reason ?? null;
       const db = drizzle(c.env.DB);
-
       const now = new Date().toISOString();
 
       try {
@@ -512,6 +512,12 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
             .where(releasableProgress(progressId, admin.id))
             .returning({ id: progress.id }),
           selectProgressState(db, progressId),
+          // 非承認にできたときだけ、その人・そのタスクの通知の間引きを解く（出し直しを 10 分以内でも運営に知らせる）。
+          // 「この要求で運営の理由で外した行」は、状態・理由・更新日時がこの要求の値と一致する行で見分ける
+          resetReviewNotification(
+            db,
+            sql`select p.task_id, p.user_id from progress p where p.id = ${progressId} and p.status = 'released' and p.released_reason = 'admin' and p.updated_at = ${now}`,
+          ),
         ]);
         if (released.length > 0) {
           return c.json(
@@ -573,6 +579,11 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
           .leftJoin(progress, eq(progress.id, pointEntries.progressId))
           .where(eq(pointEntries.id, entryId))
           .limit(1),
+        // 取り消せたとき（この要求の取り消しの行が入ったとき）だけ、その人・そのタスクの通知の間引きを解く
+        resetReviewNotification(
+          db,
+          sql`select p.task_id, p.user_id from point_entries e join progress p on p.id = e.progress_id where e.id = ${reversalId}`,
+        ),
       ]);
       const [entry] = inserted;
       if (entry?.progressId && reverted.length > 0) {

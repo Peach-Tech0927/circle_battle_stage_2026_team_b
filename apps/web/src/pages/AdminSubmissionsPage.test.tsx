@@ -556,6 +556,25 @@ test("操作で 401 が返ったら、ログインし直す案内を出してそ
   expect(countOf("GET /api/admin/submissions")).toBe(1);
 });
 
+test("操作で 429（操作が多すぎる）が返ったら、少し待つよう案内し、一覧は読み直さない", async () => {
+  server.submissions = [submission("p1", "桃 花子", "写真を撮る")];
+  handler = (path, method) =>
+    method === "POST"
+      ? Response.json({ ok: false, error: "rate_limited" }, { status: 429 })
+      : defaultHandler(path, method);
+  await renderPage();
+
+  await userEvent.click(
+    within(rowOf("桃 花子")).getByRole("button", {
+      name: "承認する（桃 花子 さんの「写真を撮る」）",
+    }),
+  );
+
+  const result = await findResult("承認できませんでした");
+  expect(describedText(result)).toBe("操作が多すぎます。少し待ってからもう一度お試しください。");
+  expect(countOf("GET /api/admin/submissions")).toBe(1);
+});
+
 test("非承認を確定したら、応答が返るまで確認を開いたまま「送信中…」を出し、返ったら閉じて結果へフォーカスを移す", async () => {
   server.submissions = [submission("p1", "桃 花子", "写真を撮る")];
   const pending = deferred();

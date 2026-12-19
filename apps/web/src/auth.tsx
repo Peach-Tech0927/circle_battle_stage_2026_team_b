@@ -76,8 +76,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     const res = await client.api.auth.logout.$post();
-    // 失敗したのに「ログアウトした」ように見せない
-    if (!res.ok) throw new Error(`API が ${res.status} を返しました`);
+    // 失敗したのに「ログアウトした」ように見せない（429 は RateLimitedError にして、画面で少し待つよう案内する）
+    if (!res.ok) throw responseError(res.status);
     setStatus({ state: "ready", me: null, loggedOut: true });
   }, []);
 

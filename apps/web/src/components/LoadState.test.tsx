@@ -24,3 +24,8 @@ test("読み込み中でなくても status を置いておき、読み込み中
   expect(screen.getByRole("status")).toBe(status);
   expect(status.textContent).toBe("読み込み中…");
 });
+
+test("続きの読み込みが 429 なら、少し待つよう案内する", () => {
+  render(<LoadMore hasMore loading={false} error="rate_limited" onLoadMore={() => {}} />);
+  expect(screen.getByText("操作が多すぎます。少し待ってからもう一度お試しください。")).toBeTruthy();
+});
