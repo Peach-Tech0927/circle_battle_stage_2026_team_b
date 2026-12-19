@@ -1,5 +1,7 @@
 import { env } from "cloudflare:workers";
+import { getTableColumns } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
+import type { SQLiteTable } from "drizzle-orm/sqlite-core";
 import { randomToken, sha256Hex } from "../src/auth/crypto";
 import {
   type PointEntryRow,
@@ -186,4 +188,25 @@ export async function insertReversal(
     .returning();
   if (!row) throw new Error("テスト用の取り消しの行を作れませんでした");
   return row;
+}
+
+/** D1 の 1 文あたりのバインド変数の上限 */
+const D1_MAX_BOUND_PARAMS = 100;
+
+/**
+ * 行をまとめて DB に直接入れる。一覧の上限（200 件）を試すときなど、多くの行を速く入れるため。
+ * D1 は 1 文のバインド変数が 100 までなので、その範囲に収まる行数ずつの INSERT に分け、1 回の batch で流す
+ */
+export async function insertMany<T extends SQLiteTable>(table: T, rows: T["$inferInsert"][]) {
+  if (rows.length === 0) return;
+  const db = drizzle(env.DB);
+  // drizzle は渡していない列も値として埋めるので、表の列の数で数える
+  const columns = Object.keys(getTableColumns(table)).length;
+  const size = Math.max(1, Math.floor(D1_MAX_BOUND_PARAMS / columns));
+  const statements = [];
+  for (let i = 0; i < rows.length; i += size) {
+    statements.push(db.insert(table).values(rows.slice(i, i + size)));
+  }
+  const [first, ...rest] = statements;
+  if (first) await db.batch([first, ...rest]);
 }

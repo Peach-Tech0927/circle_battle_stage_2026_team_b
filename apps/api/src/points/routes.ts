@@ -8,13 +8,8 @@ import { drizzle } from "drizzle-orm/d1";
 import { Hono } from "hono";
 import { requireUser } from "../auth/session";
 import type { AppEnv } from "../env";
-import {
-  selectRanking,
-  selectRising,
-  selectMyPeriodPoints,
-  selectTimeline,
-  toPage,
-} from "./queries";
+import { limitList } from "../list-limit";
+import { selectRanking, selectRising, selectStanding, selectTimeline, toPage } from "./queries";
 import { cursorOf, validPageQuery, validQuery } from "./validate";
 import { weekRange } from "./week";
 
@@ -22,7 +17,7 @@ import { weekRange } from "./week";
 export const rankingRoutes = new Hono<AppEnv>()
   .use(requireUser)
 
-  // ランキング。period=week は今週、period=total は累計
+  // ランキング。period=week は今週、period=total は累計。上位から上限（LIST_LIMIT）人まで
   .get("/", validQuery(rankingQuerySchema, "invalid_period"), async (c) => {
     const { period } = c.req.valid("query");
     // requireUser を通っているので必ずログイン済み。型の上で null を外すために確かめる
@@ -30,20 +25,24 @@ export const rankingRoutes = new Hono<AppEnv>()
     if (!user) return c.json({ ok: false, error: "unauthorized" }, 401);
     const db = drizzle(c.env.DB);
     const week = weekRange(new Date());
-    // 一覧と本人の合計を同じ時点の台帳から読む
-    const [entries, [mine]] = await db.batch([
+    // 一覧と本人の合計・順位を同じ時点の台帳から読む。
+    // 一覧は上限で切るので、本人の順位は一覧からではなく、全員の合計から求める（selectStanding）
+    const [rows, [standing]] = await db.batch([
       selectRanking(db, period, week),
-      selectMyPeriodPoints(db, user.id, period, week),
+      selectStanding(db, user.id, week),
     ]);
-    const myPoints = mine?.points ?? 0;
-    // 一覧には合計 1 以上の全員が載るので、本人の順位は一覧から引ける
-    const myRank = entries.find((entry) => entry.user.id === user.id)?.rank ?? null;
+    const { items: entries, truncated } = limitList(rows);
+    const me =
+      period === "week"
+        ? { rank: standing?.weekRank ?? null, points: standing?.weekPoints ?? 0 }
+        : { rank: standing?.totalRank ?? null, points: standing?.totalPoints ?? 0 };
     const response = rankingResponseSchema.parse({
       period,
       weekStart: week.weekStart,
       nextWeekStart: week.nextWeekStart,
       entries,
-      me: { rank: myRank, points: myPoints },
+      truncated,
+      me,
     });
     return c.json(response, 200);
   })

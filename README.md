@@ -245,16 +245,20 @@ URL は `https://discord.com/api/webhooks/（ID）/（トークン）` の形で
 
 ポイントは台帳（`point_entries`）から毎回集計して返します。合計や順位は保存していません。どれもログインが必要です。応答の形は `packages/shared/src/index.ts` の zod スキーマ（`rankingResponseSchema` など）にあり、画面からは `apps/web/src/api.ts` の `client` で型付きで呼べます。
 
-| URL                                       | 返すもの                                                                                          |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `GET /api/ranking?period=week`            | 今週のランキング（合計 1 以上の人だけ。同点は同じ順位）と、自分の順位・合計                       |
-| `GET /api/ranking?period=total`           | 累計のランキング。形は今週と同じ                                                                  |
-| `GET /api/ranking/rising`                 | 急上昇（今週の合計 − 先週の合計 が大きい順に 3 人）                                               |
-| `GET /api/timeline?cursor=…`              | 全員の有効な獲得を新しい順に 30 件ずつ                                                            |
-| `GET /api/me/summary`                     | マイページ用。自分の情報・合計と順位・取り組み中のタスク・獲得履歴（取り消しも含む）の 1 ページ目 |
-| `GET /api/me/history?cursor=…`            | 自分の獲得履歴の続き                                                                              |
-| `GET /api/users/:userId`                  | ほかの人のページ用。名前・アイコン・合計と順位・有効な獲得履歴の 1 ページ目だけ                   |
-| `GET /api/users/:userId/history?cursor=…` | ほかの人の獲得履歴の続き                                                                          |
+ページ分けをしない一覧（ランキング、タスク一覧、運営の承認待ち・参加者）は、`packages/shared` の `LIST_LIMIT`（200 件）までを返し、それを超えて切り捨てたかどうかを `truncated` で返します。画面は `truncated` が true のとき、一覧のそばに「上位 200 人までを表示しています。」のような案内を出します。
+
+ランキングは本人の順位を全員の中から求めるため、毎回台帳の全体を集計しています。重くなったら、本人の順位は「自分より合計が多い人の数」だけを数える問い合わせに分けます。
+
+| URL                                       | 返すもの                                                                                                                       |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /api/ranking?period=week`            | 今週のランキング（合計 1 以上の人だけ。同点は同じ順位。上位 200 人まで）と、自分の順位・合計（200 位より下でも全員の中の順位） |
+| `GET /api/ranking?period=total`           | 累計のランキング。形は今週と同じ                                                                                               |
+| `GET /api/ranking/rising`                 | 急上昇（今週の合計 − 先週の合計 が大きい順に 3 人）                                                                            |
+| `GET /api/timeline?cursor=…`              | 全員の有効な獲得を新しい順に 30 件ずつ                                                                                         |
+| `GET /api/me/summary`                     | マイページ用。自分の情報・合計と順位・取り組み中のタスク・獲得履歴（取り消しも含む）の 1 ページ目                              |
+| `GET /api/me/history?cursor=…`            | 自分の獲得履歴の続き                                                                                                           |
+| `GET /api/users/:userId`                  | ほかの人のページ用。名前・アイコン・合計と順位・有効な獲得履歴の 1 ページ目だけ                                                |
+| `GET /api/users/:userId/history?cursor=…` | ほかの人の獲得履歴の続き                                                                                                       |
 
 - 週は日本時間の月曜 0:00 から次の月曜 0:00 の手前までです（`apps/api/src/points/week.ts`）。
 - 続きを取るときは、応答の `nextCursor` をそのまま `cursor` に渡します。`nextCursor` が `null` なら続きはありません。
@@ -279,14 +283,14 @@ URL は `https://discord.com/api/webhooks/（ID）/（トークン）` の形で
 
 運営が判定の依頼（承認待ち）を承認・非承認し、間違えた承認を取り消すための API です。URL は `/api/admin/` 以下で、運営以外は断られます（未ログインは 401、メンバーは 403）。応答の形は `packages/shared/src/index.ts` の `adminSubmissionsResponseSchema` などにあり、ルートは `apps/api/src/tasks/admin-approval-routes.ts` にあります。
 
-| URL                                              | すること                                                                                   |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------ |
-| `GET /api/admin/submissions`                     | 承認待ちの参加を、判定の依頼が古い順に返す（誰が・どのタスク・いつ参加・いつ依頼）         |
-| `GET /api/admin/recent-grants`                   | 最近の承認（取り消されていない付与）を新しい順に 20 件。取り消しに使う付与の行の ID を含む |
-| `GET /api/admin/tasks/:taskId/participants`      | タスクの参加者（参加中・承認待ち・完了）と募集の状態の理由。完了には付与の行の ID と点数   |
-| `POST /api/admin/progress/:progressId/approve`   | 承認。承認待ちだけを完了にし、台帳にその時点の配点で付与の行を足す                         |
-| `POST /api/admin/progress/:progressId/reject`    | 非承認。参加中・承認待ちを外れ（`released`、理由は `admin`）にする。台帳には触らない       |
-| `POST /api/admin/point-entries/:entryId/reverse` | 承認の取り消し。指定した付与の行の符号を反転した行を足し、進捗を承認待ちに戻す             |
+| URL                                              | すること                                                                                                            |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/admin/submissions`                     | 承認待ちの参加を、判定の依頼が古い順に 200 件まで返す（誰が・どのタスク・いつ参加・いつ依頼）                       |
+| `GET /api/admin/recent-grants`                   | 最近の承認（取り消されていない付与）を新しい順に 20 件。取り消しに使う付与の行の ID を含む                          |
+| `GET /api/admin/tasks/:taskId/participants`      | タスクの参加者（参加中・承認待ち・完了）を参加した順に 200 人までと、募集の状態の理由。完了には付与の行の ID と点数 |
+| `POST /api/admin/progress/:progressId/approve`   | 承認。承認待ちだけを完了にし、台帳にその時点の配点で付与の行を足す                                                  |
+| `POST /api/admin/progress/:progressId/reject`    | 非承認。参加中・承認待ちを外れ（`released`、理由は `admin`）にする。台帳には触らない                                |
+| `POST /api/admin/point-entries/:entryId/reverse` | 承認の取り消し。指定した付与の行の符号を反転した行を足し、進捗を承認待ちに戻す                                      |
 
 - 断るときは `{ ok: false, error }` を返します。`error` は、対象がない `not_found`（404）、自分の分の `own_progress`（403）、状態が変わっていた `invalid_state`（409）、同じ人・同じタスクに有効な付与がある `already_granted`（409）、取り消し済みの `already_reversed`（409）、付与ではない行を指定した `not_reversible`（409）です。
 - 運営は、自分の分を承認・非承認・取り消しできません。
@@ -314,14 +318,14 @@ URL は `https://discord.com/api/webhooks/（ID）/（トークン）` の形で
 
 どれもログインが必要です（未ログインは 401）。運営もメンバーとして参加できます。ルートは `apps/api/src/tasks/routes.ts`、参加と状態の変更は `apps/api/src/tasks/participation.ts` にあります。
 
-| 操作                   | API                                                  | 押せる状態                         | 成功したとき                     |
-| ---------------------- | ---------------------------------------------------- | ---------------------------------- | -------------------------------- |
-| 一覧                   | `GET /api/tasks`                                     | —                                  | タスクの配列（新しい順）         |
-| 詳細                   | `GET /api/tasks/:taskId`                             | —                                  | タスク 1 件                      |
-| やります / 挑戦する    | `POST /api/tasks/:taskId/participation`              | 未参加（外れたあとも可）で、募集中 | 201。自分の進捗（`in_progress`） |
-| 判定をお願いする       | `POST /api/tasks/:taskId/participation/submission`   | 参加中                             | 自分の進捗（`submitted`）        |
-| 判定の依頼を取り下げる | `DELETE /api/tasks/:taskId/participation/submission` | 承認待ち                           | 自分の進捗（`in_progress`）      |
-| 辞退する               | `DELETE /api/tasks/:taskId/participation`            | 参加中・承認待ち                   | 自分の進捗（`released`・本人）   |
+| 操作                   | API                                                  | 押せる状態                         | 成功したとき                                          |
+| ---------------------- | ---------------------------------------------------- | ---------------------------------- | ----------------------------------------------------- |
+| 一覧                   | `GET /api/tasks`                                     | —                                  | `{ items, truncated }`。タスクを新しい順に 200 件まで |
+| 詳細                   | `GET /api/tasks/:taskId`                             | —                                  | タスク 1 件                                           |
+| やります / 挑戦する    | `POST /api/tasks/:taskId/participation`              | 未参加（外れたあとも可）で、募集中 | 201。自分の進捗（`in_progress`）                      |
+| 判定をお願いする       | `POST /api/tasks/:taskId/participation/submission`   | 参加中                             | 自分の進捗（`submitted`）                             |
+| 判定の依頼を取り下げる | `DELETE /api/tasks/:taskId/participation/submission` | 承認待ち                           | 自分の進捗（`in_progress`）                           |
+| 辞退する               | `DELETE /api/tasks/:taskId/participation`            | 参加中・承認待ち                   | 自分の進捗（`released`・本人）                        |
 
 - 一覧・詳細は `packages/shared` の `memberTaskSchema` の形で返します。タスクの項目に加えて、参加人数 `participantCount`（参加中・承認待ち・完了の合計）、募集の状態 `recruitmentStatus`（`open` / `closed`）とその理由 `closedReasons`（`manual` 手動で終了 / `deadline_passed` 締め切りを過ぎた / `capacity_reached` 満員）、自分の外れていない進捗 `myProgress`（参加の API が返すのと同じ形。外れたあと・未参加なら `null`）が入ります。
 - タスクを作るのは運営だけなので、一覧・詳細は作成者（`createdBy`）を返しません。返すと誰が運営か分かってしまうためです（#28 の 6 節）。作成者は運営向けの作成・編集 API（`taskSchema`）だけが返します。
@@ -407,7 +411,7 @@ const list = await send("GET", "/api/tasks", member.cookie);
 - `sendJson` は `Content-Type: application/json` を自動で付けます。自分で `request` を使って JSON を送るときは、これを忘れると、タスクの作成・編集の API は 415（`unsupported_media_type`）を返します。
 - タスクの作成 API は、いまより前の締め切りを断ります。テストで使う締め切りは `Date.now()` からの相対で作ります（決まった日付はいずれ過去になります）。締め切りを過ぎたタスクが要るときは、作ったあとに DB で `closes_at` を書き換えます（`apps/api/test/participation.test.ts` の `createTask`）。
 - DB を直接見たいときは、`import { env } from "cloudflare:workers"` の `env.DB` を Drizzle に渡します。
-- 進捗の行は、メンバーの API（`/api/tasks/:taskId/participation` など）で作るほか、`helpers.ts` の `insertProgress` で DB に直接入れることもできます（完了など、メンバーの API だけでは作れない状態から始めるとき）。台帳の行は、承認・取り消しの API で作るほか、`insertGrant`（付与）、`insertReversal`（取り消し）で直接入れることもできます。`insertGrant` と `insertReversal` は、最後の引数で `createdAt`（日時）を指定できます。
+- 進捗の行は、メンバーの API（`/api/tasks/:taskId/participation` など）で作るほか、`helpers.ts` の `insertProgress` で DB に直接入れることもできます（完了など、メンバーの API だけでは作れない状態から始めるとき）。台帳の行は、承認・取り消しの API で作るほか、`insertGrant`（付与）、`insertReversal`（取り消し）で直接入れることもできます。`insertGrant` と `insertReversal` は、最後の引数で `createdAt`（日時）を指定できます。一覧の上限（200 件）を試すときのように多くの行が要るときは、`insertMany` でまとめて入れます（D1 のバインド変数の上限に収まるよう分けて、1 回の batch で流します）。
 - 日時で結果が変わる API（ランキングなど）は、`points-helpers.ts` の `freezeTime` で「いま」を固定して試します。`login()` より先に呼びます（セッションの期限が「いま」から決まるため）。
 - テスト用の bindings には Discord の Webhook の URL を入れていないので、承認のテストから通知は送られません。通知を試すときは、`apps/api/test/discord-approval-notify.test.ts` のように、リクエストごとに URL を足した env を渡し、`globalThis.fetch` を `vi.spyOn` で差し替えます。本物の Discord には送らないでください。
 - テストの設定は `apps/api/vitest.config.ts` にあります。`apps/web/wrangler.jsonc` の `compatibility_date` などを変えたときは、こちらも合わせます。

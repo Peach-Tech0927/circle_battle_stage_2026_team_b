@@ -16,7 +16,7 @@ async function fetchWeekRanking(): Promise<RankingResponse> {
   return rankingResponseSchema.parse(await res.json());
 }
 
-/** 小窓に出す人数。同じ順位の人が多くても、ここで切る（全員はランキングのページで見られる） */
+/** 小窓に出す人数。同じ順位の人が多くても、ここで切る（続きはランキングのページで見られる） */
 const TOP = 3;
 
 /** 順位の丸。1 位はロゴの黄色で塗る */

@@ -3,6 +3,7 @@ import { and, asc, desc, eq, ne, sql } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
 import { alias } from "drizzle-orm/sqlite-core";
 import { progress, tasks } from "../db/schema";
+import { LIST_READ_LIMIT } from "../list-limit";
 import { closedReasonsOf } from "./recruitment";
 
 // メンバー向けの一覧・詳細（GET /api/tasks、GET /api/tasks/:taskId）で返すタスクを読む。
@@ -27,8 +28,11 @@ const memberTaskColumns = {
   type: tasks.type,
 };
 
-/** そのタスクの参加者の数。外れた人（released）を除く。participation.ts で定員を数えるのと同じ条件 */
-const participantCountSql = sql<number>`(select count(*) from ${progress} where ${progress.taskId} = ${tasks.id} and ${progress.status} != 'released')`;
+/**
+ * そのタスクの参加者の数。外れた人（released）を除く。participation.ts で定員を数えるのと同じ条件。
+ * 運営の参加者の一覧（admin-approval-routes.ts）でも、上限で切る前の人数として使う
+ */
+export const participantCountSql = sql<number>`(select count(*) from ${progress} where ${progress.taskId} = ${tasks.id} and ${progress.status} != 'released')`;
 
 /** 一覧・詳細で返す進捗の状態（released は返さない） */
 type ActiveStatus = NonNullable<MemberTask["myProgress"]>["status"];
@@ -38,7 +42,8 @@ const myProgress = alias(progress, "my_progress");
 
 /**
  * メンバー向けのタスクを読む。参加者の数・本人の進捗も 1 回の問い合わせでまとめて取る（タスクごとに問い合わせない）。
- * taskId を渡すとその 1 件だけ（なければ空の配列）
+ * taskId を渡すとその 1 件だけ（なければ空の配列）。
+ * 一覧（taskId なし）は、切り捨てたかどうかを見分けるため LIST_READ_LIMIT 件（上限 + 1）まで読む。呼ぶ側で limitList に通す
  */
 export async function selectMemberTasks(
   db: DrizzleD1Database,
@@ -67,7 +72,8 @@ export async function selectMemberTasks(
     )
     .where(taskId === undefined ? undefined : eq(tasks.id, taskId))
     // 新しいタスクを上に出す。作成日時が同じなら ID で並びを固定する
-    .orderBy(desc(tasks.createdAt), asc(tasks.id));
+    .orderBy(desc(tasks.createdAt), asc(tasks.id))
+    .limit(taskId === undefined ? LIST_READ_LIMIT : 1);
 
   return rows.map((row) => {
     const participantCount = Number(row.participantCount);

@@ -190,9 +190,24 @@ export const memberTaskSchema = taskBaseSchema.extend({
     .extend({ status: z.enum(["in_progress", "submitted", "completed"]) })
     .nullable(),
 });
-export const memberTaskListSchema = z.array(memberTaskSchema);
+/**
+ * GET /api/tasks の応答。新しい順に LIST_LIMIT 件まで。
+ * truncated は、それより古いタスクがあって切り捨てたかどうか
+ */
+export const memberTaskListSchema = z.object({
+  items: z.array(memberTaskSchema),
+  truncated: z.boolean(),
+});
 export type MemberTask = z.infer<typeof memberTaskSchema>;
 export type MemberTaskList = z.infer<typeof memberTaskListSchema>;
+
+// ---- 一覧の件数の上限 ----
+
+/**
+ * ページ分けをしない一覧（タスク一覧・承認待ち・参加者・ランキング）で返す件数の上限。
+ * API は 1 件多く読んで、超えた分を切り捨てたかどうかを truncated で返す。画面の案内の文にも使う
+ */
+export const LIST_LIMIT = 200;
 
 // ---- タスクのタイトル・説明の文字の決まり ----
 
@@ -420,7 +435,10 @@ export type RankingPeriod = (typeof RANKING_PERIODS)[number];
 /** 週の境界（UTC の ISO 8601）。今週は weekStart 以上 nextWeekStart 未満 */
 const weekBoundsSchema = z.object({ weekStart: z.string(), nextWeekStart: z.string() });
 
-/** GET /api/ranking の応答。合計が 1 以上の人だけを、合計の多い順に並べる */
+/**
+ * GET /api/ranking の応答。合計が 1 以上の人だけを、合計の多い順に LIST_LIMIT 人まで並べる。
+ * truncated は、それより下の人がいて切り捨てたかどうか
+ */
 export const rankingResponseSchema = weekBoundsSchema.extend({
   period: z.enum(RANKING_PERIODS),
   entries: z.array(
@@ -431,7 +449,11 @@ export const rankingResponseSchema = weekBoundsSchema.extend({
       points: z.number().int(),
     }),
   ),
-  /** ログイン中の本人。合計が 0 以下なら rank は null（画面では「—」） */
+  truncated: z.boolean(),
+  /**
+   * ログイン中の本人。順位は一覧からではなく全員の合計から求めるので、一覧に載らない順位でも数値になる。
+   * 合計が 0 以下なら rank は null（画面では「—」）
+   */
   me: z.object({ rank: z.number().int().positive().nullable(), points: z.number().int() }),
 });
 export type RankingResponse = z.infer<typeof rankingResponseSchema>;
@@ -573,9 +595,13 @@ export const adminSubmissionSchema = z.object({
   submittedAt: z.string(),
 });
 
-/** GET /api/admin/submissions の応答。判定の依頼が古い順 */
+/**
+ * GET /api/admin/submissions の応答。判定の依頼が古い順に LIST_LIMIT 件まで。
+ * truncated は、それより新しい依頼があって切り捨てたかどうか
+ */
 export const adminSubmissionsResponseSchema = z.object({
   items: z.array(adminSubmissionSchema),
+  truncated: z.boolean(),
 });
 
 /** 有効な付与（取り消されていない、タスク完了の付与）の行。承認の取り消しには entryId を使う */
@@ -598,7 +624,10 @@ export const adminParticipantSchema = z.object({
   grant: adminGrantSchema.nullable(),
 });
 
-/** GET /api/admin/tasks/:taskId/participants の応答。参加した順 */
+/**
+ * GET /api/admin/tasks/:taskId/participants の応答。参加者は参加した順に LIST_LIMIT 人まで。
+ * truncated は、それより後に参加した人がいて切り捨てたかどうか
+ */
 export const adminParticipantsResponseSchema = z.object({
   task: adminTaskSummarySchema.extend({
     status: taskStatusSchema,
@@ -606,6 +635,7 @@ export const adminParticipantsResponseSchema = z.object({
     closedReasons: z.array(closedReasonSchema),
   }),
   participants: z.array(adminParticipantSchema),
+  truncated: z.boolean(),
 });
 
 /** 最近の承認 1 件（有効な付与の行）。取り消されたものは含めない */
