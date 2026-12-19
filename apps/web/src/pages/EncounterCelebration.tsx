@@ -142,9 +142,9 @@ export function EncounterCelebration({
   // 増えた（新しい付与）ときだけでなく、減った（運営が取り消した）ときも、みんなの獲得とランキングが変わるので読み直す
   const shownIds = useRef(new Set<string>());
   // 付与と同じときに、ベルの通知（出会いのポイントが付いた）も作られる。新しい付与が届いたら、ベルの未読の件数も取り直す。
-  // 最初の応答では取り直さない（ページを開いたときに、未読の件数も取り直しているため）
+  // 最初の応答でも取り直す（ページを開いたときの未読の件数の読み込みと、お祝いの最初の読み込みのあいだに付与が入ると、
+  // お祝いは出るのに件数が古いままになるため）
   const { refreshCount } = useUnreadCount();
-  const received = useRef(false);
   const { state } = usePolling(fetchGrants, {
     onUpdate: (data) => {
       // この応答でカードが消えるときに備え、描き替える前のフォーカスの場所を控える
@@ -154,8 +154,7 @@ export function EncounterCelebration({
       const changed = added || ids.size !== shownIds.current.size;
       shownIds.current = ids;
       if (changed) onNewGrants();
-      if (added && received.current) refreshCount();
-      received.current = true;
+      if (added) refreshCount();
     },
   });
 

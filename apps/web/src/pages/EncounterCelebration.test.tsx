@@ -636,7 +636,7 @@ test("「閉じる」からフォーカスを外した（body に戻した）あ
   expect(document.activeElement).toBe(document.body);
 });
 
-test("新しい付与が届いたら、ベルの未読の件数も取り直す。最初の応答と、同じ行のままの読み直しでは取り直さない", async () => {
+test("新しい付与が届いたら、ベルの未読の件数も取り直す（最初の応答でも）。同じ行のままの読み直しでは取り直さない", async () => {
   const grants: { current: EncounterGrantsResponse } = {
     current: { items: [grant("g1", ringo)], hasMore: false },
   };
@@ -650,15 +650,16 @@ test("新しい付与が届いたら、ベルの未読の件数も取り直す�
   await screen.findByRole("link", { name: "お知らせ（未読 1 件）" });
   const unreadCalls = () => callsTo(fetchMock, "/api/notifications/unread-count").length;
   const grantCalls = () => callsTo(fetchMock, "/api/me/encounter-grants").length;
-  // 最初の応答では取り直さない（開いたときの 1 回だけ）
-  expect(unreadCalls()).toBe(1);
+  // 最初の応答でも取り直す（開いたときの 1 回と、お祝いが届いたときの 1 回。
+  // 開いたときの件数の読み込みのあとに付与が入っていても、件数が古いままにならないように）
+  await waitFor(() => expect(unreadCalls()).toBe(2));
 
   // 同じ行のまま読み直したときは、タブへ戻ったときの 1 回だけ
   const before = grantCalls();
   returnToTab();
   await waitFor(() => expect(grantCalls()).toBe(before + 1));
   await act(async () => {});
-  expect(unreadCalls()).toBe(2);
+  expect(unreadCalls()).toBe(3);
 
   // 新しい付与が届いたら、タブへ戻ったときの 1 回に加えて、もう 1 回取り直す
   grants.current = {
@@ -667,6 +668,6 @@ test("新しい付与が届いたら、ベルの未読の件数も取り直す�
   };
   unread.current = 2;
   returnToTab();
-  await waitFor(() => expect(unreadCalls()).toBe(4));
+  await waitFor(() => expect(unreadCalls()).toBe(5));
   expect(await screen.findByRole("link", { name: "お知らせ（未読 2 件）" })).toBeTruthy();
 });
