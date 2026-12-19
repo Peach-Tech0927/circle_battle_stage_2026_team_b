@@ -69,6 +69,23 @@ test("ブラウザの「戻る」でも確かめ、やめたらページの見�
   await waitFor(() => expect(app.location()).toBe("/admin"));
 });
 
+test("確認を出したまま、もう一度「戻る」を押しても、やめたら最初にいた場所へフォーカスを戻す", async () => {
+  setUp();
+  const app = await openAndType();
+  const title = screen.getByLabelText(/タイトル/);
+  expect(document.activeElement).toBe(title);
+  act(() => app.back());
+  await waitFor(() => expect(question()).not.toBeNull());
+  // 確認の文にフォーカスがある状態で、もう一度戻ろうとする
+  expect(document.activeElement?.textContent).toBe(QUESTION);
+  await act(async () => app.back());
+  expect(question()).not.toBeNull();
+
+  await userEvent.keyboard("{Escape}");
+  expect(question()).toBeNull();
+  expect(document.activeElement).toBe(title);
+});
+
 test("何も入力していなければ、確かめずに移る", async () => {
   setUp();
   const app = renderApp(FORM);
