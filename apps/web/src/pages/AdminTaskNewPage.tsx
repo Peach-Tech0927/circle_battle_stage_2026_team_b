@@ -8,24 +8,24 @@ import {
   closesAtPastIssues,
   createTaskSchema,
 } from "@app/shared";
-import {
-  type FormEvent,
-  type MouseEvent,
-  type ReactNode,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-} from "react";
+import { type FormEvent, type MouseEvent, type ReactNode, useId, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { client } from "../api";
 import { Button, focusRing } from "../components/Button";
 import { borderFor, inputClass } from "../components/formStyles";
 import { ConfirmAction } from "../components/ConfirmAction";
-import { SessionExpired } from "../components/LoadState";
-import { Notice } from "../components/Notice";
+import {
+  FAILED_MESSAGE,
+  Field,
+  INVALID_INPUT_MESSAGE,
+  RequirementMark,
+  describedBy,
+  scrollBehavior,
+  toFieldErrors,
+} from "../components/FormField";
 import { PageTitle } from "../components/PageTitle";
 import { RemainingCount } from "../components/RemainingCount";
+import { type Submit, SubmitResult } from "../components/SubmitResult";
 import { TextLink } from "../components/TextLink";
 
 // 運営がタスクを新しく作るページ（/admin/tasks/new）。
@@ -104,17 +104,8 @@ function clearSent(current: FormValues, sent: FormValues): FormValues {
   return next;
 }
 
-/** エラーの要約に並べる 1 件。押すとその項目の入力欄へ移る */
-type SummaryItem = { name: FieldName; message: string };
-
-type Submit =
-  | { status: "idle" }
-  | { status: "loading" }
-  | { status: "ok"; title: string; taskId: string }
-  // items は項目ごとのエラー（要約に出す）。項目に結び付かない失敗（通信の失敗など）では省く
-  | { status: "error"; message: string; items?: SummaryItem[] }
-  /** ログインの期限が切れていた（401）。ほかの画面と同じく、ログインし直す案内を出す */
-  | { status: "unauthorized" };
+/** 送信の状態。成功したら、作ったタスクの名前と ID を持つ */
+type TaskSubmit = Submit<FieldName, { title: string; taskId: string }>;
 
 /** 画面での項目の並び順。エラーの要約もこの順に並べる */
 const fieldOrder: FieldName[] = [
@@ -160,14 +151,6 @@ function minClosesAtValue(now: number): string {
   return new Date(nextMinute + JST_OFFSET_MS).toISOString().slice(0, 16);
 }
 
-/** 動きを減らす設定（prefers-reduced-motion）なら、スクロールを一瞬で済ませる */
-function scrollBehavior(): ScrollBehavior {
-  const reduce =
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  return reduce ? "auto" : "smooth";
-}
-
 /** 入力欄の値を、API に送る形に直す */
 function toInput(values: FormValues): Record<keyof CreateTaskInput, unknown> {
   // 成長タスクは常時解放なので、隠れた定員・締め切りの入力が残っていても送らない
@@ -183,82 +166,6 @@ function toInput(values: FormValues): Record<keyof CreateTaskInput, unknown> {
     capacity: limited && values.hasCapacity ? toInteger(values.capacity) : null,
     closesAt: limited && values.hasClosesAt ? jstToUtcIso(values.closesAt) : null,
   };
-}
-
-/**
- * zod のエラー一覧から、項目ごとに最初の 1 つを取り出す。
- * 画面のどの欄にも結び付かないエラーがあれば hasOther が true になる（利用者には直しようがない）
- */
-function toFieldErrors(issues: readonly { path: readonly unknown[]; message: string }[]): {
-  errors: FieldErrors;
-  hasOther: boolean;
-} {
-  const errors: FieldErrors = {};
-  let hasOther = false;
-  for (const issue of issues) {
-    const name = issue.path[0];
-    if (typeof name === "string" && fieldNames.has(name)) {
-      errors[name as FieldName] ??= issue.message;
-    } else {
-      hasOther = true;
-    }
-  }
-  return { errors, hasOther };
-}
-
-const INVALID_INPUT_MESSAGE = "入力内容を確認してください";
-const FAILED_MESSAGE = "処理に失敗しました。もう一度お試しください";
-
-/** 項目名の横に付ける「※必須 / 任意」の印 */
-function RequirementMark({ required = false }: { required?: boolean }) {
-  return (
-    <span
-      className={`ml-2 rounded-full px-2 py-0.5 text-xs font-bold ${required ? "bg-red-50 text-red-700" : "bg-sand-100 text-ink-muted"}`}
-    >
-      {required ? "※必須" : "任意"}
-    </span>
-  );
-}
-
-/** ラベル・補足・エラーをまとめた入力欄の枠 */
-function Field({
-  id,
-  label,
-  required,
-  hint,
-  error,
-  count,
-  children,
-}: {
-  id: string;
-  label: string;
-  required?: boolean;
-  hint?: string;
-  error?: string;
-  /** 入力欄の下に出す「残り◯文字」（RemainingCount） */
-  count?: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <div className="flex w-full flex-col gap-2">
-      <label htmlFor={id} className="font-bold text-ink">
-        {label}
-        <RequirementMark required={required} />
-      </label>
-      {hint && (
-        <p id={`${id}-hint`} className="text-sm text-ink-muted">
-          {hint}
-        </p>
-      )}
-      {children}
-      {count}
-      {error && (
-        <p id={`${id}-error`} className="text-sm font-bold text-red-700">
-          ＊{error}
-        </p>
-      )}
-    </div>
-  );
 }
 
 /** 横に並べるラジオボタン。「なし / あり」と種類の選択で同じ見た目にする */
@@ -401,119 +308,6 @@ function OptionalField({
   );
 }
 
-/** 入力欄に付ける aria 属性。補足・残りの文字数・エラーを読み上げソフトにも伝える */
-function describedBy(id: string, hint: boolean, error: string | undefined, count = false) {
-  const ids = [hint && `${id}-hint`, count && `${id}-count`, error && `${id}-error`]
-    .filter(Boolean)
-    .join(" ");
-  return { "aria-describedby": ids || undefined, "aria-invalid": error ? true : undefined };
-}
-
-/**
- * 送信の結果（成功・失敗）。結果が出るたびにここへフォーカスを移し、読み上げソフトにも伝える。
- * 失敗が 2 回続いて中身が同じでも、送信ボタンなどからフォーカスが移るので読み上げられる。
- * 失敗の中身は、項目ごとのエラーへのリンクの一覧（エラーの要約）。
- * ActionResult と同じく、読み上げはフォーカスの移動の 1 つだけにする（囲みを role="group" にして見出しを名前、本文を説明にし、中の Notice は live region にしない）
- */
-function SubmitResult({
-  submit,
-  errors,
-  onJump,
-}: {
-  submit: Submit;
-  /** いま項目の下に出ているエラー。直した項目や隠れた項目のリンクは、要約からも外す（押しても移る先がないため） */
-  errors: FieldErrors;
-  /** 要約のリンクを押したとき。その項目の入力欄へフォーカスを移す */
-  onJump: (name: FieldName) => void;
-}) {
-  const box = useRef<HTMLDivElement>(null);
-  const titleId = useId();
-  const bodyId = useId();
-  /** 結果の囲み。フォーカスを移す先で、見出しを名前、本文を説明にする */
-  const boxProps = {
-    ref: box,
-    tabIndex: -1,
-    role: "group",
-    "aria-labelledby": titleId,
-    "aria-describedby": bodyId,
-    className: `rounded-2xl ${focusRing}`,
-  } as const;
-
-  useEffect(() => {
-    if (submit.status === "idle" || submit.status === "loading") return;
-    // 結果の表示はフォームより上にあるので、ページの先頭まで戻す。focus でのスクロールとぶつからないよう、focus では動かさない
-    box.current?.focus({ preventScroll: true });
-    window.scrollTo({ top: 0, behavior: scrollBehavior() });
-  }, [submit]);
-
-  if (submit.status === "ok") {
-    return (
-      <div {...boxProps}>
-        <Notice
-          kind="success"
-          title="タスクを作成しました"
-          live={false}
-          titleId={titleId}
-          bodyId={bodyId}
-        >
-          <p>
-            「{submit.title}」を作成しました。
-            <TextLink to={`/tasks/${encodeURIComponent(submit.taskId)}`}>
-              作成したタスクを見る
-            </TextLink>
-          </p>
-          <p>続けて別のタスクを作ることもできます。</p>
-        </Notice>
-      </div>
-    );
-  }
-  if (submit.status === "unauthorized") {
-    return (
-      <div {...boxProps}>
-        {/* ログインし直すとログイン状態を確かめ直すあいだ、このページごと外れるので、入力した内容は消える */}
-        <SessionExpired live={false} titleId={titleId} bodyId={bodyId}>
-          ログインし直すと、入力した内容は消えます。必要な内容は、先に控えてください。
-        </SessionExpired>
-      </div>
-    );
-  }
-  if (submit.status === "error") {
-    const items = (submit.items ?? []).filter((item) => errors[item.name]);
-    return (
-      <div {...boxProps}>
-        <Notice
-          kind="error"
-          title="タスクを作成できませんでした"
-          live={false}
-          titleId={titleId}
-          bodyId={bodyId}
-        >
-          <p>{submit.message}</p>
-          {items.length > 0 && (
-            <ul className="mt-2 list-disc pl-6">
-              {items.map((item) => (
-                <li key={item.name}>
-                  {/* 押したらページ内の入力欄へ移るだけなので、URL と履歴は変えない */}
-                  <TextLink
-                    to={{ hash: item.name }}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      onJump(item.name);
-                    }}
-                  >
-                    {item.message}
-                  </TextLink>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Notice>
-      </div>
-    );
-  }
-  return null;
-}
-
 /** 入力欄に何か入っているか。「戻る」で消える前に確かめるかどうかに使う */
 function isDirty(values: FormValues): boolean {
   return (Object.keys(emptyValues) as (keyof FormValues)[]).some(
@@ -527,7 +321,7 @@ export function AdminTaskNewPage() {
   const location = useLocation();
   const [values, setValues] = useState<FormValues>(emptyValues);
   const [errors, setErrors] = useState<FieldErrors>({});
-  const [submit, setSubmit] = useState<Submit>({ status: "idle" });
+  const [submit, setSubmit] = useState<TaskSubmit>({ status: "idle" });
   /** 入力の途中で「戻る」を押し、確認を出しているところ。押した「戻る」（やめたらフォーカスを戻す先）を持つ */
   const [confirmingBack, setConfirmingBack] = useState<{ opener: HTMLElement } | null>(null);
   /**
@@ -590,10 +384,10 @@ export function AdminTaskNewPage() {
     // 締め切りがいまより後かは、いまの時刻で決まるのでスキーマとは別に確かめる（API も同じ関数で確かめる）
     const pastIssues = closesAtPastIssues(input, new Date());
     if (!parsed.success || pastIssues.length > 0) {
-      const { errors: fieldErrors, hasOther } = toFieldErrors([
-        ...(parsed.success ? [] : parsed.error.issues),
-        ...pastIssues,
-      ]);
+      const { errors: fieldErrors, hasOther } = toFieldErrors<FieldName>(
+        [...(parsed.success ? [] : parsed.error.issues), ...pastIssues],
+        fieldNames,
+      );
       // 数字以外（1e3・小数・符号付きなど）は、整数で入れてほしいことが伝わる文にする
       if (values.rewardPoints.trim() !== "" && !isIntegerText(values.rewardPoints)) {
         fieldErrors.rewardPoints = "ポイントは整数で入力してください";
@@ -628,7 +422,7 @@ export function AdminTaskNewPage() {
       if (res.status === 400) {
         const body = await res.json();
         if (!("issues" in body)) throw new Error("API が 400 を返しました（issues なし）");
-        const { errors: fieldErrors, hasOther } = toFieldErrors(body.issues);
+        const { errors: fieldErrors, hasOther } = toFieldErrors<FieldName>(body.issues, fieldNames);
         if (hasOther) console.error("入力欄に結び付かないエラーが返りました", body.issues);
         showErrors(fieldErrors, hasOther ? FAILED_MESSAGE : INVALID_INPUT_MESSAGE);
         return;
@@ -673,7 +467,24 @@ export function AdminTaskNewPage() {
 
       <PageTitle title="タスクを作成">メンバーが取り組むタスクを新しく作ります。</PageTitle>
 
-      <SubmitResult submit={submit} errors={errors} onJump={jumpTo} />
+      <SubmitResult
+        submit={submit}
+        errors={errors}
+        onJump={jumpTo}
+        successTitle="タスクを作成しました"
+        errorTitle="タスクを作成できませんでした"
+        successBody={(ok) => (
+          <>
+            <p>
+              「{ok.title}」を作成しました。
+              <TextLink to={`/tasks/${encodeURIComponent(ok.taskId)}`}>
+                作成したタスクを見る
+              </TextLink>
+            </p>
+            <p>続けて別のタスクを作ることもできます。</p>
+          </>
+        )}
+      />
 
       <form
         noValidate
