@@ -2,7 +2,7 @@ import type { NotificationItem } from "@app/shared";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
-import { UNREAD_COUNT_KEY, callsTo, deferred, mockApi, renderApp } from "../../test/fake-api";
+import { UNREAD_COUNT_KEY, callsTo, deferred, me, mockApi, renderApp } from "../../test/fake-api";
 import { describedText, findResult } from "../../test/result";
 import { T1, taskDetail } from "../../test/tasks";
 import { spokenText, visibleText } from "../../test/text";
@@ -305,4 +305,35 @@ test("読み込みに失敗したら、やり直しを出す。401 ならログ�
   renderApp("/notifications");
   expect(await screen.findByText("ログインの期限が切れました")).toBeTruthy();
   expect(screen.getByRole("heading", { level: 1, name: "お知らせ" })).toBeTruthy();
+});
+
+test("ログイン中の人が替わったら、前の人の数字と既読にした通知を捨てて、件数を取り直す", async () => {
+  let user = me;
+  const other = { ...me, id: "00000000-0000-4000-8000-0000000000f1", name: "別の人" };
+  const fetchMock = mockApi({
+    ...taskRoutes,
+    "GET /api/auth/me": () => Response.json({ user }),
+    [UNREAD_COUNT_KEY]: () => Response.json({ count: user === me ? 3 : 7 }),
+    // API はいつも「未読」と答える（前の人がこの画面で既読にした印だけが、未読の印を消している状態にする）
+    "GET /api/notifications": (url) =>
+      url.searchParams.get("cursor") === null
+        ? Response.json({ items: [item()], nextCursor: "5" })
+        : new Response(null, { status: 401 }),
+    [`POST /api/notifications/${N1}/read`]: () => Response.json({ ok: true }),
+  });
+  const { back } = renderApp("/notifications");
+  await screen.findByRole("link", { name: "お知らせ（未読 3 件）" });
+  await userEvent.click(within(list()).getByRole("link"));
+  await screen.findByRole("heading", { level: 1, name: "部室の掃除" });
+  await act(() => back());
+  await screen.findByRole("list", { name: "お知らせの一覧" });
+  expect(within(list()).queryByText("未読")).toBeNull();
+
+  // 続きが 401 になり、ログインし直したら別の人だった
+  await userEvent.click(screen.getByRole("button", { name: "もっと見る" }));
+  user = other;
+  await userEvent.click(await screen.findByRole("button", { name: "ログインし直す" }));
+  expect(await screen.findByRole("link", { name: "お知らせ（未読 7 件）" })).toBeTruthy();
+  await waitFor(() => expect(within(list()).getByText("未読")).toBeTruthy());
+  expect(callsTo(fetchMock, "/api/notifications/unread-count").length).toBeGreaterThan(1);
 });
