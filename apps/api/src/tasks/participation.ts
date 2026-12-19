@@ -1,4 +1,11 @@
-import type { ClosedReason, MyProgress, ProgressStatus, Submission } from "@app/shared";
+import type {
+  ClosedReason,
+  MyProgress,
+  ProgressStatus,
+  Submission,
+  SubmissionImage,
+  SubmissionImageType,
+} from "@app/shared";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import { closedReasonsOf } from "./recruitment";
 
@@ -20,6 +27,7 @@ import { closedReasonsOf } from "./recruitment";
 // どちらも「先に提出物を書き（消し）、あとで状態を変える」順にし、両方の文に同じ条件を付ける。batch は 1 つのトランザクションで、
 // あいだに別の書き込みは入らないので、両方が当たるか両方が当たらない。「この要求で変わった行」を日時の一致で見分けない
 // （同じミリ秒に 2 つの要求が来ると、状態の変更に失敗した側の本文で提出物を置き換えてしまうため）。
+// 画像つき（multipart）の判定の依頼と修正は submission-images.ts にある。辞退では、提出物より前に同じ条件で画像の行も消す（deleteImagesOnLeave）。
 //
 // 外れた人（released）を除くと、同じ人・同じタスクの進捗は 1 行まで（索引 progress_active_task_user_unique）。
 // なので「本人の進捗」は task_id と user_id で 1 行に決まる。
@@ -45,12 +53,14 @@ export type ParticipationError =
   /** タスクの提出のしかたでは、その操作はできない（クイズのタスクでの判定の依頼、クイズでないタスクへの回答。#75） */
   | { error: "invalid_method" }
   /** 読んだあとにクイズの問題が編集された（#75）。読み直して答え直す */
-  | { error: "quiz_changed" };
+  | { error: "quiz_changed" }
+  /** 画像つきの提出・修正（#75）で、読んだあとに提出物が変わっていた（別のタブで直した・出し直したなど）。読み直してもらう */
+  | { error: "edit_conflict" };
 
 export type ParticipationResult = { ok: true; progress: MyProgress } | ParticipationError;
 
 /** D1 が返す progress の 1 行（列名は DB のまま） */
-type ProgressDbRow = {
+export type ProgressDbRow = {
   id: string;
   task_id: string;
   status: ProgressStatus;
@@ -59,7 +69,7 @@ type ProgressDbRow = {
   updated_at: string;
 };
 
-function toMyProgress(row: ProgressDbRow): MyProgress {
+export function toMyProgress(row: ProgressDbRow): MyProgress {
   return {
     id: row.id,
     taskId: row.task_id,
@@ -71,14 +81,14 @@ function toMyProgress(row: ProgressDbRow): MyProgress {
 }
 
 /** その人が有効（運営に無効にされていない）か。?n はユーザーの ID の番号 */
-const userIsActive = (n: number) =>
+export const userIsActive = (n: number) =>
   `EXISTS (SELECT 1 FROM users u WHERE u.id = ?${n} AND u.disabled_at IS NULL)`;
 
 /** 外れた人を除く参加者の数（参加中・承認待ち・完了の合計）を数える SQL。定員はこれで数える */
 const ACTIVE = "status != 'released'";
 
 /** batch の n 文目が返した行。batch は流した文の数だけ結果を返すが、型の上ではないこともあるので、ここでならす */
-function rowsOf(results: readonly { results: unknown[] }[], n: number): unknown[] {
+export function rowsOf(results: readonly { results: unknown[] }[], n: number): unknown[] {
   return results[n]?.results ?? [];
 }
 
@@ -86,7 +96,7 @@ function rowsOf(results: readonly { results: unknown[] }[], n: number): unknown[
  * 失敗の理由を調べるための読み取り。書き込みと同じ batch（＝同じトランザクション）で流し、書き込みの直後の状態を読む。
  * 順に、タスクの状態（own_quiz は、本人が作ったクイズか。#75）、本人の外れていない進捗、本人が有効か
  */
-function diagnose(db: D1Database, taskId: string, userId: string) {
+export function diagnose(db: D1Database, taskId: string, userId: string) {
   return [
     db
       .prepare(
@@ -109,7 +119,7 @@ function isActive(results: readonly { results: unknown[] }[], at = 1): boolean {
 }
 
 /** 書き込みが 0 行だったときの理由（判定依頼・取り下げ・辞退・提出物の修正で共通）。at は diagnose の 1 つ目の位置 */
-function transitionFailure(
+export function transitionFailure(
   results: readonly { results: unknown[] }[],
   at: number,
 ): ParticipationError {
@@ -197,6 +207,22 @@ export async function transition(
   now: string,
   before: readonly D1PreparedStatement[] = [],
 ): Promise<ParticipationResult> {
+  return (await transitionWithBefore(db, taskId, userId, from, to, now, before)).result;
+}
+
+/**
+ * transition と同じ。あわせて before の各文が返した行も返す（辞退で消した画像の行を受け取り、R2 から消すため。#75）。
+ * before の行は、状態を変えられなかったときも返るが、before には UPDATE と同じ条件を付けているので、そのときは空になる
+ */
+export async function transitionWithBefore(
+  db: D1Database,
+  taskId: string,
+  userId: string,
+  from: readonly ProgressStatus[],
+  to: { status: ProgressStatus; releasedReason: "member" | null },
+  now: string,
+  before: readonly D1PreparedStatement[] = [],
+): Promise<{ result: ParticipationResult; before: unknown[][] }> {
   const fromList = from.map((_, i) => `?${i + 6}`).join(", ");
   const results = await db.batch([
     ...before,
@@ -211,13 +237,14 @@ export async function transition(
   ]);
 
   const at = before.length;
+  const beforeRows = before.map((_, i) => rowsOf(results, i));
   const row = rowsOf(results, at)[0] as ProgressDbRow | undefined;
-  if (row) return { ok: true, progress: toMyProgress(row) };
-  return transitionFailure(results, at + 1);
+  if (row) return { result: { ok: true, progress: toMyProgress(row) }, before: beforeRows };
+  return { result: transitionFailure(results, at + 1), before: beforeRows };
 }
 
 /** 本人の、そのタスクの進捗のうち、状態が statuses のどれかのものの ID を選ぶ SQL。?1 はタスク、?2 は本人 */
-const ownProgressIds = (statuses: readonly ProgressStatus[]) =>
+export const ownProgressIds = (statuses: readonly ProgressStatus[]) =>
   `SELECT id FROM progress WHERE task_id = ?1 AND user_id = ?2 AND status IN (${statuses
     .map((status) => `'${status}'`)
     .join(", ")}) AND ${userIsActive(2)}`;
@@ -257,6 +284,30 @@ export function deleteSubmissionOnLeave(db: D1Database, taskId: string, userId: 
     .bind(taskId, userId);
 }
 
+/**
+ * 辞退で外れる進捗の、添付した画像の行を消す（#75。transition の before に、提出物の削除より前に渡す）。
+ * 条件は deleteSubmissionOnLeave と同じ。消した行（id と progress_id）を返すので、辞退できたらその分だけ R2 から消す
+ */
+export function deleteImagesOnLeave(db: D1Database, taskId: string, userId: string) {
+  return db
+    .prepare(
+      `DELETE FROM submission_images WHERE progress_id IN (${ownProgressIds(["in_progress", "submitted"])})
+       RETURNING id, progress_id`,
+    )
+    .bind(taskId, userId);
+}
+
+/** D1 が返す submission_images の 1 行のうち、応答に使う列（列名は DB のまま） */
+export type SubmissionImageDbRow = {
+  id: string;
+  content_type: SubmissionImageType;
+  byte_size: number;
+};
+
+export function toSubmissionImage(row: SubmissionImageDbRow): SubmissionImage {
+  return { id: row.id, contentType: row.content_type, byteSize: row.byte_size };
+}
+
 export type EditSubmissionResult = { ok: true; submission: Submission } | ParticipationError;
 
 /**
@@ -279,6 +330,13 @@ export async function editSubmission(
          RETURNING body, revision, created_at, updated_at`,
       )
       .bind(taskId, userId, body, now),
+    // 応答に載せる、添付してある画像（JSON の修正では画像を変えない。#75）。同じ batch で、直したあとの状態を読む
+    db
+      .prepare(
+        `SELECT id, content_type, byte_size FROM submission_images
+         WHERE progress_id IN (${ownProgressIds(["submitted"])}) ORDER BY position`,
+      )
+      .bind(taskId, userId),
     ...diagnose(db, taskId, userId),
   ]);
 
@@ -290,11 +348,12 @@ export async function editSubmission(
       ok: true,
       submission: {
         body: row.body,
+        images: (rowsOf(results, 1) as SubmissionImageDbRow[]).map(toSubmissionImage),
         revision: row.revision,
         createdAt: row.created_at,
         updatedAt: row.updated_at,
       },
     };
   }
-  return transitionFailure(results, 1);
+  return transitionFailure(results, 2);
 }

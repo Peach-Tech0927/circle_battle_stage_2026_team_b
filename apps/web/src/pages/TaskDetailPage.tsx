@@ -28,11 +28,13 @@ import { ConfirmAction } from "../components/ConfirmAction";
 import { Field, describedBy } from "../components/FormField";
 import { borderFor, inputClass } from "../components/formStyles";
 import { LoadError, Loading } from "../components/LoadState";
-import { Markdown } from "../components/Markdown";
+import { LazyMarkdown } from "../components/LazyMarkdown";
 import { Notice } from "../components/Notice";
 import { PageTitle } from "../components/PageTitle";
 import { Points } from "../components/Points";
 import { RemainingCount } from "../components/RemainingCount";
+import { type ImageSelection, SubmissionImagePicker } from "../components/SubmissionImagePicker";
+import { SubmissionImages } from "../components/SubmissionImages";
 import { TextLink } from "../components/TextLink";
 import { formatMonthDay } from "../format";
 import { isId } from "../ids";
@@ -53,6 +55,7 @@ import {
 // 作成者は出さない（作成するのは運営だけなので、誰が運営か分かってしまう。#28 の 6 節）。
 // 運営も同じ画面からメンバーとして参加できる。
 // サイトで提出するタスク（#75）では、「あなたの状態」に提出する内容の入力欄と、提出した内容（Markdown）を出す。
+// 画像（PR 2）は入力欄の下の「画像を選ぶ」で添付し、提出した内容の下に並べる。
 // クイズ（#75）では、問題と「回答する」を出す（QuizPanel.tsx）。自分で作ったクイズには挑戦できない。
 
 type Load =
@@ -97,23 +100,45 @@ const SITE_JOIN_DETAIL = "取り組んだ成果を書いたら、「判定をお
 /** クイズに挑戦し始めたときの案内 */
 const QUIZ_JOIN_DETAIL = "全問正解で完了になります。下の問題に答えてください。";
 
+/** サイトで提出するタスクの、判定依頼と修正で送る内容 */
+type SiteContent = {
+  body: string;
+  images: ImageSelection;
+  /** 直し始めたときに読んだ提出物の版（修正だけ）。違えば API が 409 edit_conflict を返す */
+  revision?: number;
+};
+
 /**
  * 操作の API を呼ぶ。参加・辞退は /participation、判定依頼・取り下げ・内容の修正は /participation/submission。
- * body はサイトで提出するタスクの、提出する内容（判定依頼と修正）。判定依頼の本文は任意だが、
- * RPC（hc）の型の上では json が要るので、Discord で提出するタスクでは {} を送る（API は本文なしと同じに扱う）
+ * content はサイトで提出するタスクの、提出する内容と画像（判定依頼と修正）。画像を送るため multipart/form-data で送る
+ * （残す画像の ID と新しい画像。送らなかった画像は外れる）。
+ * Discord で提出するタスクの判定依頼は、いままでどおり本文 {} を送る（API は本文なしと同じに扱う）
  */
-function callAction(action: Action, taskId: string, body: string | undefined) {
+function callAction(action: Action, taskId: string, content: SiteContent | undefined) {
   const participation = client.api.tasks[":taskId"].participation;
   const param = { param: { taskId } };
+  const form = content && {
+    body: content.body,
+    images: content.images.files,
+    keepImageIds: content.images.keptIds,
+  };
   switch (action) {
     case "join":
       return participation.$post(param);
     case "leave":
       return participation.$delete(param);
     case "submit":
-      return participation.submission.$post({ ...param, json: body === undefined ? {} : { body } });
+      return form
+        ? participation.submission.$post({ ...param, form })
+        : participation.submission.$post({ ...param, json: {} });
     case "edit":
-      return participation.submission.$put({ ...param, json: { body: body ?? "" } });
+      // 版が分からない（提出物を読めていない）ときは、画像を変えずに本文だけを送る
+      return form && content.revision !== undefined
+        ? participation.submission.$put({
+            ...param,
+            form: { ...form, revision: String(content.revision) },
+          })
+        : participation.submission.$put({ ...param, json: { body: content?.body ?? "" } });
     case "withdraw":
       return participation.submission.$delete(param);
   }
@@ -121,7 +146,7 @@ function callAction(action: Action, taskId: string, body: string | undefined) {
 
 /** 使える書式の説明。remark-gfm を入れていないので、表・打ち消し線・チェックリストは使えない */
 const FORMAT_HINT =
-  "Markdown で書けます。使える書式: 見出し（#）、箇条書き（- か 1.）、強調（**太字**）、引用（>）、コード（`）、区切りの線（---）、リンク（[文字](https://…)）。表と画像は使えません。";
+  "Markdown で書けます。使える書式: 見出し（#）、箇条書き（- か 1.）、強調（**太字**）、引用（>）、コード（`）、区切りの線（---）、リンク（[文字](https://…)）。表と、本文の中の画像は使えません（画像は下の「画像を選ぶ」で添付してください）。";
 
 /** 提出する内容の入力欄。サイトで提出するタスクの、参加中と、承認待ちで直しているときに出す */
 function SubmissionField({
@@ -163,14 +188,19 @@ function SubmissionField({
   );
 }
 
-/** 提出した内容。カード（h2）の中の小見出しの下に、Markdown として出す */
-function SubmittedContent({ body }: { body: string }) {
+/** 提出した内容。カード（h2）の中の小見出しの下に、Markdown として出し、その下に添付した画像を並べる */
+function SubmittedContent({
+  submission,
+}: {
+  submission: NonNullable<MemberTaskDetail["submission"]>;
+}) {
   return (
     <div className="flex w-full flex-col gap-2">
       <h3 className="font-bold text-ink">提出した内容</h3>
       <div className="w-full rounded-2xl bg-sand-50 px-4 py-3">
-        <Markdown>{body}</Markdown>
+        <LazyMarkdown>{submission.body}</LazyMarkdown>
       </div>
+      <SubmissionImages images={submission.images} label="提出した画像" />
     </div>
   );
 }
@@ -253,6 +283,11 @@ function AdminReleaseNotice({ release, canRejoin }: { release: AdminRelease; can
   );
 }
 
+/** サーバーにある画像をすべて残し、新しい画像はない選び方（直し始める前・取り下げたあとの初期値） */
+function serverSelection(task: MemberTaskDetail): ImageSelection {
+  return { keptIds: (task.submission?.images ?? []).map((image) => image.id), files: [] };
+}
+
 /** 新しく参加できないときの理由 */
 function cannotJoinMessage(task: MemberTask): string {
   return recruitmentLabel(task) === "満員"
@@ -331,6 +366,13 @@ function TaskDetail({ taskId }: { taskId: string }) {
   /** 承認待ちで「内容を直す」を押し、入力欄を出しているか */
   const [editing, setEditing] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  // ---- 添付する画像（#75 の PR 2） ----
+  const pickerId = useId();
+  /** 残す画像と新しい画像。null なら、サーバーにある画像をすべて残し、新しい画像はない */
+  const [imageSelection, setImageSelection] = useState<ImageSelection | null>(null);
+  /** 画像のエラー（選んだときの枚数・大きさ・種類と、API が断った理由） */
+  const [imageError, setImageError] = useState<string | undefined>(undefined);
+  const imageInputRef = useRef<HTMLInputElement>(null);
   const editButtonRef = useRef<HTMLButtonElement>(null);
   /**
    * 「内容を直す」「やめる」を押すと、押したボタンが消える。描画のあとに、移す先（入力欄か「内容を直す」）へフォーカスを移す
@@ -393,8 +435,8 @@ function TaskDetail({ taskId }: { taskId: string }) {
     if (confirmingLeave !== null && action !== "leave") return;
     const targetId = load.task.id;
     const site = load.task.submissionMethod === "site";
-    // サイトで提出するタスクの判定依頼と修正は、提出する内容を送る。送る前に API と同じスキーマで確かめる
-    let body: string | undefined;
+    // サイトで提出するタスクの判定依頼と修正は、提出する内容と画像を送る。送る前に API と同じスキーマで確かめる
+    let content: SiteContent | undefined;
     if (site && (action === "submit" || action === "edit")) {
       const parsed = submissionBodySchema.safeParse(draft ?? load.task.submission?.body ?? "");
       if (!parsed.success) {
@@ -403,7 +445,11 @@ function TaskDetail({ taskId }: { taskId: string }) {
         inputRef.current?.focus();
         return;
       }
-      body = parsed.data;
+      content = {
+        body: parsed.data,
+        images: imageSelection ?? serverSelection(load.task),
+        revision: action === "edit" ? load.task.submission?.revision : undefined,
+      };
     }
     runningRef.current = true;
     setRunning(action);
@@ -412,7 +458,7 @@ function TaskDetail({ taskId }: { taskId: string }) {
     const failed = texts.failed;
     try {
       const alive = aliveRef.current;
-      const res = await callAction(action, targetId, body);
+      const res = await callAction(action, targetId, content);
       // 応答を待つあいだに画面を離れていたら、何もしない
       if (!alive.current) return;
       // 辞退は応答が返るまで確認を開いたまま「送信中…」を出していたので、結果が出たら閉じる
@@ -434,6 +480,8 @@ function TaskDetail({ taskId }: { taskId: string }) {
         setDraft(null);
         setEditing(false);
         setFieldError(undefined);
+        setImageSelection(null);
+        setImageError(undefined);
         // 応答は自分の進捗だけなので、参加人数や募集の状態も含めて詳細を読み直す。
         // 読み直しが終わるまでは操作を受け付けない（古い表示のまま、もう一度押されないように）
         await reload();
@@ -441,16 +489,22 @@ function TaskDetail({ taskId }: { taskId: string }) {
       }
       // requireUser が返す 401 は、ルートの型に出てこないので、number に広げて見る
       const status: number = res.status;
-      // 提出する内容をサーバーが断った（送る前に確かめているので、ふつうは出ない）。入力欄に結び付けて出す
-      if (status === 400 && body !== undefined) {
+      // 提出する内容をサーバーが断った（画像の中身の種類のほかは、送る前に確かめているので、ふつうは出ない）。
+      // 画像の理由なら画像を選ぶ欄に、ほかは入力欄に結び付けて出す
+      if (status === 400 && content !== undefined) {
         const error: unknown = await res.json().catch(() => null);
         const issue =
           error && typeof error === "object" && "issues" in error && Array.isArray(error.issues)
-            ? (error.issues[0] as { message?: unknown } | undefined)
+            ? (error.issues[0] as { message?: unknown; path?: unknown } | undefined)
             : undefined;
-        setFieldError(
-          typeof issue?.message === "string" ? issue.message : "提出する内容を確認してください",
-        );
+        const message = typeof issue?.message === "string" ? issue.message : undefined;
+        const field = Array.isArray(issue?.path) ? issue.path[0] : undefined;
+        if (field === "images" || field === "keepImageIds") {
+          setImageError(message ?? "添付する画像を確認してください");
+          imageInputRef.current?.focus();
+          return;
+        }
+        setFieldError(message ?? "提出する内容を確認してください");
         inputRef.current?.focus();
         return;
       }
@@ -458,6 +512,8 @@ function TaskDetail({ taskId }: { taskId: string }) {
       if (status === 409 || status === 403) {
         // 状態が変わっていた（運営が先に承認した など）ので、直している途中の表示はやめ、最新の状態に合わせる
         setEditing(false);
+        setImageSelection(null);
+        setImageError(undefined);
         const body: ConflictBody = await res.json();
         setResult({
           kind: "error",
@@ -556,6 +612,20 @@ function TaskDetail({ taskId }: { taskId: string }) {
     </Button>
   );
 
+  /** 画像を選ぶ欄。入力欄のすぐ下に出す */
+  const imagePicker = (
+    <SubmissionImagePicker
+      id={pickerId}
+      existing={task.submission?.images ?? []}
+      selection={imageSelection ?? serverSelection(task)}
+      error={imageError}
+      busy={busy}
+      inputRef={imageInputRef}
+      onChange={setImageSelection}
+      onError={setImageError}
+    />
+  );
+
   const submissionField = (
     <SubmissionField
       id={fieldId}
@@ -583,6 +653,7 @@ function TaskDetail({ taskId }: { taskId: string }) {
         <>
           <p>取り組んだ成果を下の欄に書いて「判定をお願いする」を押すと、運営が確認します。</p>
           {submissionField}
+          {imagePicker}
           <div className="flex flex-wrap items-center gap-4">
             <Button onClick={() => run("submit")} aria-disabled={busy || confirmingLeave !== null}>
               {running === "submit" ? "送信中…" : "判定をお願いする"}
@@ -596,6 +667,7 @@ function TaskDetail({ taskId }: { taskId: string }) {
       return (
         <>
           {submissionField}
+          {imagePicker}
           <div className="flex flex-wrap items-center gap-4">
             <Button onClick={() => run("edit")} aria-disabled={busy}>
               {running === "edit" ? "送信中…" : "直した内容を保存する"}
@@ -608,6 +680,8 @@ function TaskDetail({ taskId }: { taskId: string }) {
                 setEditing(false);
                 setDraft(null);
                 setFieldError(undefined);
+                setImageSelection(null);
+                setImageError(undefined);
               }}
               aria-disabled={busy}
             >
@@ -621,7 +695,7 @@ function TaskDetail({ taskId }: { taskId: string }) {
       return (
         <>
           <p>運営の確認を待っています。</p>
-          {task.submission && <SubmittedContent body={task.submission.body} />}
+          {task.submission && <SubmittedContent submission={task.submission} />}
           <div className="flex flex-wrap items-center gap-4">
             <Button
               ref={editButtonRef}
@@ -631,6 +705,8 @@ function TaskDetail({ taskId }: { taskId: string }) {
                 setResult(null);
                 focusAfterToggle.current = "field";
                 setDraft(task.submission?.body ?? "");
+                setImageSelection(null);
+                setImageError(undefined);
                 setEditing(true);
               }}
               aria-disabled={busy || confirmingLeave !== null}
@@ -653,7 +729,7 @@ function TaskDetail({ taskId }: { taskId: string }) {
       return (
         <>
           <p>運営に承認されました。お疲れさまでした。</p>
-          {task.submission && <SubmittedContent body={task.submission.body} />}
+          {task.submission && <SubmittedContent submission={task.submission} />}
         </>
       );
     }

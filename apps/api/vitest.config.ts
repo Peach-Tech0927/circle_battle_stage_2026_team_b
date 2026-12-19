@@ -18,6 +18,8 @@ export default defineConfig(async () => {
           // MIGRATION_DB はテスト専用。マイグレーションを自動では流さず、行が入った状態から 0004 を流すテスト
           // （test/migration-0004.test.ts）で使う。本番の wrangler.jsonc には足さない
           d1Databases: ["DB", "MIGRATION_DB"],
+          // 提出物に添付した画像（#75）。apps/web/wrangler.jsonc の r2_buckets と同じバインディング名にする
+          r2Buckets: ["SUBMISSION_IMAGES"],
           // テストの準備でマイグレーションを流すためだけのバインディング（test/apply-migrations.ts で使う）
           bindings: { TEST_MIGRATIONS: migrations },
         },

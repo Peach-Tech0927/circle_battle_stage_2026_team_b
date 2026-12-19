@@ -117,6 +117,8 @@ export function conflictMessage(body: ConflictBody): string {
       return "このタスクの提出のしかたでは、この操作はできません。";
     case "quiz_changed":
       return "問題が更新されました。読み直してください。";
+    case "edit_conflict":
+      return "ほかの画面で、提出した内容が変わっていました。";
     default:
       return "ほかの操作で状態が変わったため、操作できませんでした。";
   }

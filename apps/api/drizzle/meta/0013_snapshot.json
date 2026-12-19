@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "acd27a67-ddd3-4893-9de5-720118c667d8",
+  "id": "e45c266e-703e-4d88-897d-5ab8ab4ffaad",
   "prevId": "f6450406-d9e7-4fd9-94c7-158050318eeb",
   "tables": {
     "devices": {
@@ -958,158 +958,6 @@
         }
       }
     },
-    "quiz_attempts": {
-      "name": "quiz_attempts",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "progress_id": {
-          "name": "progress_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "quiz_revision": {
-          "name": "quiz_revision",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "question_count": {
-          "name": "question_count",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "correct_count": {
-          "name": "correct_count",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "passed": {
-          "name": "passed",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "quiz_attempts_progress_id_idx": {
-          "name": "quiz_attempts_progress_id_idx",
-          "columns": [
-            "progress_id"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "quiz_attempts_progress_id_progress_id_fk": {
-          "name": "quiz_attempts_progress_id_progress_id_fk",
-          "tableFrom": "quiz_attempts",
-          "tableTo": "progress",
-          "columnsFrom": [
-            "progress_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {
-        "quiz_attempts_counts": {
-          "name": "quiz_attempts_counts",
-          "value": "typeof(\"quiz_attempts\".\"question_count\") = 'integer' and typeof(\"quiz_attempts\".\"correct_count\") = 'integer' and \"quiz_attempts\".\"question_count\" between 1 and 10 and \"quiz_attempts\".\"correct_count\" between 0 and \"quiz_attempts\".\"question_count\""
-        },
-        "quiz_attempts_passed": {
-          "name": "quiz_attempts_passed",
-          "value": "\"quiz_attempts\".\"passed\" = (\"quiz_attempts\".\"correct_count\" = \"quiz_attempts\".\"question_count\")"
-        }
-      }
-    },
-    "quizzes": {
-      "name": "quizzes",
-      "columns": {
-        "task_id": {
-          "name": "task_id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "questions": {
-          "name": "questions",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "revision": {
-          "name": "revision",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 1
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "quizzes_task_id_tasks_id_fk": {
-          "name": "quizzes_task_id_tasks_id_fk",
-          "tableFrom": "quizzes",
-          "tableTo": "tasks",
-          "columnsFrom": [
-            "task_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {
-        "quizzes_questions_json": {
-          "name": "quizzes_questions_json",
-          "value": "json_valid(\"quizzes\".\"questions\") and json_type(\"quizzes\".\"questions\") = 'array' and json_array_length(\"quizzes\".\"questions\") between 1 and 10"
-        },
-        "quizzes_revision_positive": {
-          "name": "quizzes_revision_positive",
-          "value": "typeof(\"quizzes\".\"revision\") = 'integer' and \"quizzes\".\"revision\" >= 1"
-        }
-      }
-    },
     "sessions": {
       "name": "sessions",
       "columns": {
@@ -1161,6 +1009,94 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {}
+    },
+    "submission_images": {
+      "name": "submission_images",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "progress_id": {
+          "name": "progress_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "position": {
+          "name": "position",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "content_type": {
+          "name": "content_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "byte_size": {
+          "name": "byte_size",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "submission_images_progress_position_unique": {
+          "name": "submission_images_progress_position_unique",
+          "columns": [
+            "progress_id",
+            "position"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {
+        "submission_images_progress_id_progress_id_fk": {
+          "name": "submission_images_progress_id_progress_id_fk",
+          "tableFrom": "submission_images",
+          "tableTo": "progress",
+          "columnsFrom": [
+            "progress_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "submission_images_position_range": {
+          "name": "submission_images_position_range",
+          "value": "typeof(\"submission_images\".\"position\") = 'integer' and \"submission_images\".\"position\" between 0 and 2"
+        },
+        "submission_images_content_type_values": {
+          "name": "submission_images_content_type_values",
+          "value": "\"submission_images\".\"content_type\" in ('image/jpeg', 'image/png', 'image/webp')"
+        },
+        "submission_images_byte_size_range": {
+          "name": "submission_images_byte_size_range",
+          "value": "typeof(\"submission_images\".\"byte_size\") = 'integer' and \"submission_images\".\"byte_size\" between 1 and 5242880"
+        }
+      }
     },
     "submissions": {
       "name": "submissions",

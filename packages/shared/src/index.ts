@@ -240,12 +240,62 @@ export const adminReleaseSchema = z.object({
 export type AdminRelease = z.infer<typeof adminReleaseSchema>;
 
 /**
+ * 提出物に添付できる画像の決まり（#75 の PR 2）。画面（選んだときの確認）と API（受け取ったときの確認）、DB の CHECK で同じ値を使う。
+ * 種類は、申告された Content-Type や拡張子ではなく、ファイルの先頭のバイトで見分ける（detectSubmissionImageType）。縮小・変換はしない
+ */
+export const SUBMISSION_IMAGES_MAX = 3;
+/** 1 枚の大きさの上限（バイト）。5MB */
+export const SUBMISSION_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+export const SUBMISSION_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
+export const submissionImageTypeSchema = z.enum(SUBMISSION_IMAGE_TYPES);
+export type SubmissionImageType = z.infer<typeof submissionImageTypeSchema>;
+
+/** 画面に出す画像の種類の名前 */
+export const SUBMISSION_IMAGE_TYPE_LABELS: Record<SubmissionImageType, string> = {
+  "image/jpeg": "JPEG",
+  "image/png": "PNG",
+  "image/webp": "WebP",
+};
+
+/** detectSubmissionImageType に渡す、ファイルの先頭のバイト数。WebP は 12 バイト目までを見る */
+export const SUBMISSION_IMAGE_SIGNATURE_BYTES = 12;
+
+/**
+ * ファイルの先頭のバイトから、画像の種類を見分ける。JPEG・PNG・WebP のどれでもなければ null。
+ * JPEG は FF D8 FF、PNG は 89 50 4E 47 0D 0A 1A 0A、WebP は "RIFF" + 4 バイト + "WEBP" で始まる
+ */
+export function detectSubmissionImageType(head: Uint8Array): SubmissionImageType | null {
+  const startsWith = (bytes: readonly number[], offset = 0) =>
+    head.length >= offset + bytes.length && bytes.every((byte, i) => head[offset + i] === byte);
+  if (startsWith([0xff, 0xd8, 0xff])) return "image/jpeg";
+  if (startsWith([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return "image/png";
+  if (startsWith([0x52, 0x49, 0x46, 0x46]) && startsWith([0x57, 0x45, 0x42, 0x50], 8)) {
+    return "image/webp";
+  }
+  return null;
+}
+
+/**
+ * 提出物に添付した画像 1 枚。中身は GET /api/submission-images/:id で読む（URL は ID から画面で組み立てる）。
+ * contentType は、受け取ったときに先頭のバイトで見分けた種類
+ */
+export const submissionImageSchema = z.object({
+  id: z.string(),
+  contentType: submissionImageTypeSchema,
+  byteSize: z.number().int().min(1),
+});
+export type SubmissionImage = z.infer<typeof submissionImageSchema>;
+
+/**
  * サイトで提出した内容（#75）。本人と運営にだけ返す。
- * revision は内容を書くたびに 1 増える版で、運営の承認は「見ていた版」と比べる（日時ではなく整数なのは、同じミリ秒の 2 回の書き込みも見分けるため）
+ * revision は内容を書くたびに 1 増える版で、運営の承認は「見ていた版」と比べる（日時ではなく整数なのは、同じミリ秒の 2 回の書き込みも見分けるため）。
+ * 画像を変えたときも版は進む（運営が見ていない画像に差し替えられたまま承認しないため）
  */
 export const submissionSchema = z.object({
   /** Markdown のテキスト */
   body: z.string(),
+  /** 添付した画像。並びの順（position の順） */
+  images: z.array(submissionImageSchema),
   revision: z.number().int().min(1),
   /** 最初に出した日時（ISO 8601, UTC、ミリ秒付き） */
   createdAt: z.string(),
@@ -449,6 +499,90 @@ export const editSubmissionBodySchema = z.strictObject(
   "本文は { body } の形で指定してください",
 );
 
+// 画像つきの提出（#75 の PR 2）は、同じ 2 つのルートに multipart/form-data で送る。
+// フォームの値は API がまとめ直してから検証する（同じ名前の欄が複数あれば配列、images・keepImageIds は 1 つでも配列）。
+//   body          提出する内容（Markdown のテキスト）
+//   images        新しく添付する画像（0〜3 個）
+//   keepImageIds  すでに添付してある画像のうち、残すものの ID（送らなければ 1 枚も残さない）
+//   revision      修正（PUT）だけ。直し始めたときに読んだ提出物の版。違えば 409 edit_conflict
+// JSON の呼び出し（画像なし）は、いままでどおり使える。そのときは添付してある画像を変えない。
+// 種類（先頭のバイト）は、ファイルの中身を読む必要があるので、ここではなく API が確かめる
+
+/** 新しく添付する画像のファイル。大きさと枚数は、まとめて数えるため superRefine で見る */
+const imageFilesSchema = z.array(z.file("画像はファイルとして送ってください")).default([]);
+
+/** 残す画像の ID。ID の形は、本人の画像の行に含まれるかを API が確かめる */
+const keepImageIdsSchema = z
+  .array(z.string("残す画像の ID は文字列で指定してください").max(64, "残す画像の ID が長すぎます"))
+  .default([]);
+
+/** 画像の枚数（残すものと新しいものの合計）・1 枚の大きさ・残す ID の重なりを確かめる */
+function submissionImageIssues(
+  // File の型は環境（DOM・Workers）で違うので、ここで使う大きさだけを見る
+  value: { images: readonly { size: number }[]; keepImageIds: string[] },
+  ctx: z.RefinementCtx,
+) {
+  if (value.images.length + value.keepImageIds.length > SUBMISSION_IMAGES_MAX) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["images"],
+      message: `画像は${SUBMISSION_IMAGES_MAX}枚まで添付できます`,
+    });
+  }
+  value.images.forEach((file, i) => {
+    if (file.size === 0) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["images", i],
+        message: "空のファイルは添付できません",
+      });
+    } else if (file.size > SUBMISSION_IMAGE_MAX_BYTES) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["images", i],
+        message: `画像は1枚${SUBMISSION_IMAGE_MAX_BYTES / 1024 / 1024}MBまでです`,
+      });
+    }
+  });
+  if (new Set(value.keepImageIds).size !== value.keepImageIds.length) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["keepImageIds"],
+      message: "残す画像が重なっています",
+    });
+  }
+}
+
+/** POST（判定をお願いする）の multipart の本文。body が要るかは、JSON と同じく API がタスクの方式を見て決める */
+export const submitFormSchema = z
+  .strictObject(
+    {
+      body: submissionBodySchema.optional(),
+      images: imageFilesSchema,
+      keepImageIds: keepImageIdsSchema,
+    },
+    "送れる欄は body・images・keepImageIds です",
+  )
+  .superRefine(submissionImageIssues);
+export type SubmitForm = z.infer<typeof submitFormSchema>;
+
+/** PUT（承認待ちのあいだに内容を直す）の multipart の本文 */
+export const editSubmissionFormSchema = z
+  .strictObject(
+    {
+      body: submissionBodySchema,
+      images: imageFilesSchema,
+      keepImageIds: keepImageIdsSchema,
+      // フォームの値は文字列なので、数字だけの文字列を整数に直す（"1e3" や " 1" を通さない）
+      revision: z
+        .string("読んだときの版を指定してください")
+        .regex(/^[1-9][0-9]{0,8}$/, "版は1以上の整数で指定してください")
+        .transform(Number),
+    },
+    "送れる欄は body・images・keepImageIds・revision です",
+  )
+  .superRefine(submissionImageIssues);
+export type EditSubmissionForm = z.infer<typeof editSubmissionFormSchema>;
 // ---- クイズ（#75） ----
 
 // 問題・回答のスキーマと上限は quiz.ts にある
