@@ -86,18 +86,20 @@ test("「もっと見る」で 401 なら、ボタンの代わりにログイン
   expect(await screen.findByRole("heading", { name: "ログイン", level: 1 })).toBeTruthy();
 });
 
-test("ホームの数字の読み込みで 401 なら、やり直しではなく、ログインし直すボタンを出す", async () => {
+test("ホームのみんなの獲得の読み込みで 401 なら、やり直しではなく、ログインし直すボタンを出す", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   const auth = authMe();
   mockApi({
     "GET /api/auth/me": auth.handler,
-    "GET /api/me/summary": unauthorized,
-    "GET /api/timeline": () => Response.json({ items: [], nextCursor: null }),
-    "GET /api/ranking": () => Response.json({ ok: false, error: "x" }, { status: 500 }),
+    "GET /api/timeline": unauthorized,
+    "GET /api/ranking": unauthorized,
   });
   renderApp("/");
 
-  expect(await screen.findByText("ログインの期限が切れました。")).toBeTruthy();
+  expect(await screen.findByText("ログインの期限が切れました")).toBeTruthy();
+  // 横の今週のランキングは短い文だけを出し、案内はみんなの獲得の 1 つにまとめる
+  expect(await screen.findByText("ランキングを読み込めませんでした。")).toBeTruthy();
+  expect(screen.getAllByRole("button", { name: "ログインし直す" })).toHaveLength(1);
   expect(screen.queryByRole("button", { name: "もう一度読み込む" })).toBeNull();
 
   auth.expire();
