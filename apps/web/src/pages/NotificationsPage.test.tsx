@@ -1,0 +1,308 @@
+import type { NotificationItem } from "@app/shared";
+import { act, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { expect, test, vi } from "vitest";
+import { UNREAD_COUNT_KEY, callsTo, deferred, mockApi, renderApp } from "../../test/fake-api";
+import { describedText, findResult } from "../../test/result";
+import { T1, taskDetail } from "../../test/tasks";
+import { spokenText, visibleText } from "../../test/text";
+
+// お知らせの一覧（#61）。未読の印、押すと既読、すべて既読、もっと見る、0 件
+
+const N1 = "00000000-0000-4000-8000-0000000000c1";
+const N2 = "00000000-0000-4000-8000-0000000000c2";
+const N3 = "00000000-0000-4000-8000-0000000000c3";
+
+function item(overrides: Partial<NotificationItem> = {}): NotificationItem {
+  return {
+    id: N1,
+    kind: "approved",
+    title: "部室の掃除",
+    points: 10,
+    taskId: T1,
+    createdAt: "2026-12-19T09:05:00.000Z",
+    read: false,
+    ...overrides,
+  };
+}
+
+/** タスクの詳細へ移ったときに読む API */
+const taskRoutes = { [`GET /api/tasks/${T1}`]: () => Response.json(taskDetail()) };
+
+function list() {
+  return screen.getByRole("list", { name: "お知らせの一覧" });
+}
+
+function rows() {
+  return within(list()).getAllByRole("listitem");
+}
+
+test("種類ごとの見出しの文を、新しい順に出す。点数は見える文字と読み上げで分ける", async () => {
+  mockApi({
+    "GET /api/notifications": () =>
+      Response.json({
+        items: [
+          item({
+            id: "a1",
+            kind: "announcement",
+            title: "合宿のお知らせ",
+            points: null,
+            taskId: null,
+          }),
+          item({ id: "a2", kind: "task_published", points: 30 }),
+          item({ id: "a3", kind: "approved", points: 10 }),
+          item({ id: "a4", kind: "rejected", points: null }),
+          item({ id: "a5", kind: "removed", points: null }),
+          item({ id: "a6", kind: "reversed", points: -10 }),
+        ],
+        nextCursor: null,
+      }),
+  });
+  renderApp("/notifications");
+  await screen.findByRole("list", { name: "お知らせの一覧" });
+
+  const expected = [
+    "合宿のお知らせ",
+    "新しいタスク『部室の掃除』が公開されました（30pt）",
+    "『部室の掃除』が承認されました（+10pt）",
+    "『部室の掃除』は非承認になりました",
+    "『部室の掃除』の参加から外されました",
+    "『部室の掃除』の承認が取り消されました（−10pt）",
+  ];
+  expect(rows()).toHaveLength(expected.length);
+  rows().forEach((row, index) => expect(visibleText(row)).toContain(expected[index]));
+  // 読み上げでは、記号ではなく言葉で点数を伝える
+  expect(spokenText(rows()[5])).toContain("（マイナス10ポイント）");
+  expect(spokenText(rows()[2])).toContain("（プラス10ポイント）");
+  // 押した先: 手で書いたお知らせは詳細、それ以外はタスクの詳細
+  expect(within(rows()[0]!).getByRole("link").getAttribute("href")).toBe("/notifications/a1");
+  expect(within(rows()[2]!).getByRole("link").getAttribute("href")).toBe(`/tasks/${T1}`);
+});
+
+test("未読の行は、色だけでなく「未読」の言葉でも示し、読み上げでも伝わる", async () => {
+  mockApi({
+    "GET /api/notifications": () =>
+      Response.json({
+        items: [item({ id: N1, read: false }), item({ id: N2, read: true })],
+        nextCursor: null,
+      }),
+  });
+  renderApp("/notifications");
+  await screen.findByRole("list", { name: "お知らせの一覧" });
+  const [unread, read] = rows();
+  expect(within(unread!).getByRole("link", { name: /未読/ })).toBeTruthy();
+  expect(within(read!).queryByText("未読")).toBeNull();
+  // 種類のラベルと日時（日本時間）も行に入る
+  expect(spokenText(unread)).toContain("承認");
+  expect(spokenText(unread)).toContain("2026年12月19日 18:05");
+});
+
+test("0 件なら「お知らせはまだありません。」を出し、「すべて既読にする」は出さない", async () => {
+  mockApi({ "GET /api/notifications": () => Response.json({ items: [], nextCursor: null }) });
+  renderApp("/notifications");
+  expect(await screen.findByText("お知らせはまだありません。")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "すべて既読にする" })).toBeNull();
+});
+
+test("未読の行を押すと、既読の応答を待たずに押した先へ移り、ベルの数字をその場で 1 減らす", async () => {
+  const read = deferred<Response>();
+  const fetchMock = mockApi({
+    ...taskRoutes,
+    [UNREAD_COUNT_KEY]: () => Response.json({ count: 3 }),
+    "GET /api/notifications": () => Response.json({ items: [item()], nextCursor: null }),
+    [`POST /api/notifications/${N1}/read`]: () => read.promise,
+  });
+  const { location } = renderApp("/notifications");
+  await screen.findByRole("link", { name: "お知らせ（未読 3 件）" });
+
+  await userEvent.click(within(list()).getByRole("link"));
+  expect(location()).toBe(`/tasks/${T1}`);
+  expect(await screen.findByRole("link", { name: "お知らせ（未読 2 件）" })).toBeTruthy();
+  expect(callsTo(fetchMock, `/api/notifications/${N1}/read`)).toHaveLength(1);
+
+  // 送信中は件数を取り直さない（引いた数字を古い数字で戻さない）。終わったら取り直す
+  const before = callsTo(fetchMock, "/api/notifications/unread-count").length;
+  await act(async () => read.resolve(Response.json({ ok: true })));
+  await waitFor(() =>
+    expect(callsTo(fetchMock, "/api/notifications/unread-count").length).toBe(before + 1),
+  );
+});
+
+test("既読の行を押しても、数字は減らさず、既読の送信もしない", async () => {
+  const fetchMock = mockApi({
+    ...taskRoutes,
+    [UNREAD_COUNT_KEY]: () => Response.json({ count: 3 }),
+    "GET /api/notifications": () =>
+      Response.json({ items: [item({ read: true })], nextCursor: null }),
+  });
+  renderApp("/notifications");
+  await screen.findByRole("link", { name: "お知らせ（未読 3 件）" });
+  await userEvent.click(within(list()).getByRole("link"));
+  await screen.findByRole("heading", { level: 1, name: "部室の掃除" });
+  expect(screen.getByRole("link", { name: "お知らせ（未読 3 件）" })).toBeTruthy();
+  expect(callsTo(fetchMock, `/api/notifications/${N1}/read`)).toHaveLength(0);
+});
+
+test("既読にできた行は、一覧に戻ったときに API が古い未読を返しても、未読の印を出さない", async () => {
+  mockApi({
+    ...taskRoutes,
+    "GET /api/notifications": () => Response.json({ items: [item()], nextCursor: null }),
+    [`POST /api/notifications/${N1}/read`]: () => Response.json({ ok: true }),
+  });
+  const { back } = renderApp("/notifications");
+  await screen.findByRole("list", { name: "お知らせの一覧" });
+  await userEvent.click(within(list()).getByRole("link"));
+  await screen.findByRole("heading", { level: 1, name: "部室の掃除" });
+
+  await act(() => back());
+  await screen.findByRole("list", { name: "お知らせの一覧" });
+  expect(within(list()).queryByText("未読")).toBeNull();
+});
+
+test("既読の送信が失敗したら、未読の印を戻す（もう一度押せば送り直せる）", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const fetchMock = mockApi({
+    ...taskRoutes,
+    "GET /api/notifications": () => Response.json({ items: [item()], nextCursor: null }),
+    [`POST /api/notifications/${N1}/read`]: () => new Response(null, { status: 500 }),
+  });
+  const { back } = renderApp("/notifications");
+  await screen.findByRole("list", { name: "お知らせの一覧" });
+  await userEvent.click(within(list()).getByRole("link"));
+  await screen.findByRole("heading", { level: 1, name: "部室の掃除" });
+  await waitFor(() => expect(callsTo(fetchMock, `/api/notifications/${N1}/read`)).toHaveLength(1));
+
+  await act(() => back());
+  await screen.findByRole("list", { name: "お知らせの一覧" });
+  await waitFor(() => expect(within(list()).getByText("未読")).toBeTruthy());
+
+  await userEvent.click(within(list()).getByRole("link"));
+  await waitFor(() => expect(callsTo(fetchMock, `/api/notifications/${N1}/read`)).toHaveLength(2));
+});
+
+test("既読の操作より前に送った件数の応答が遅れて届いても、引いた数字を戻さない", async () => {
+  const slowCount = deferred<Response>();
+  let countCalls = 0;
+  const read = deferred<Response>();
+  mockApi({
+    ...taskRoutes,
+    [UNREAD_COUNT_KEY]: () => {
+      countCalls++;
+      return countCalls === 1 ? Response.json({ count: 3 }) : slowCount.promise;
+    },
+    "GET /api/notifications": () => Response.json({ items: [item()], nextCursor: null }),
+    [`POST /api/notifications/${N1}/read`]: () => read.promise,
+  });
+  renderApp("/notifications");
+  await screen.findByRole("link", { name: "お知らせ（未読 3 件）" });
+  // タブが見える状態に戻って件数を取り直している途中に、行を押す
+  act(() => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await waitFor(() => expect(countCalls).toBe(2));
+  await userEvent.click(within(list()).getByRole("link"));
+  await screen.findByRole("link", { name: "お知らせ（未読 2 件）" });
+
+  await act(async () => slowCount.resolve(Response.json({ count: 3 })));
+  await new Promise((r) => setTimeout(r, 0));
+  expect(screen.getByRole("link", { name: "お知らせ（未読 2 件）" })).toBeTruthy();
+});
+
+test("件数が上限（100 件以上）のときは、行を押しても数字を引かない", async () => {
+  mockApi({
+    ...taskRoutes,
+    [UNREAD_COUNT_KEY]: () => Response.json({ count: 100 }),
+    "GET /api/notifications": () => Response.json({ items: [item()], nextCursor: null }),
+    [`POST /api/notifications/${N1}/read`]: () => deferred<Response>().promise,
+  });
+  renderApp("/notifications");
+  await screen.findByRole("link", { name: "お知らせ（未読 100 件以上）" });
+  await userEvent.click(within(list()).getByRole("link"));
+  await screen.findByRole("heading", { level: 1, name: "部室の掃除" });
+  expect(screen.getByRole("link", { name: "お知らせ（未読 100 件以上）" })).toBeTruthy();
+});
+
+test("「すべて既読にする」は、いま出ている行をすべて既読の表示にし、数字を 0 にする。そのあと足した行は API に従う", async () => {
+  let unread = 3;
+  const fetchMock = mockApi({
+    [UNREAD_COUNT_KEY]: () => Response.json({ count: unread }),
+    "GET /api/notifications": (url) =>
+      url.searchParams.get("cursor") === null
+        ? Response.json({ items: [item({ id: N1 }), item({ id: N2 })], nextCursor: "5" })
+        : Response.json({ items: [item({ id: N3, read: false })], nextCursor: null }),
+    "POST /api/notifications/read-all": () => {
+      unread = 0;
+      return Response.json({ ok: true });
+    },
+  });
+  renderApp("/notifications");
+  await screen.findByRole("link", { name: "お知らせ（未読 3 件）" });
+
+  await userEvent.click(screen.getByRole("button", { name: "すべて既読にする" }));
+  // ボタンが消えるので、結果の表示へフォーカスを移す
+  await findResult("すべて既読にしました");
+  expect(within(list()).queryByText("未読")).toBeNull();
+  expect(screen.getByRole("link", { name: "お知らせ" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "すべて既読にする" })).toBeNull();
+  expect(callsTo(fetchMock, "/api/notifications/read-all")).toHaveLength(1);
+
+  await userEvent.click(screen.getByRole("button", { name: "もっと見る" }));
+  await waitFor(() => expect(rows()).toHaveLength(3));
+  expect(within(rows()[2]!).getByText("未読")).toBeTruthy();
+});
+
+test("「すべて既読にする」が失敗したら、エラーを出して表示を戻す", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const pending = deferred<Response>();
+  mockApi({
+    [UNREAD_COUNT_KEY]: () => Response.json({ count: 1 }),
+    "GET /api/notifications": () => Response.json({ items: [item()], nextCursor: null }),
+    "POST /api/notifications/read-all": () => pending.promise,
+  });
+  renderApp("/notifications");
+  await screen.findByRole("link", { name: "お知らせ（未読 1 件）" });
+
+  await userEvent.click(screen.getByRole("button", { name: "すべて既読にする" }));
+  // 応答待ちのあいだは、押したボタンを残したまま「送信中…」にする
+  const button = screen.getByRole("button", { name: "送信中…" });
+  expect(button.getAttribute("aria-disabled")).toBe("true");
+  await act(async () => pending.resolve(new Response(null, { status: 500 })));
+
+  const result = await findResult("すべて既読にできませんでした");
+  expect(describedText(result)).toContain("処理に失敗しました。もう一度お試しください。");
+  expect(within(list()).getByText("未読")).toBeTruthy();
+  expect(await screen.findByRole("link", { name: "お知らせ（未読 1 件）" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "すべて既読にする" })).toBeTruthy();
+});
+
+test("「すべて既読にする」が 401 なら、ログインし直す案内を出す", async () => {
+  mockApi({
+    [UNREAD_COUNT_KEY]: () => Response.json({ count: 1 }),
+    "GET /api/notifications": () => Response.json({ items: [item()], nextCursor: null }),
+    "POST /api/notifications/read-all": () => new Response(null, { status: 401 }),
+  });
+  renderApp("/notifications");
+  await screen.findByRole("link", { name: "お知らせ（未読 1 件）" });
+  await userEvent.click(screen.getByRole("button", { name: "すべて既読にする" }));
+  await findResult("ログインの期限が切れました");
+  expect(screen.getByRole("button", { name: "ログインし直す" })).toBeTruthy();
+});
+
+test("行が全部既読でも、未読の件数があれば「すべて既読にする」を出す（まだ読み込んでいない行に未読がある）", async () => {
+  mockApi({
+    [UNREAD_COUNT_KEY]: () => Response.json({ count: 2 }),
+    "GET /api/notifications": () =>
+      Response.json({ items: [item({ read: true })], nextCursor: "9" }),
+  });
+  renderApp("/notifications");
+  await screen.findByRole("link", { name: "お知らせ（未読 2 件）" });
+  expect(screen.getByRole("button", { name: "すべて既読にする" })).toBeTruthy();
+});
+
+test("読み込みに失敗したら、やり直しを出す。401 ならログインし直す案内にする", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  mockApi({ "GET /api/notifications": () => new Response(null, { status: 401 }) });
+  renderApp("/notifications");
+  expect(await screen.findByText("ログインの期限が切れました")).toBeTruthy();
+  expect(screen.getByRole("heading", { level: 1, name: "お知らせ" })).toBeTruthy();
+});

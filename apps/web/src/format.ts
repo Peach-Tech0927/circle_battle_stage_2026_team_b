@@ -73,6 +73,15 @@ export function formatSignedPoints(points: number): string {
 }
 
 /**
+ * お知らせの見出しに出す増減を「+10pt」「−10pt」の形にする（#61）。
+ * お知らせの文の決まりで、マイナスは記号の「−」（U+2212）にする。ほかの画面の増減（formatSignedPoints）は「-」のまま
+ */
+export function formatPointsChange(points: number): string {
+  if (points < 0) return `−${-points}pt`;
+  return formatSignedPoints(points);
+}
+
+/**
  * ポイントを読み上げ用の文にする（「120ポイント」「マイナス10ポイント」、signed なら「プラス10ポイント」）。
  * 「pt」「-」「+」は、読み上げソフトによって「ピーティー」「ハイフン」と読まれたり、読まれなかったりするため、
  * 見える文字（formatPoints・formatSignedPoints）は隠し、代わりにこの文を読ませる（components/Points.tsx）

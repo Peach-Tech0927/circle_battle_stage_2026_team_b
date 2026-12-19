@@ -7,6 +7,7 @@ import { Avatar } from "./Avatar";
 import { Badge } from "./Badge";
 import { Button, focusRing } from "./Button";
 import { Notice } from "./Notice";
+import { NotificationBell } from "./NotificationBell";
 
 // 全ページ共通の枠。上にヘッダー（ロゴ、ページへのリンク、ログイン中の人、画面の切り替え、ログアウト）を置く。
 // いちばん先頭には、キーボードの利用者がヘッダーを飛ばして本文へ移れるリンク（スキップリンク）を置く。
@@ -165,16 +166,22 @@ export function Layout() {
 
           {me && (
             <nav aria-label="アカウント" className="ml-auto flex items-center gap-1 sm:gap-2">
-              {/* 運営の人にだけ、画面の切り替えを出す。本当の権限チェックは API 側で行っている */}
+              {/* お知らせのベル。メンバー画面と運営画面の両方で、アカウントの並びの先頭に置く */}
+              <NotificationBell />
+              {/* 運営の人にだけ、画面の切り替えを出す。本当の権限チェックは API 側で行っている。
+                  運営はこのリンクのぶん並びが長いので、幅 400px 未満では、このリンク・アイコン・ログアウトの左右の余白を詰める
+                  （幅 320px で横にはみ出さないようにする。メンバーの並びは詰めなくても収まる） */}
               {me.isAdmin && (
                 <Link
                   to={inAdmin ? "/" : "/admin"}
-                  className={`flex min-h-9 items-center rounded-full bg-pink-100 px-3.5 text-sm font-bold whitespace-nowrap text-pink-800 hover:bg-pink-200 ${focusRing}`}
+                  className={`flex min-h-9 items-center rounded-full bg-pink-100 px-3.5 text-sm font-bold whitespace-nowrap text-pink-800 hover:bg-pink-200 max-[399px]:px-2 ${focusRing}`}
                 >
                   {inAdmin ? "メンバー画面へ" : "運営画面へ"}
                 </Link>
               )}
-              <span className="flex min-w-0 items-center gap-2 pl-1">
+              <span
+                className={`flex min-w-0 items-center gap-2 pl-1 ${me.isAdmin ? "max-[399px]:pl-0" : ""}`}
+              >
                 <Avatar url={me.avatarUrl} name={displayName(me)} />
                 {/* 狭い画面ではアイコンだけを見せ、名前は読み上げにだけ使う */}
                 {/* lg:not-sr-only は overflow を戻すので、省略（truncate）は内側の要素に付ける */}
@@ -185,7 +192,12 @@ export function Layout() {
                 </span>
                 <span className="sr-only">としてログイン中</span>
               </span>
-              <Button variant="text" size="sm" onClick={onLogout} className="min-w-0">
+              <Button
+                variant="text"
+                size="sm"
+                onClick={onLogout}
+                className={`min-w-0 ${me.isAdmin ? "max-[399px]:px-1.5" : ""}`}
+              >
                 ログアウト
               </Button>
             </nav>

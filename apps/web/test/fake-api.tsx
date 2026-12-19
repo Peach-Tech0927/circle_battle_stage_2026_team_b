@@ -15,6 +15,9 @@ import { AuthProvider } from "../src/auth";
 // fetch を差し替え、「GET /api/ranking」のようなメソッドとパスで応答を振り分ける。
 // 同じ Response は 2 回読めないので、呼ばれるたびに関数から新しい Response を作る。
 
+/** お知らせの未読の件数の API。ページを移るたびにベルが読む */
+export const UNREAD_COUNT_KEY = "GET /api/notifications/unread-count";
+
 export type Handler = (url: URL) => Response | Promise<Response>;
 
 /** ログイン中の本人として使うユーザー */
@@ -42,6 +45,8 @@ export function mockApi(routes: Record<string, Handler>) {
     const handler = routes[key];
     // ログイン状態の確認は、どのページでも呼ばれるので、用意がなければログイン中として答える
     if (!handler && key === "GET /api/auth/me") return Response.json({ user: me });
+    // お知らせの未読の件数も、ログイン中はヘッダーのベルがどのページでも読むので、用意がなければ 0 件として答える
+    if (!handler && key === UNREAD_COUNT_KEY) return Response.json({ count: 0 });
     if (!handler) throw new Error(`テストで用意していない API が呼ばれました: ${key}`);
     return handler(url);
   });

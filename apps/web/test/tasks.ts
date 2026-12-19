@@ -1,5 +1,5 @@
 import type { MemberTask, MemberTaskDetail } from "@app/shared";
-import { type Handler, mockApi } from "./fake-api";
+import { type Handler, mockApi, UNREAD_COUNT_KEY } from "./fake-api";
 
 // タスクの画面のテストで使う、API の応答の見本と、応答を順に返す道具
 
@@ -65,7 +65,7 @@ export function mockApiInOrder(routes: Record<string, Handler[]>) {
   return mockApi(handlers);
 }
 
-/** fetch の呼び出しを「メソッド パス」の形で並べる。ログイン状態の確認は除く */
+/** fetch の呼び出しを「メソッド パス」の形で並べる。どのページでも呼ばれるログイン状態の確認と、ベルの未読の件数は除く */
 export function callsOf(fetchMock: ReturnType<typeof mockApi>): string[] {
   return fetchMock.mock.calls
     .map(([input, init]) => {
@@ -75,5 +75,5 @@ export function callsOf(fetchMock: ReturnType<typeof mockApi>): string[] {
       ).toUpperCase();
       return `${method} ${url.pathname}`;
     })
-    .filter((call) => call !== "GET /api/auth/me");
+    .filter((call) => call !== "GET /api/auth/me" && call !== UNREAD_COUNT_KEY);
 }
