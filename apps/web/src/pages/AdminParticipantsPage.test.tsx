@@ -114,7 +114,8 @@ test("状態ごとに出せる操作だけを出し、完了には付けたポ�
   );
 
   expect(rowOf("桃 花子").textContent).toContain("参加中");
-  expect(buttonNames("桃 花子")).toEqual(["非承認にする"]);
+  // 参加中の人は「参加から外す」、承認待ちの人は「非承認にする」（呼ぶ API は同じ）
+  expect(buttonNames("桃 花子")).toEqual(["参加から外す"]);
   expect(rowOf("梅 次郎").textContent).toContain("承認待ち");
   expect(buttonNames("梅 次郎")).toEqual(["承認する", "非承認にする"]);
   // ポイントと日時は、メンバー画面と同じ書き方。ポイントは読み上げでは「25ポイント」
@@ -128,6 +129,55 @@ test("状態ごとに出せる操作だけを出し、完了には付けたポ�
   expect(buttonNames("桜 三郎")).toEqual(["承認を取り消す"]);
   expect(buttonNames("運営 太郎")).toEqual([]);
   expect(rowOf("運営 太郎").textContent).toContain("自分の分は操作できません");
+});
+
+test("参加中の人は「参加から外す」で確認してから外し（API は非承認）、結果も同じ言葉で出す", async () => {
+  handler = (path, method) => {
+    if (method === "POST" && path === "/api/admin/progress/p1/reject") {
+      server!.participants.splice(0, 1);
+      return Response.json({ ok: true, progressId: "p1", status: "released" });
+    }
+    return defaultHandler(path, method);
+  };
+  renderPage();
+  await screen.findByRole("heading", { name: "参加者: 紹介文を書く" });
+
+  await userEvent.click(within(rowOf("桃 花子")).getByRole("button", { name: "参加から外す" }));
+  const question = "桃 花子 さんの「紹介文を書く」を参加から外しますか？";
+  const group = within(rowOf("桃 花子")).getByRole("group", { name: question });
+  expect(document.activeElement).toBe(within(group).getByText(question));
+  expect(
+    within(group).getByText(
+      "参加が取り消されます。運営からは元に戻せません。続けるには、メンバーが参加し直す必要があります。",
+    ),
+  ).toBeTruthy();
+  await userEvent.click(within(group).getByRole("button", { name: "参加から外す" }));
+
+  const notice = await screen.findByRole("status");
+  expect(notice.textContent).toBe(
+    "参加から外しました桃 花子 さんの「紹介文を書く」を参加から外しました。",
+  );
+  expect(calls).toContain("POST /api/admin/progress/p1/reject");
+});
+
+test("参加から外せなかったときも、同じ言葉で失敗を伝える", async () => {
+  handler = (path, method) => {
+    if (method === "POST")
+      return Response.json({ ok: false, error: "invalid_state" }, { status: 409 });
+    return defaultHandler(path, method);
+  };
+  renderPage();
+  await screen.findByRole("heading", { name: "参加者: 紹介文を書く" });
+
+  await userEvent.click(within(rowOf("桃 花子")).getByRole("button", { name: "参加から外す" }));
+  // 確定ボタンも「参加から外す」（確認のまとまりの中のもの）
+  await userEvent.click(
+    within(within(rowOf("桃 花子")).getByRole("group")).getByRole("button", {
+      name: "参加から外す",
+    }),
+  );
+  expect((await screen.findByRole("alert")).textContent).toContain("参加から外せませんでした");
+  expect(calls).toContain("POST /api/admin/progress/p1/reject");
 });
 
 test("完了した人の承認を、付与の行の ID を指定して取り消し、一覧を読み直す", async () => {

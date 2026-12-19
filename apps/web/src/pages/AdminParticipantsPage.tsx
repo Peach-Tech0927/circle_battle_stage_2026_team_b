@@ -181,13 +181,23 @@ function ParticipantRow({
                 承認する
               </ActionButton>
             )}
-            {participant.status !== "completed" && (
+            {/* 承認待ちの人には「非承認」、判定の依頼が来ていない参加中の人には「参加から外す」と出す（呼ぶ API は同じ） */}
+            {participant.status === "submitted" && (
               <ActionButton
                 variant="text"
                 actions={actions}
                 target={{ kind: "reject", id: participant.progressId, label }}
               >
                 非承認にする
+              </ActionButton>
+            )}
+            {participant.status === "in_progress" && (
+              <ActionButton
+                variant="text"
+                actions={actions}
+                target={{ kind: "reject", id: participant.progressId, label, wording: "remove" }}
+              >
+                参加から外す
               </ActionButton>
             )}
             {grant && (
