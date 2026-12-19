@@ -102,7 +102,8 @@ export const tasks = sqliteTable(
       sql`${table.type} != 'growth' or (${table.capacity} is null and ${table.closesAt} is null)`,
     ),
     // 締め切りの判定は文字列の大小で比べるので、zod（ミリ秒付きの UTC、末尾 Z）と同じ
-    // YYYY-MM-DDTHH:MM:SS.sssZ の形だけを入れる。年の範囲（2000〜9999）は zod だけで確かめる。
+    // YYYY-MM-DDTHH:MM:SS.sssZ の形だけを入れる。CHECK は形だけを見て、暦としての正しさ（月 13 など）と
+    // 年の範囲（2000〜9999）は zod だけが見る。
     // D1 は GLOB のパターンを 50 バイトまでに制限している（1 つにまとめると 92 バイトで「pattern too complex」になる）ので、
     // 位置で 3 つに分けて、それぞれを固定桁の GLOB で確かめる。GLOB の . は任意の 1 文字ではなく文字そのもの
     check(

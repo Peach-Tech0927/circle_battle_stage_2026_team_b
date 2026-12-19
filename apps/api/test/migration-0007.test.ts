@@ -108,10 +108,13 @@ beforeAll(async () => {
   schemaBefore = await dumpSchema();
   expect(await all("PRAGMA foreign_key_check")).toEqual([]);
 
-  // 0007 だけを流す。適用済みのものは d1_migrations に記録されているので、全部渡しても 0007 から流れる
-  await applyD1Migrations(db, env.TEST_MIGRATIONS);
+  // 0007 だけを流す（0007 までを渡す。適用済みのものは d1_migrations に記録されているので流れない）。
+  // 0008 以降も一緒に流すと、あとのマイグレーションの変更まで比べてしまうので、0007 の直後の状態を保存してから残りを流す
+  await applyD1Migrations(db, env.TEST_MIGRATIONS.slice(0, index + 1));
   rowsAfter = await dumpRows();
   schemaAfter = await dumpSchema();
+  // API の流れのテストは最新の表で動かすので、残りのマイグレーションも流しておく
+  await applyD1Migrations(db, env.TEST_MIGRATIONS);
 });
 
 describe("行が入った DB に 0007 を流す", () => {
@@ -209,6 +212,7 @@ describe("流したあとの CHECK と制約", () => {
     ["日付だけ", "2027-01-01"],
     ["数字でない文字", "2027-0a-01T00:00:00.000Z"],
     [". の代わりに別の文字", "2027-01-01T00:00:00,000Z"],
+    ["長さは 24 のまま時刻の区切りだけ違う", "2027-01-01T00-00:00.000Z"],
     ["末尾に余計な文字", "2027-01-01T00:00:00.000Z "],
     ["空文字", ""],
   ])("形式の違う締め切り（%s）の INSERT は断られる", async (_, closesAt) => {

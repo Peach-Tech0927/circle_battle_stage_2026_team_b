@@ -476,10 +476,10 @@ SELECT * FROM users;
 | `is_admin`        | 運営なら `1`、メンバーなら `0`                                      |
 | `disabled_at`     | 運営が無効にした日時。有効な人は `NULL`                             |
 
-`tasks` の `closes_at`（締め切り）は `NULL`（無期限）か、ミリ秒付きの UTC（`2027-01-01T00:00:00.000Z` の形）だけを入れられます（CHECK `tasks_closes_at_format`）。締め切りの判定は文字列の大小で比べるので、ほかの形（ミリ秒なし・`+09:00` など）は DB が断ります。手で書き換えるときもこの形にしてください。
-
 `github_username`・`name`・`avatar_url` は、ログインのたびに GitHub の最新の値で上書きされます。
 `is_admin` を書き換えると、次の操作からすぐ権限が変わります（運営の画面を手元で試したいときに使えます）。
+
+`tasks` の `closes_at`（締め切り）は `NULL`（無期限）か、ミリ秒付きの UTC（`2027-01-01T00:00:00.000Z` の形）だけを入れられます（CHECK `tasks_closes_at_format`）。締め切りの判定は文字列の大小で比べるので、ほかの形（ミリ秒なし・`+09:00` など）は DB が断ります。手で書き換えるときもこの形にしてください。
 
 画面に出る `00000000-0000-...` は、ローカル用の仮のデータベース ID です。異常ではありません。
 
@@ -499,6 +499,21 @@ CHECK を足すなど、SQLite で表を作り直す変更は、生成された 
 
 マイグレーションのファイルは 2 人が同時に作ると衝突しやすいので、DB の変更は API 担当に集めます。
 
+### 0007 が `tasks_closes_at_format` で止まったとき
+
+0007（`0007_tasks_closes_at_check.sql`）は、形の違う `closes_at` の行が 1 つでもあると失敗し、何も変えずに止まります（値を勝手に直さないため）。次の SELECT で行を探し、`closes_at` を正しい形（`2027-01-01T00:00:00.000Z` のようなミリ秒付きの UTC）か `NULL` に直してから、マイグレーションを流し直してください。
+
+```sql
+SELECT id, title, closes_at FROM tasks
+WHERE closes_at IS NOT NULL
+  AND NOT (length(closes_at) = 24
+    AND substr(closes_at, 1, 10) GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'
+    AND substr(closes_at, 11, 9) GLOB 'T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]'
+    AND substr(closes_at, 20) GLOB '.[0-9][0-9][0-9]Z');
+```
+
+ローカルなら `pnpm exec wrangler d1 execute momopo-db --local --command "…"`（`apps/web` で実行）で流せます。
+
 ## 秘密情報の扱い
 
 このリポジトリは公開されています。次のものは絶対にコミットしないでください。
@@ -516,6 +531,7 @@ CHECK を足すなど、SQLite で表を作り直す変更は、生成された 
 
 - Cloudflare に本番用の D1 を作り、`apps/web/wrangler.jsonc` の `database_id` をその ID に置き換える
 - 本番の D1 にマイグレーションを適用する（ローカル用の `pnpm db:migrate:local` では本番には反映されない）
+- 行の入った本番の D1（`--remote`）に、表を作り直すマイグレーション（0004・0007 など）を初めて当てる前は、`wrangler d1 export` で控えを取り、その写しの DB で試してから当てる。リモートへの適用の経路（SQL の全文を 1 回で送る）で、途中で失敗したときに全体が取り消されるかは未検証（テストで確かめたのは、テスト用の仕組みが 1 回の batch で流す場合だけ）
 - 本番用の OAuth App を作り、`GITHUB_CLIENT_ID`・`GITHUB_CLIENT_SECRET`・`ADMIN_GITHUB_IDS` を Cloudflare に登録する
 - Discord 通知を使うなら、`DISCORD_MEMBER_WEBHOOK_URL`・`DISCORD_ADMIN_WEBHOOK_URL` を `wrangler secret put` で登録する（「Discord 通知の設定」）
 - 独自ドメインで出すなら、Cloudflare の Always Use HTTPS を有効にする（http で届いたリクエストでは、セッションの Cookie が `__Host-` の名前にならず、その保護が効かないため）。ドメインが決まったら HSTS も付ける（`apps/api/src/index.ts` と `apps/web/public/_headers`）

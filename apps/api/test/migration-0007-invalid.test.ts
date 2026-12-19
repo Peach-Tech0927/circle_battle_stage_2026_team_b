@@ -51,7 +51,8 @@ beforeAll(async () => {
 });
 
 test("0007 は CHECK で失敗し、適用済みとして記録されない", async () => {
-  await expect(applyD1Migrations(db, env.TEST_MIGRATIONS)).rejects.toThrow(
+  // 0007 までだけを渡す（0008 以降の成否に左右されないように）
+  await expect(applyD1Migrations(db, env.TEST_MIGRATIONS.slice(0, index + 1))).rejects.toThrow(
     /tasks_closes_at_format/,
   );
   const names = (await all("SELECT name FROM d1_migrations")).map((r) => r.name);
