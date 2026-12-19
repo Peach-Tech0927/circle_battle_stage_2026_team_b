@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "6d248073-1f2f-4682-857a-eab122eabb1a",
+  "id": "73af86d0-0438-439b-af3b-a48b4b7eac58",
   "prevId": "0e32bb9f-2a7a-45c4-a961-297aa1c156e6",
   "tables": {
     "devices": {
@@ -572,11 +572,11 @@
       "checkConstraints": {
         "notifications_kind_values": {
           "name": "notifications_kind_values",
-          "value": "\"notifications\".\"kind\" in ('announcement', 'task_published', 'approved', 'rejected', 'removed', 'reversed', 'returned')"
+          "value": "\"notifications\".\"kind\" in ('announcement', 'task_published', 'approved', 'rejected', 'removed', 'reversed', 'encounter_granted')"
         },
         "notifications_kind_fields": {
           "name": "notifications_kind_fields",
-          "value": "(\"notifications\".\"kind\" = 'announcement' and \"notifications\".\"recipient_id\" is null and \"notifications\".\"task_id\" is null and \"notifications\".\"body\" is not null and \"notifications\".\"points\" is null) or (\"notifications\".\"kind\" = 'task_published' and \"notifications\".\"recipient_id\" is null and \"notifications\".\"task_id\" is not null and \"notifications\".\"body\" is null and \"notifications\".\"points\" is not null and \"notifications\".\"points\" >= 1) or (\"notifications\".\"kind\" = 'approved' and \"notifications\".\"recipient_id\" is not null and \"notifications\".\"task_id\" is not null and \"notifications\".\"body\" is null and \"notifications\".\"points\" is not null and \"notifications\".\"points\" >= 1) or (\"notifications\".\"kind\" = 'reversed' and \"notifications\".\"recipient_id\" is not null and \"notifications\".\"task_id\" is not null and \"notifications\".\"body\" is null and \"notifications\".\"points\" is not null and \"notifications\".\"points\" <= -1) or (\"notifications\".\"kind\" in ('rejected', 'removed', 'returned') and \"notifications\".\"recipient_id\" is not null and \"notifications\".\"task_id\" is not null and \"notifications\".\"body\" is null and \"notifications\".\"points\" is null)"
+          "value": "(\"notifications\".\"kind\" = 'announcement' and \"notifications\".\"recipient_id\" is null and \"notifications\".\"task_id\" is null and \"notifications\".\"body\" is not null and \"notifications\".\"points\" is null) or (\"notifications\".\"kind\" = 'task_published' and \"notifications\".\"recipient_id\" is null and \"notifications\".\"task_id\" is not null and \"notifications\".\"body\" is null and \"notifications\".\"points\" is not null and \"notifications\".\"points\" >= 1) or (\"notifications\".\"kind\" = 'approved' and \"notifications\".\"recipient_id\" is not null and \"notifications\".\"task_id\" is not null and \"notifications\".\"body\" is null and \"notifications\".\"points\" is not null and \"notifications\".\"points\" >= 1) or (\"notifications\".\"kind\" = 'reversed' and \"notifications\".\"recipient_id\" is not null and \"notifications\".\"task_id\" is not null and \"notifications\".\"body\" is null and \"notifications\".\"points\" is not null and \"notifications\".\"points\" <= -1) or (\"notifications\".\"kind\" in ('rejected', 'removed') and \"notifications\".\"recipient_id\" is not null and \"notifications\".\"task_id\" is not null and \"notifications\".\"body\" is null and \"notifications\".\"points\" is null) or (\"notifications\".\"kind\" = 'encounter_granted' and \"notifications\".\"recipient_id\" is not null and \"notifications\".\"task_id\" is null and \"notifications\".\"body\" is null and \"notifications\".\"points\" is not null and \"notifications\".\"points\" >= 1)"
         },
         "notifications_title_length": {
           "name": "notifications_title_length",
@@ -874,20 +874,6 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
-        },
-        "returned_at": {
-          "name": "returned_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "returned_note": {
-          "name": "returned_note",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
         }
       },
       "indexes": {
@@ -961,10 +947,6 @@
         "progress_released_note": {
           "name": "progress_released_note",
           "value": "\"progress\".\"released_note\" is null or (\"progress\".\"status\" = 'released' and \"progress\".\"released_reason\" = 'admin' and length(\"progress\".\"released_note\") between 1 and 200)"
-        },
-        "progress_returned_note": {
-          "name": "progress_returned_note",
-          "value": "(\"progress\".\"returned_at\" is null and \"progress\".\"returned_note\" is null) or (\"progress\".\"returned_at\" is not null and \"progress\".\"returned_note\" is not null and length(\"progress\".\"returned_note\") between 1 and 200)"
         },
         "progress_status_values": {
           "name": "progress_status_values",

@@ -772,7 +772,7 @@ describe("notifications（#61）", () => {
     return { userId: await insertUser(), taskId: await insertTask() };
   }
 
-  test("6 種類とも、kind ごとの決まりに合う行は入る", async () => {
+  test("8 種類とも、kind ごとの決まりに合う行は入る", async () => {
     const { userId, taskId } = await setup();
     const rows: NotificationValues[] = [
       { kind: "announcement", body: "本文" },
@@ -781,6 +781,8 @@ describe("notifications（#61）", () => {
       { kind: "reversed", recipientId: userId, taskId, points: -10 },
       { kind: "rejected", recipientId: userId, taskId },
       { kind: "removed", recipientId: userId, taskId },
+      { kind: "returned", recipientId: userId, taskId },
+      { kind: "encounter_granted", recipientId: userId, points: 10 },
     ];
     for (const row of rows) {
       await expect(insertNotification(row)).resolves.toEqual(expect.any(String));
@@ -834,6 +836,28 @@ describe("notifications（#61）", () => {
         ({ userId, taskId }) => ({ kind: "removed", recipientId: userId, taskId, body: "b" }),
       ],
       ["外したにタスクがない", ({ userId }) => ({ kind: "removed", recipientId: userId })],
+      ["出会いの付与に宛先がない", () => ({ kind: "encounter_granted", points: 10 })],
+      [
+        "出会いの付与にタスクがある",
+        ({ userId, taskId }) => ({
+          kind: "encounter_granted",
+          recipientId: userId,
+          taskId,
+          points: 10,
+        }),
+      ],
+      [
+        "出会いの付与に点数がない（NULL）",
+        ({ userId }) => ({ kind: "encounter_granted", recipientId: userId }),
+      ],
+      [
+        "出会いの付与の点数が 0",
+        ({ userId }) => ({ kind: "encounter_granted", recipientId: userId, points: 0 }),
+      ],
+      [
+        "出会いの付与に本文がある",
+        ({ userId }) => ({ kind: "encounter_granted", recipientId: userId, points: 10, body: "b" }),
+      ],
     ];
     for (const [name, build] of cases) {
       test(name, async () => {
