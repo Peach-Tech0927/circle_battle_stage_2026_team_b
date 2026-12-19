@@ -6,26 +6,8 @@ import { validator } from "hono/validator";
 import { pointEntries, progress, tasks } from "../db/schema";
 import { jsonBodyLimit } from "../body-limit";
 import type { AppEnv } from "../env";
+import { isJsonContentType, type Parser } from "../json-body";
 import { editTask } from "./task-edit";
-
-/** 400 で返すエラー 1 件。zod の issue のうち、画面が項目ごとのエラーを出すのに使う部分 */
-type InputIssue = { code: string; path: PropertyKey[]; message: string };
-
-/** zod のスキーマのうち、ここで使う部分。api は zod に直接依存しないので、形だけで受け取る */
-type Parser<T> = {
-  safeParse(
-    value: unknown,
-  ): { success: true; data: T } | { success: false; error: { issues: InputIssue[] } };
-};
-
-/**
- * JSON として読む Content-Type か。hono の validator と同じ判定（application/json と application/◯◯+json。charset などの付加は無視）。
- * これに当たらない本文を、validator は読まずに {} として渡してくる
- */
-function isJsonContentType(contentType: string | undefined): boolean {
-  const mediaType = (contentType ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
-  return /^application\/([\w.-]+\+)?json$/.test(mediaType);
-}
 
 /**
  * 本文を検証し、RPC クライアントにも入力の型を伝える。

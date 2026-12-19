@@ -93,6 +93,8 @@ describe("行が入った DB に 0004 を流す", () => {
         user_id: "u1",
         status: "in_progress",
         released_reason: null,
+        // 0008 で足した列。このテストは 0004 のあとの残りもすべて流すので、ここに出る
+        released_note: null,
         created_at: T,
         updated_at: T,
       },
@@ -102,6 +104,8 @@ describe("行が入った DB に 0004 を流す", () => {
         user_id: "u1",
         status: "released",
         released_reason: "member",
+        // 0008 で足した列。このテストは 0004 のあとの残りもすべて流すので、ここに出る
+        released_note: null,
         created_at: T,
         updated_at: T,
       },
@@ -111,6 +115,8 @@ describe("行が入った DB に 0004 を流す", () => {
         user_id: "u2",
         status: "released",
         released_reason: "admin",
+        // 0008 で足した列。このテストは 0004 のあとの残りもすべて流すので、ここに出る
+        released_note: null,
         created_at: T,
         updated_at: T,
       },
@@ -120,6 +126,8 @@ describe("行が入った DB に 0004 を流す", () => {
         user_id: "u2",
         status: "submitted",
         released_reason: null,
+        // 0008 で足した列。このテストは 0004 のあとの残りもすべて流すので、ここに出る
+        released_note: null,
         created_at: T,
         updated_at: T,
       },
@@ -136,6 +144,8 @@ describe("行が入った DB に 0004 を流す", () => {
       "released_reason",
       "created_at",
       "updated_at",
+      // 0008 で足した列（ADD COLUMN なので最後に付く）
+      "released_note",
     ]);
   });
 
@@ -170,6 +180,8 @@ describe("行が入った DB に 0004 を流す", () => {
       "progress_task_id_idx",
       // 0005 で足した索引。このテストは 0004 のあとの残りもすべて流すので、ここに出る
       "progress_user_active_created_at_id_idx",
+      // 0008 で足した索引
+      "progress_user_admin_released_idx",
     ]);
   });
 
