@@ -67,7 +67,8 @@ git diff origin/main... | grep -nE '^\+.*(ghp_|gho_|discord(app)?\.com/api/webho
 - [ ] `oauth_tx` を成否にかかわらず消している。
 - [ ] 戻り先を足すなら: `/` 始まり、`//` と `/\` 始まりを拒否、`oauth_tx` に保存。`https://evil.example`、`//evil.example`、`/\evil.example`、`javascript:alert(1)` で試す。
 - [ ] GitHub のトークンを保存・ログ出力していない。scope が `read:user` のまま。
-- [ ] Cookie の属性: `httpOnly`、`secure: isSecure(c)`、`sameSite: "Lax"`、`path: "/"`。
+- [ ] セッションの Cookie は `setSessionCookie` / `clearSessionCookie` を通している（名前は https で `__Host-session`、http で `session`。属性は `httpOnly`、`secure: isSecure(c)`、`sameSite: "Lax"`、`path: "/"`、`Domain` なし）。ほかの Cookie も `httpOnly`・`secure: isSecure(c)`・`sameSite: "Lax"`・`path` を付ける。
+- [ ] 1 つの応答に、セッションの Cookie の `Set-Cookie` が 2 つ載らない（ログアウト・ログインの応答で、延長の Cookie が付かない）。
 - [ ] ログアウトで `sessions` の行が消える（Local Explorer で確かめられる）。
 - [ ] ユーザーを止める処理を足したなら: ログインで弾く、`loadUser` で弾く、既存の `sessions` を消す、の 3 つ。
 
