@@ -101,6 +101,17 @@ export const tasks = sqliteTable(
       "tasks_growth_unlimited",
       sql`${table.type} != 'growth' or (${table.capacity} is null and ${table.closesAt} is null)`,
     ),
+    // 締め切りの判定は文字列の大小で比べるので、zod（ミリ秒付きの UTC、末尾 Z）と同じ
+    // YYYY-MM-DDTHH:MM:SS.sssZ の形だけを入れる。CHECK は形だけを見て、暦としての正しさ（月 13 など）と
+    // 年の範囲（2000〜9999）は zod だけが見る。
+    // BLOB（どの文字列よりも大きく比べられ、締め切りが来ない扱いになる）を断るため typeof を、
+    // NUL を含む値（length は NUL の手前までしか数えない）を断るため、バイト数で長さを確かめる。
+    // D1 は GLOB のパターンを 50 バイトまでに制限している（1 つにまとめると 92 バイトで「pattern too complex」になる）ので、
+    // 位置で 3 つに分けて、それぞれを固定桁の GLOB で確かめる。GLOB の . は任意の 1 文字ではなく文字そのもの
+    check(
+      "tasks_closes_at_format",
+      sql`${table.closesAt} is null or (typeof(${table.closesAt}) = 'text' and length(cast(${table.closesAt} as blob)) = 24 and substr(${table.closesAt}, 1, 10) GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' and substr(${table.closesAt}, 11, 9) GLOB 'T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]' and substr(${table.closesAt}, 20) GLOB '.[0-9][0-9][0-9]Z')`,
+    ),
   ],
 );
 
