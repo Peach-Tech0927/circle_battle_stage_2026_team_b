@@ -37,7 +37,9 @@ type LoginError =
   | "invalid_state"
   | "github_failed"
   | "server_error"
-  | "disabled";
+  | "disabled"
+  /** ログインの開始・戻りの回数が多すぎる（src/rate-limit.ts の authRateLimit） */
+  | "rate_limited";
 
 /** GitHub の API が返すユーザー情報（項目名は GitHub のもの。login がユーザー名） */
 type GitHubUser = { id: number; login: string; name: string | null; avatar_url: string | null };
@@ -46,7 +48,7 @@ function callbackUrl(requestUrl: string): string {
   return `${new URL(requestUrl).origin}/api/auth/callback`;
 }
 
-function loginErrorRedirect(c: Context<AppEnv>, error: LoginError) {
+export function loginErrorRedirect(c: Context<AppEnv>, error: LoginError) {
   return c.redirect(`/login?login_error=${error}`);
 }
 

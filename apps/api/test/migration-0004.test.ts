@@ -37,8 +37,11 @@ beforeAll(async () => {
     ),
   ]);
 
-  // 0004 から後を流す。適用済みのものは d1_migrations に記録されているので、全部渡しても 0004 から流れる
-  await applyD1Migrations(db, env.TEST_MIGRATIONS);
+  // 0004 から 0007 までを流す。適用済みのものは d1_migrations に記録されているので、先頭から渡しても 0004 から流れる。
+  // 0008 以降は渡さない（列の追加などで、このファイルの列や行の比べ方が変わらないように）
+  const end = env.TEST_MIGRATIONS.findIndex((m) => m.name.startsWith("0008_"));
+  expect(end).toBeGreaterThan(index);
+  await applyD1Migrations(db, env.TEST_MIGRATIONS.slice(0, end));
 });
 
 describe("行が入った DB に 0004 を流す", () => {

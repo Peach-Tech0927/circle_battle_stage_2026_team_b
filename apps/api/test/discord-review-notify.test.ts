@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { app } from "../src/index";
+import { claimReviewNotification, REVIEW_NOTIFY_INTERVAL_MS } from "../src/tasks/review-notify";
 import { insertProgress, login } from "./helpers";
 import { insertTask } from "./points-helpers";
 
@@ -87,15 +88,13 @@ describe("判定をお願いしたときの運営向けの通知", () => {
     expect(sentContents(spy)[0]).toContain(`${member.user.githubUsername} さんが`);
   });
 
-  test("取り下げてから依頼し直すと、もう一度送る（取り下げでは送らない）", async () => {
+  test("取り下げでは送らない", async () => {
     const spy = mockFetch();
     const { member, task } = await setUp();
 
     expect((await post("submit", task.id, member.cookie)).status).toBe(200);
     expect((await post("withdraw", task.id, member.cookie)).status).toBe(200);
     expect(spy).toHaveBeenCalledTimes(1);
-    expect((await post("submit", task.id, member.cookie)).status).toBe(200);
-    expect(spy).toHaveBeenCalledTimes(2);
   });
 
   test("状態が合わず 409 になったときは送らない", async () => {
@@ -126,5 +125,147 @@ describe("判定をお願いしたときの運営向けの通知", () => {
     const { member, task } = await setUp();
     expect((await post("submit", task.id, member.cookie, null)).status).toBe(200);
     expect(spy).not.toHaveBeenCalled();
+  });
+});
+
+describe("判定の依頼の通知の間引き（同じ人・同じタスクで 10 分に 1 回まで）", () => {
+  const MINUTE = 60 * 1000;
+
+  /** その人・そのタスクの progress 行の、通知の権利を取った日時を、いまから minutesAgo 分前にずらす */
+  async function shiftNotifiedAt(taskId: string, userId: string, minutesAgo: number) {
+    await env.DB.prepare(
+      "UPDATE progress SET submit_notified_at = ?1 WHERE task_id = ?2 AND user_id = ?3 AND submit_notified_at IS NOT NULL",
+    )
+      .bind(new Date(Date.now() - minutesAgo * MINUTE).toISOString(), taskId, userId)
+      .run();
+  }
+
+  /** 参加・辞退（判定の依頼と取り下げは post で送る） */
+  async function participation(method: "POST" | "DELETE", taskId: string, cookie: string) {
+    return app.request(
+      `/api/tasks/${taskId}/participation`,
+      { method, headers: { Cookie: cookie } },
+      env,
+    );
+  }
+
+  test("1 回目は送り、10 分以内に取り下げて依頼し直しても送らない", async () => {
+    const spy = mockFetch();
+    const { member, task } = await setUp();
+
+    expect((await post("submit", task.id, member.cookie)).status).toBe(200);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect((await post("withdraw", task.id, member.cookie)).status).toBe(200);
+    // 通知は間引いても、判定の依頼そのものは成功する
+    const again = await post("submit", task.id, member.cookie);
+    expect(again.status).toBe(200);
+    expect(await again.json()).toMatchObject({ status: "submitted" });
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  test("前の通知から 10 分経っていれば、もう一度送る", async () => {
+    const spy = mockFetch();
+    const { member, task } = await setUp();
+
+    expect((await post("submit", task.id, member.cookie)).status).toBe(200);
+    expect((await post("withdraw", task.id, member.cookie)).status).toBe(200);
+    // 9 分前ならまだ送らない
+    await shiftNotifiedAt(task.id, member.user.id, 9);
+    expect((await post("submit", task.id, member.cookie)).status).toBe(200);
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    expect((await post("withdraw", task.id, member.cookie)).status).toBe(200);
+    await shiftNotifiedAt(task.id, member.user.id, 10);
+    expect((await post("submit", task.id, member.cookie)).status).toBe(200);
+    expect(spy).toHaveBeenCalledTimes(2);
+  });
+
+  test("辞退して参加し直し（別の行になっても）、10 分以内に依頼したら送らない", async () => {
+    const spy = mockFetch();
+    const { member, task } = await setUp();
+
+    expect((await post("submit", task.id, member.cookie)).status).toBe(200);
+    expect((await participation("DELETE", task.id, member.cookie)).status).toBe(200);
+    expect((await participation("POST", task.id, member.cookie)).status).toBe(201);
+    expect((await post("submit", task.id, member.cookie)).status).toBe(200);
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    const { results } = await env.DB.prepare(
+      "SELECT status FROM progress WHERE task_id = ?1 AND user_id = ?2 ORDER BY created_at",
+    )
+      .bind(task.id, member.user.id)
+      .all<{ status: string }>();
+    expect(results.map((r) => r.status).sort()).toEqual(["released", "submitted"]);
+  });
+
+  test("別のタスク・別の人なら、10 分以内でも送る", async () => {
+    const spy = mockFetch();
+    const { member, task } = await setUp();
+    const otherTask = await insertTask("ゴミ出し");
+    await insertProgress(otherTask.id, member.user.id, "in_progress");
+    const other = await login({ name: "金太郎" });
+    await insertProgress(task.id, other.user.id, "in_progress");
+
+    expect((await post("submit", task.id, member.cookie)).status).toBe(200);
+    expect((await post("submit", otherTask.id, member.cookie)).status).toBe(200);
+    expect((await post("submit", task.id, other.cookie)).status).toBe(200);
+    expect(spy).toHaveBeenCalledTimes(3);
+  });
+
+  test("送信に失敗しても、権利を取った時刻は残し、10 分以内は送り直さない", async () => {
+    const spy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => new Response(null, { status: 500 }));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { member, task } = await setUp();
+
+    expect((await post("submit", task.id, member.cookie)).status).toBe(200);
+    expect((await post("withdraw", task.id, member.cookie)).status).toBe(200);
+    expect((await post("submit", task.id, member.cookie)).status).toBe(200);
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  test("権利を取っても updated_at（判定を依頼した日時）は変えない", async () => {
+    mockFetch();
+    const { member, task } = await setUp();
+
+    const res = await post("submit", task.id, member.cookie);
+    const body = (await res.json()) as { id: string; updatedAt: string };
+    const row = await env.DB.prepare(
+      "SELECT updated_at, submit_notified_at FROM progress WHERE id = ?1",
+    )
+      .bind(body.id)
+      .first<{ updated_at: string; submit_notified_at: string | null }>();
+    expect(row?.updated_at).toBe(body.updatedAt);
+    expect(row?.submit_notified_at).not.toBeNull();
+  });
+
+  test("URL が未設定のときは、権利も取らない（あとで設定しても、すぐに送れる）", async () => {
+    mockFetch();
+    const { member, task } = await setUp();
+    const res = await post("submit", task.id, member.cookie, null);
+    const body = (await res.json()) as { id: string };
+    const row = await env.DB.prepare("SELECT submit_notified_at FROM progress WHERE id = ?1")
+      .bind(body.id)
+      .first<{ submit_notified_at: string | null }>();
+    expect(row?.submit_notified_at).toBeNull();
+  });
+
+  test("同時に権利を取りに来ても、取れるのは 1 つだけ", async () => {
+    const { member, task } = await setUp();
+    const row = await env.DB.prepare("SELECT id FROM progress WHERE task_id = ?1 AND user_id = ?2")
+      .bind(task.id, member.user.id)
+      .first<{ id: string }>();
+    if (!row) throw new Error("進捗がありません");
+    const target = { progressId: row.id, taskId: task.id, userId: member.user.id };
+    const now = new Date();
+    const results = await Promise.all(
+      Array.from({ length: 5 }, () => claimReviewNotification(env.DB, target, now)),
+    );
+    expect(results.filter(Boolean)).toHaveLength(1);
+  });
+
+  test("間隔は 10 分", () => {
+    expect(REVIEW_NOTIFY_INTERVAL_MS).toBe(10 * MINUTE);
   });
 });

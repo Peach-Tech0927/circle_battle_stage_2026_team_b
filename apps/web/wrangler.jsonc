@@ -21,4 +21,21 @@
       "migrations_dir": "../api/drizzle",
     },
   ],
+  // レート制限（apps/api/src/rate-limit.ts）。数え方は Cloudflare の拠点ごとのおおよその値。period は 10 か 60（秒）だけ。
+  // namespace_id は整数の文字列で、Cloudflare のアカウントの中でほかの Worker の値と重ならないようにする（同じ値だと回数を共有する）。
+  // 手元の開発では、Cloudflare には問い合わせず、手元の Miniflare が数える
+  "ratelimits": [
+    {
+      // 書き込み（/api/* の POST・PATCH・PUT・DELETE）を、ログイン中の人ごとに 60 秒 30 回まで
+      "name": "WRITE_RATE_LIMITER",
+      "namespace_id": "44001",
+      "simple": { "limit": 30, "period": 60 },
+    },
+    {
+      // ログインの開始と GitHub からの戻りを、IP ごとに 60 秒 10 回まで
+      "name": "AUTH_RATE_LIMITER",
+      "namespace_id": "44002",
+      "simple": { "limit": 10, "period": 60 },
+    },
+  ],
 }

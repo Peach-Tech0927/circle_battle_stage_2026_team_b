@@ -57,6 +57,13 @@
       "when": 1797655782178,
       "tag": "0007_tasks_closes_at_check",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1797658752862,
+      "tag": "0008_progress_submit_notified_at",
+      "breakpoints": true
     }
   ]
 }

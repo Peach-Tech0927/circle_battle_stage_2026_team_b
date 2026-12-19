@@ -137,6 +137,11 @@ export const progress = sqliteTable(
     createdAt: text("created_at").notNull(),
     /** ISO 8601, UTC（ミリ秒付き）。辞退・非承認・承認の日時としても使う */
     updatedAt: text("updated_at").notNull(),
+    /**
+     * 判定の依頼の運営向け Discord 通知を送る権利を取った日時（ISO 8601, UTC、ミリ秒付き）。まだなら null。
+     * 同じ人・同じタスクの通知を間引くのに使う（src/tasks/review-notify.ts）。送信に失敗しても戻さない
+     */
+    submitNotifiedAt: text("submit_notified_at"),
   },
   (table) => [
     uniqueIndex("progress_active_task_user_unique")

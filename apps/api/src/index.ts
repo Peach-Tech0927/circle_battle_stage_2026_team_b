@@ -4,6 +4,7 @@ import { secureHeaders } from "hono/secure-headers";
 import { authRoutes } from "./auth/routes";
 import { loadUser, requireAdmin, sameOriginOnly } from "./auth/session";
 import type { AppEnv } from "./env";
+import { authRateLimit, writeRateLimit } from "./rate-limit";
 import { taskRoutes } from "./tasks/routes";
 import { adminTaskRoutes } from "./tasks/admin-routes";
 import { adminApprovalRoutes } from "./tasks/admin-approval-routes";
@@ -30,10 +31,16 @@ const adminRoutes = new Hono<AppEnv>()
 
 const api = new Hono<AppEnv>()
   .use(sameOriginOnly)
+  // ログインの開始と GitHub からの戻りは、IP ごとに数える（src/rate-limit.ts）。loadUser の DB の読み取りより先に判定する
+  .use("/auth/login", authRateLimit)
+  .use("/auth/callback", authRateLimit)
   .use(loadUser)
   // /api/admin/ 以下は、どこに書いたルートでも必ず運営チェックを通す。
   // ルートより先に登録する必要があるので、この行は下の .route より上に置くこと
   .use("/admin/*", requireAdmin)
+  // 書き込みは、ログイン中の人ごとに数える。未ログインの 401 と、運営でない人の 403 を先に返させるため、
+  // loadUser と requireAdmin のあと、ルートより前に置く
+  .use(writeRateLimit)
   .route("/auth", authRoutes)
   .route("/admin", adminRoutes)
   .route("/tasks", taskRoutes)
