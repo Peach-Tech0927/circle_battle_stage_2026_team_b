@@ -10,7 +10,7 @@ import {
   useState,
 } from "react";
 import { useLocation } from "react-router";
-import { client } from "./api";
+import { client, responseError } from "./api";
 import { useAuth } from "./auth";
 
 // お知らせの未読の件数（ヘッダーのベルの数字）と、この画面で既読にした通知（#61）。
@@ -38,7 +38,7 @@ type Marks = {
 
 const emptyMarks: Marks = { pending: new Set(), allPending: new Set(), done: new Set() };
 
-/** すべて既読にした結果。失敗（通信の失敗・期限切れ・500 など）は例外で返す */
+/** すべて既読にした結果。失敗（通信の失敗・期限切れ・429・500 など）は例外で返す（429 は RateLimitedError） */
 export type MarkAllReadResult = "ok" | "unauthorized";
 
 type UnreadCountState = {
@@ -224,8 +224,9 @@ export function UnreadCountProvider({ children }: { children: ReactNode }) {
             endOp(opSession, false);
             return;
           }
-          // 消された通知（404）なども、件数を取り直せば正しい数字になる
-          if (status !== 404) console.error(`お知らせを既読にできませんでした（${status}）`);
+          // 消された通知（404）や、操作が多すぎた（429）も、件数を取り直せば正しい数字になる。どちらも起こりうる失敗なので記録しない
+          if (status !== 404 && status !== 429)
+            console.error(`お知らせを既読にできませんでした（${status}）`);
           endOp(opSession, true);
         })
         .catch((e: unknown) => {
@@ -258,7 +259,8 @@ export function UnreadCountProvider({ children }: { children: ReactNode }) {
           }
           return "unauthorized";
         }
-        if (!res.ok) throw new Error(`API が ${status} を返しました`);
+        // 429 は RateLimitedError にして、画面で「操作が多すぎます…」を出せるようにする
+        if (!res.ok) throw responseError(status);
         if (current()) {
           updateMarks((prev) => ({
             ...prev,

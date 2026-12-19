@@ -1,7 +1,7 @@
 import { type AnnouncementDetail, announcementDetailSchema } from "@app/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import { client, responseError } from "../api";
+import { client, RATE_LIMITED_MESSAGE, responseError } from "../api";
 import { useMe } from "../auth";
 import { ActionResult, type ActionResultValue } from "../components/ActionResult";
 import { Button, ButtonLink } from "../components/Button";
@@ -116,6 +116,11 @@ function NotificationDetail({ id }: { id: string }) {
       }
       if (status === 403) {
         setResult({ kind: "error", title: failed, message: "この操作は運営のみ利用できます。" });
+        return;
+      }
+      // 操作が多すぎた（レート制限）。まだ消えていないので、少し待ってから削除し直してもらう
+      if (status === 429) {
+        setResult({ kind: "error", title: failed, message: RATE_LIMITED_MESSAGE });
         return;
       }
       throw new Error(`API が ${status} を返しました`);

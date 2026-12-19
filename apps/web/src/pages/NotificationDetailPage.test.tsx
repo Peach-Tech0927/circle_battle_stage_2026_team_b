@@ -196,3 +196,22 @@ test("削除に失敗したら、確認を閉じて結果を出す", async () =>
     expect(screen.queryByRole("group", { name: "このお知らせを削除しますか？" })).toBeNull(),
   );
 });
+
+test("削除が 429（操作が多すぎる）なら、確認を閉じて、少し待つよう案内する", async () => {
+  const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+  mockApi({
+    "GET /api/auth/me": () => Response.json({ user: admin }),
+    [`GET /api/notifications/${N1}`]: () => Response.json(detail({ read: true })),
+    [`DELETE /api/admin/notifications/${N1}`]: () => new Response(null, { status: 429 }),
+  });
+  renderApp(`/notifications/${N1}`);
+  await screen.findByRole("heading", { level: 1, name: "合宿のお知らせ" });
+  await userEvent.click(screen.getByRole("button", { name: "削除" }));
+  await userEvent.click(screen.getByRole("button", { name: "削除を確定する" }));
+  const result = await findResult("お知らせを削除できませんでした");
+  expect(describedText(result)).toContain(
+    "操作が多すぎます。少し待ってからもう一度お試しください。",
+  );
+  expect(screen.queryByRole("group", { name: "このお知らせを削除しますか？" })).toBeNull();
+  expect(consoleError.mock.calls.flat().join(" ")).not.toContain("お知らせの削除に失敗しました");
+});

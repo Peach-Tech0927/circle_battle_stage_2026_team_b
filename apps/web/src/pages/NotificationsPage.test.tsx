@@ -512,3 +512,44 @@ test("同じ人がログインし直したら、前のセッションで送っ�
   await new Promise((r) => setTimeout(r, 0));
   expect(screen.getByRole("link", { name: "お知らせ（未読 5 件）" })).toBeTruthy();
 });
+
+test("「すべて既読にする」が 429（操作が多すぎる）なら、少し待つよう案内して、表示を戻す", async () => {
+  const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+  mockApi({
+    [UNREAD_COUNT_KEY]: () => Response.json({ count: 1 }),
+    "GET /api/notifications": () => Response.json({ items: [item()], nextCursor: null }),
+    "POST /api/notifications/read-all": () => new Response(null, { status: 429 }),
+  });
+  renderApp("/notifications");
+  await screen.findByRole("link", { name: "お知らせ（未読 1 件）" });
+  await userEvent.click(screen.getByRole("button", { name: "すべて既読にする" }));
+  const result = await findResult("すべて既読にできませんでした");
+  expect(describedText(result)).toContain(
+    "操作が多すぎます。少し待ってからもう一度お試しください。",
+  );
+  expect(within(list()).getByText("未読")).toBeTruthy();
+  expect(await screen.findByRole("link", { name: "お知らせ（未読 1 件）" })).toBeTruthy();
+  expect(consoleError.mock.calls.flat().join(" ")).not.toContain("すべて既読にできませんでした");
+});
+
+test("1 件の既読が 429 なら、画面に結果は出さず、未読の印を戻して件数を取り直す（記録もしない）", async () => {
+  const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+  const fetchMock = mockApi({
+    ...taskRoutes,
+    [UNREAD_COUNT_KEY]: () => Response.json({ count: 2 }),
+    "GET /api/notifications": () => Response.json({ items: [item()], nextCursor: null }),
+    [`POST /api/notifications/${N1}/read`]: () => new Response(null, { status: 429 }),
+  });
+  const { back } = renderApp("/notifications");
+  await screen.findByRole("link", { name: "お知らせ（未読 2 件）" });
+  await userEvent.click(within(list()).getByRole("link"));
+  await screen.findByRole("heading", { level: 1, name: "部室の掃除" });
+  expect(await screen.findByRole("link", { name: "お知らせ（未読 2 件）" })).toBeTruthy();
+  await waitFor(() =>
+    expect(callsTo(fetchMock, "/api/notifications/unread-count")).toHaveLength(2),
+  );
+  await act(() => back());
+  await screen.findByRole("list", { name: "お知らせの一覧" });
+  expect(within(list()).getByText("未読")).toBeTruthy();
+  expect(consoleError.mock.calls.flat().join(" ")).not.toContain("既読にできませんでした");
+});

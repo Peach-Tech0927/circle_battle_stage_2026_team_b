@@ -5,7 +5,7 @@ import {
 } from "@app/shared";
 import { useRef, useState } from "react";
 import { Link } from "react-router";
-import { client, responseError } from "../api";
+import { client, RATE_LIMITED_MESSAGE, RateLimitedError, responseError } from "../api";
 import { ActionResult, type ActionResultValue } from "../components/ActionResult";
 import { Badge } from "../components/Badge";
 import { Button, focusRing } from "../components/Button";
@@ -85,6 +85,15 @@ function NotificationList({ first }: { first: Page<NotificationItem> }) {
       }
       setResult({ kind: "success", title: "すべて既読にしました" });
     } catch (e) {
+      // 操作が多すぎた（レート制限）。少し待ってから押し直してもらう
+      if (e instanceof RateLimitedError) {
+        setResult({
+          kind: "error",
+          title: "すべて既読にできませんでした",
+          message: RATE_LIMITED_MESSAGE,
+        });
+        return;
+      }
       // 利用者には決まった文だけを見せ、詳しい原因は開発者ツールに残す
       console.error("すべて既読にできませんでした", e);
       setResult({
