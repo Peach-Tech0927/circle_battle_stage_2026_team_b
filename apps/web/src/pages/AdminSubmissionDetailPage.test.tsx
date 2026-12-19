@@ -109,7 +109,7 @@ describe("表示", () => {
     [
       "取り下げて参加中",
       { status: "in_progress", submission: null },
-      "本人が判定の依頼を取り下げました。",
+      "判定の依頼は、取り下げか差し戻しで参加中に戻っています。",
     ],
     ["外れた進捗", { status: "released", submission: null }, "この参加は取り消されています。"],
   ] as const)("%s なら、ボタンを出さずにそのことを出す", async (_, overrides, message) => {

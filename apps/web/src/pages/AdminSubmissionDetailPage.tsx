@@ -67,7 +67,7 @@ function SubmissionDetail({ progressId }: { progressId: string }) {
       </div>
 
       <PageTitle title={data ? data.task.title : "提出物"}>
-        メンバーがサイトで提出した内容です。読んでから、承認か非承認を選びます。
+        メンバーがサイトで提出した内容です。読んでから、承認・差し戻し・非承認を選びます。
       </PageTitle>
 
       <ActionResult result={result} />
@@ -143,7 +143,9 @@ function Judgement({
     );
   }
   if (data.status === "in_progress") {
-    return <p className="text-ink-muted">本人が判定の依頼を取り下げました。</p>;
+    return (
+      <p className="text-ink-muted">判定の依頼は、取り下げか差し戻しで参加中に戻っています。</p>
+    );
   }
   if (data.status === "released") {
     return <p className="text-ink-muted">この参加は取り消されています。</p>;
