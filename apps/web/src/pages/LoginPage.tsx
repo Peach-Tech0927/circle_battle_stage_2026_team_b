@@ -42,7 +42,7 @@ export function LoginPage() {
       {/* 説明文にアプリ名があるので、ロゴは読み上げない */}
       <img src="/logo.png" alt="" width={96} height={96} className="size-24" />
       <PageTitle title="ログイン">
-        {APP_NAME} は、GitHub のアカウントでログインして使います。
+        {APP_NAME}は、GitHub のアカウントでログインして使います。
       </PageTitle>
       {loginError && (
         <div className="text-left">

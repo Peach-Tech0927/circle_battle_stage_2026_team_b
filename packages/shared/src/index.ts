@@ -8,7 +8,7 @@ z.config({ jitless: true });
  * 画面に出すアプリ名。変えるときはここだけ直す。
  * （Cloudflare 側のリソース名やパッケージ名には使っていない）
  */
-export const APP_NAME = "PeachTech App";
+export const APP_NAME = "ももポ";
 
 export { LOGIN_NEXT_MAX, loginPagePath, loginStartPath, safeNextPath } from "./login-next";
 
