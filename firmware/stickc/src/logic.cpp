@@ -388,6 +388,11 @@ bool jsonStringField(const std::string& json, const std::string& key, std::strin
 SendResult classifyResponse(int httpStatus, const std::string& body) {
   SendResult r;
   r.status = httpStatus;
+  // 429（送りすぎ。サーバーのレート制限）は、待てば通るので列に残す。Retry-After は読まず、いつもの間隔（kRetryMs）でやり直す
+  if (httpStatus == 429) {
+    r.outcome = SendOutcome::RetryLater;
+    return r;
+  }
   if (httpStatus >= 400 && httpStatus < 500) {
     r.outcome = SendOutcome::Rejected;
     return r;

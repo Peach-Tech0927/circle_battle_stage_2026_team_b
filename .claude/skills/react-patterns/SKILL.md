@@ -33,7 +33,7 @@ description: "apps/web（React 19 + react-router + Tailwind v4 + index.css の�
 | ログイン中の人                                             | `useMe`（ログイン必須のページ）、`useAuth`                                                    | `apps/web/src/auth.tsx`                                                 |
 | 画面と API で共有する型・zod スキーマ・ラベル              | `createTaskSchema`、`TASK_TYPE_LABELS` など                                                   | `packages/shared/src/index.ts`                                          |
 
-部品が足りないときは、README の「見た目の作り方」の色・形の決まりに沿って `apps/web/src/components/` に足す。使えない理由があって既存のものを使わないときは、その理由をユーザーに伝える。
+部品が足りないときは、docs/development.md の「見た目の作り方」の色・形の決まりに沿って `apps/web/src/components/` に足す。使えない理由があって既存のものを使わないときは、その理由をユーザーに伝える。
 
 ### 手本にしないもの
 

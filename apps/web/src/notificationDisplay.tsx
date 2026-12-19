@@ -2,7 +2,7 @@ import type { NotificationItem, NotificationKind } from "@app/shared";
 import { formatPoints, formatPointsChange, pointsSpeech } from "./format";
 
 // お知らせの一覧に出す言葉（#61）。種類のラベルと、見出しの文をここで決める。
-// 見出しの文は API が返すタスク名と点数から、画面で組み立てる。タスク名のかっこは『』。
+// 見出しの文は API が返すタスク名（出会いの付与では相手の表示名）と点数から、画面で組み立てる。タスク名のかっこは『』。
 
 /** 一覧の行に出す、種類のラベル */
 export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
@@ -12,6 +12,7 @@ export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
   rejected: "非承認",
   removed: "参加の取り消し",
   reversed: "承認の取り消し",
+  encounter_granted: "出会い",
 };
 
 /**
@@ -35,6 +36,7 @@ function PointsSuffix({ text, speech }: { text: string; speech: string }) {
  *   rejected       … 『タスク名』は非承認になりました
  *   removed        … 『タスク名』の参加から外されました
  *   reversed       … 『タスク名』の承認が取り消されました（−10pt）
+ *   encounter_granted … 相手の名前 さんと会いました（+10pt）（ホームのお祝いのカードと同じ言い方。名前は付与した時点の写し）
  */
 export function NotificationHeadline({
   item,
@@ -68,11 +70,24 @@ export function NotificationHeadline({
       return <>『{title}』は非承認になりました</>;
     case "removed":
       return <>『{title}』の参加から外されました</>;
+    case "encounter_granted":
+      return (
+        <>
+          {title} さんと会いました
+          {points !== null && (
+            <PointsSuffix text={formatPointsChange(points)} speech={pointsSpeech(points, true)} />
+          )}
+        </>
+      );
   }
 }
 
-/** 行を押した先。手で書いたお知らせは詳細、それ以外はタスクの詳細。タスクがなければ null（押せない行にする） */
+/**
+ * 行を押した先。手で書いたお知らせは詳細、出会いの付与はマイページ（獲得の履歴に出会いの行が並ぶ）、それ以外はタスクの詳細。
+ * タスクがなければ null（押せない行にする）
+ */
 export function notificationTarget(item: Pick<NotificationItem, "id" | "kind" | "taskId">) {
   if (item.kind === "announcement") return `/notifications/${encodeURIComponent(item.id)}`;
+  if (item.kind === "encounter_granted") return "/me";
   return item.taskId === null ? null : `/tasks/${encodeURIComponent(item.taskId)}`;
 }
