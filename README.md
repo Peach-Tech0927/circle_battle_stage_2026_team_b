@@ -472,6 +472,8 @@ SELECT * FROM users;
 | `is_admin`        | 運営なら `1`、メンバーなら `0`                                      |
 | `disabled_at`     | 運営が無効にした日時。有効な人は `NULL`                             |
 
+`tasks` の `closes_at`（締め切り）は `NULL`（無期限）か、ミリ秒付きの UTC（`2027-01-01T00:00:00.000Z` の形）だけを入れられます（CHECK `tasks_closes_at_format`）。締め切りの判定は文字列の大小で比べるので、ほかの形（ミリ秒なし・`+09:00` など）は DB が断ります。手で書き換えるときもこの形にしてください。
+
 `github_username`・`name`・`avatar_url` は、ログインのたびに GitHub の最新の値で上書きされます。
 `is_admin` を書き換えると、次の操作からすぐ権限が変わります（運営の画面を手元で試したいときに使えます）。
 
@@ -486,6 +488,8 @@ SELECT * FROM users;
 3. `pnpm db:migrate:local` を実行して、ローカルの DB に反映する（`pnpm dev` を起動し直しても反映される）
 4. 画面や API で動きを確かめる
 5. `schema.ts` の変更と、`apps/api/drizzle/` 以下の変更（SQL と `meta/` の両方）をまとめてコミットする
+
+CHECK を足すなど、SQLite で表を作り直す変更は、生成された SQL のままでは D1 で流れないことがあります（D1 では `PRAGMA foreign_keys=OFF` が効かず、`progress` → `tasks`、`point_entries` → `progress` の外部キーで失敗する）。そのときは `apps/api/drizzle/0004_point_entries.sql`・`0007_tasks_closes_at_check.sql` のように SQL を手で直して理由をコメントに書き、`apps/api/test/migration-0007.test.ts` のように行の入った DB に流すテストを足します。D1 は GLOB・LIKE のパターンを 50 バイトまでに制限している点にも気をつけてください。
 
 `meta/` は次のマイグレーションを作るときの基準になります。SQL だけをコミットすると、他の人の環境で番号や内容がずれます。
 
