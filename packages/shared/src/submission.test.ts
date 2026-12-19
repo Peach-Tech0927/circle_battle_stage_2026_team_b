@@ -50,7 +50,6 @@ describe("createTaskSchema の submissionMethod", () => {
   });
 
   test.each([
-    ["まだ作れない quiz", "quiz"],
     ["知らない値", "email"],
     ["null", null],
   ])("%s は断り、エラーは 1 件だけ", (_, method) => {

@@ -8,6 +8,7 @@ import { notifyTaskPublished, runAfterResponse } from "../discord/notify";
 import type { AppEnv } from "../env";
 import { jsonInput } from "../json-input";
 import { taskPublishedStatements } from "../notifications/statements";
+import { insertQuiz } from "./quiz";
 import { editTask } from "./task-edit";
 
 /**
@@ -43,8 +44,10 @@ export const adminTaskRoutes = new Hono<AppEnv>()
       return c.json({ ok: false, error: "invalid_input", issues: pastIssues }, 400);
     }
     const now = nowDate.toISOString();
+    // クイズの問題（#75）はタスクの列ではないので分け、同じ batch で quizzes に入れる（応答にも含めない）
+    const { quiz, ...fields } = input;
     const task = {
-      ...input,
+      ...fields,
       id: crypto.randomUUID(),
       createdBy: user.id,
       createdAt: now,
@@ -53,11 +56,14 @@ export const adminTaskRoutes = new Hono<AppEnv>()
 
     try {
       const insertTask = db.insert(tasks).values(task);
+      // クイズの問題は、タスクと同じ batch（1 つのトランザクション）で入れる。問題のないクイズのタスクが残らないように
+      const quizStatements = quiz ? [insertQuiz(db, task.id, quiz.questions, now)] : [];
       if (task.status === "open") {
         // open で作ったときだけ、全員向けの「新しいタスクの公開」の通知を同じ batch で作る（#61）。
         // closed で作ったタスクと、あとから open に変えたタスクでは作らない
         await db.batch([
           insertTask,
+          ...quizStatements,
           ...taskPublishedStatements(db, {
             notificationId: crypto.randomUUID(),
             task,
@@ -76,7 +82,7 @@ export const adminTaskRoutes = new Hono<AppEnv>()
           }),
         );
       } else {
-        await insertTask;
+        await db.batch([insertTask, ...quizStatements]);
       }
     } catch (error) {
       console.error("タスクの作成に失敗しました", error);

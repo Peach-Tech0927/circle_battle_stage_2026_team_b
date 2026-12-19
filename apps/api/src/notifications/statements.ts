@@ -11,11 +11,17 @@ type Db = DrizzleD1Database;
 
 /**
  * 承認の通知。承認の batch の「台帳に足す → 完了にする」のあとに置く。
- * 今回のリクエストで作った付与の行（entryId）があり、その進捗が完了なら、今回の承認が成功している
+ * 今回のリクエストで作った付与の行（entryId）があり、その進捗が完了なら、今回の承認が成功している。
+ * クイズの合格（#75）でも同じ通知を作る。そのときは操作した運営がいないので adminId は null
  */
 export function approvedNotification(
   db: Db,
-  { notificationId, entryId, adminId, now }: NotificationInput & { entryId: string },
+  {
+    notificationId,
+    entryId,
+    adminId,
+    now,
+  }: Omit<NotificationInput, "adminId"> & { entryId: string; adminId: string | null },
 ) {
   return db.insert(notifications).select(
     db
@@ -29,7 +35,7 @@ export function approvedNotification(
         title: pointEntries.taskTitle,
         body: sql<null>`null`.as("body"),
         points: pointEntries.points,
-        createdBy: sql<string>`${adminId}`.as("created_by"),
+        createdBy: sql<string | null>`${adminId}`.as("created_by"),
         createdAt: sql<string>`${now}`.as("created_at"),
         updatedAt: sql<string>`${now}`.as("updated_at"),
       })
@@ -41,9 +47,17 @@ export function approvedNotification(
 }
 
 /**
- * 承認の取り消しの通知。取り消しの batch の「取り消しの行を足す → 承認待ちに戻す」のあとに置く。
- * 今回のリクエストで作った取り消しの行（reversalId）があり、その進捗が承認待ちに戻っていれば、今回の取り消しが成功している。
- * 点数は取り消しの行と同じ（マイナス）
+ * 承認を取り消したときの、進捗の戻し先。クイズ（#75）は参加中（もう一度答えられる）、ほかの方式は承認待ち（もう一度承認できる）。
+ * 方式は作成後に変わらないので、その進捗のタスクの方式で決める。取り消しの UPDATE と通知の条件で同じものを使う
+ */
+export const reversedProgressStatus = sql<
+  "in_progress" | "submitted"
+>`(case when (select t.submission_method from tasks t where t.id = ${progress.taskId}) = 'quiz' then 'in_progress' else 'submitted' end)`;
+
+/**
+ * 承認の取り消しの通知。取り消しの batch の「取り消しの行を足す → 進捗を戻す」のあとに置く。
+ * 今回のリクエストで作った取り消しの行（reversalId）があり、その進捗が方式に合った戻し先（reversedProgressStatus）に戻っていれば、
+ * 今回の取り消しが成功している。点数は取り消しの行と同じ（マイナス）
  */
 export function reversedNotification(
   db: Db,
@@ -66,7 +80,7 @@ export function reversedNotification(
       })
       .from(pointEntries)
       .innerJoin(progress, eq(progress.id, pointEntries.progressId))
-      .where(and(eq(pointEntries.id, reversalId), eq(progress.status, "submitted"))),
+      .where(and(eq(pointEntries.id, reversalId), eq(progress.status, reversedProgressStatus))),
   );
 }
 

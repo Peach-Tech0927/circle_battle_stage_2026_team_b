@@ -36,6 +36,7 @@ import { RemainingCount } from "../components/RemainingCount";
 import { TextLink } from "../components/TextLink";
 import { formatMonthDay } from "../format";
 import { isId } from "../ids";
+import { QuizPanel } from "./QuizPanel";
 import {
   closesAtLabel,
   type ConflictBody,
@@ -52,6 +53,7 @@ import {
 // 作成者は出さない（作成するのは運営だけなので、誰が運営か分かってしまう。#28 の 6 節）。
 // 運営も同じ画面からメンバーとして参加できる。
 // サイトで提出するタスク（#75）では、「あなたの状態」に提出する内容の入力欄と、提出した内容（Markdown）を出す。
+// クイズ（#75）では、問題と「回答する」を出す（QuizPanel.tsx）。自分で作ったクイズには挑戦できない。
 
 type Load =
   | { state: "loading" }
@@ -92,6 +94,8 @@ const actionTexts: Record<Action, { name: string; done: string; failed: string; 
 
 /** サイトで提出するタスクに参加したときの案内（参加の結果の本文） */
 const SITE_JOIN_DETAIL = "取り組んだ成果を書いたら、「判定をお願いする」を押してください。";
+/** クイズに挑戦し始めたときの案内 */
+const QUIZ_JOIN_DETAIL = "全問正解で完了になります。下の問題に答えてください。";
 
 /**
  * 操作の API を呼ぶ。参加・辞退は /participation、判定依頼・取り下げ・内容の修正は /participation/submission。
@@ -312,8 +316,8 @@ function TaskNotFound() {
 function TaskDetail({ taskId }: { taskId: string }) {
   const me = useMe();
   const [load, setLoad] = useState<Load>({ state: "loading" });
-  /** 実行中の操作。押せないようにし、二重に送らない */
-  const [running, setRunning] = useState<Action | null>(null);
+  /** 実行中の操作。押せないようにし、二重に送らない。answer はクイズの回答（QuizPanel が送る） */
+  const [running, setRunning] = useState<Action | "answer" | null>(null);
   /** 操作の結果。unauthorized なら、ほかの画面と同じくログインし直す案内を出す */
   const [result, setResult] = useState<ActionResultValue | null>(null);
   /** 辞退の確認を出しているか。出しているときは、開いたボタン（やめたらフォーカスを戻す先）を持つ */
@@ -419,7 +423,12 @@ function TaskDetail({ taskId }: { taskId: string }) {
         setResult({
           kind: "success",
           title: growthJoin ? "挑戦を始めました" : texts.done,
-          message: action === "join" && site ? SITE_JOIN_DETAIL : texts.detail,
+          message:
+            action === "join" && site
+              ? SITE_JOIN_DETAIL
+              : action === "join" && load.task.submissionMethod === "quiz"
+                ? QUIZ_JOIN_DETAIL
+                : texts.detail,
         });
         // 送った内容はサーバーに入ったので、入力欄は読み直した提出物から出す
         setDraft(null);
@@ -445,7 +454,8 @@ function TaskDetail({ taskId }: { taskId: string }) {
         inputRef.current?.focus();
         return;
       }
-      if (status === 409) {
+      // 403 は、自分で作ったクイズに挑戦しようとした（own_quiz）。状態の食い違いと同じく、理由を伝えて読み直す
+      if (status === 409 || status === 403) {
         // 状態が変わっていた（運営が先に承認した など）ので、直している途中の表示はやめ、最新の状態に合わせる
         setEditing(false);
         const body: ConflictBody = await res.json();
@@ -687,7 +697,10 @@ function TaskDetail({ taskId }: { taskId: string }) {
         )}
 
         {my === null &&
-          (task.recruitmentStatus === "open" ? (
+          (task.ownQuiz ? (
+            // 作った本人は挑戦できない（API も 403 own_quiz で断る）
+            <p>自分で作ったクイズには挑戦できません。</p>
+          ) : task.recruitmentStatus === "open" ? (
             <Button onClick={() => run("join")} aria-disabled={busy}>
               {running === "join" ? "送信中…" : joinLabel(task.type)}
             </Button>
@@ -697,6 +710,16 @@ function TaskDetail({ taskId }: { taskId: string }) {
 
         {site ? (
           siteSubmissionStatus()
+        ) : task.submissionMethod === "quiz" ? (
+          <QuizPanel
+            task={task}
+            leaveButton={leaveButton}
+            busy={busy || confirmingLeave !== null}
+            runningRef={runningRef}
+            onRunning={(value) => setRunning(value ? "answer" : null)}
+            onResult={setResult}
+            reload={reload}
+          />
         ) : (
           <>
             {/* 判定の依頼の前（参加中）だけに出す。承認待ちでは、下の「運営の確認を待っています。」だけにする */}

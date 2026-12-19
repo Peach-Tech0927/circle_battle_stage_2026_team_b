@@ -141,7 +141,13 @@ describe("memberTaskDetailSchema", () => {
   test("adminRelease は必須で、null か { releasedAt, note } を受け取る", () => {
     expect(memberTaskDetailSchema.safeParse(task).success).toBe(false);
     const withRelease = (adminRelease: unknown) =>
-      memberTaskDetailSchema.parse({ ...task, adminRelease, submission: null }).adminRelease;
+      memberTaskDetailSchema.parse({
+        ...task,
+        adminRelease,
+        submission: null,
+        quiz: null,
+        ownQuiz: false,
+      }).adminRelease;
     expect(withRelease(null)).toBeNull();
     const release = { releasedAt: "2026-12-19T00:00:00.000Z", note: "理由" };
     expect(withRelease(release)).toEqual(release);

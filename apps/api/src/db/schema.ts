@@ -346,6 +346,76 @@ export const encounters = sqliteTable(
 );
 
 /**
+ * クイズの問題（#75）。提出のしかたがクイズのタスク 1 つにつき 1 行で、タスクと同じ batch で作る。
+ * 問題は 1 つの JSON にまとめる（問題ごとに問い合わせる場面がなく、編集は全体の置き換えになるため）。
+ * 中身の形（1〜10 問、選択肢 2〜4 個、正解の番号）は、書くときと読むときに @app/shared の quizQuestionsSchema で確かめる。
+ * タスクを消すと一緒に消える（cascade）
+ */
+export const quizzes = sqliteTable(
+  "quizzes",
+  {
+    taskId: text("task_id")
+      .primaryKey()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    /** [{ prompt, choices: string[], answerIndex }] の JSON。正解を含むので、メンバー向けの応答にそのまま出さない */
+    questions: text("questions").notNull(),
+    /** 問題を書くたびに 1 増やす版。回答は採点に使った版と同じときだけ記録する（編集と競ったときに古い問題で合格させない） */
+    revision: integer("revision").notNull().default(1),
+    /** 最後に問題を書いた日時（ISO 8601, UTC、ミリ秒付き） */
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    // 上限の 10 は @app/shared の QUIZ_QUESTIONS_MAX と同じ（sql に数値を埋めると ? になるので、数字で書く）
+    check(
+      "quizzes_questions_json",
+      sql`json_valid(${table.questions}) and json_type(${table.questions}) = 'array' and json_array_length(${table.questions}) between 1 and 10`,
+    ),
+    check(
+      "quizzes_revision_positive",
+      sql`typeof(${table.revision}) = 'integer' and ${table.revision} >= 1`,
+    ),
+  ],
+);
+export type QuizRow = typeof quizzes.$inferSelect;
+
+/**
+ * クイズの回答の記録（#75）。回答 1 回につき 1 行で、合格・不合格の両方を残す（再挑戦に制限はない）。
+ * 選んだ答えそのものは残さない。進捗が消えたら一緒に消える（cascade）。外す・辞退では消さない
+ */
+export const quizAttempts = sqliteTable(
+  "quiz_attempts",
+  {
+    /** UUID。回答の要求ごとにサーバーが作り、同じ batch の付与の条件（この要求の記録があるか）に使う */
+    id: text("id").primaryKey(),
+    progressId: text("progress_id")
+      .notNull()
+      .references(() => progress.id, { onDelete: "cascade" }),
+    /** 採点に使った問題の版（quizzes.revision） */
+    quizRevision: integer("quiz_revision").notNull(),
+    questionCount: integer("question_count").notNull(),
+    correctCount: integer("correct_count").notNull(),
+    /** 全問正解か */
+    passed: integer("passed", { mode: "boolean" }).notNull(),
+    /** 回答した日時（ISO 8601, UTC、ミリ秒付き） */
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    // 運営の参加者の画面で、進捗ごとの回答の回数を数えるのに使う
+    index("quiz_attempts_progress_id_idx").on(table.progressId),
+    check(
+      "quiz_attempts_counts",
+      sql`typeof(${table.questionCount}) = 'integer' and typeof(${table.correctCount}) = 'integer' and ${table.questionCount} between 1 and 10 and ${table.correctCount} between 0 and ${table.questionCount}`,
+    ),
+    // 合格は全問正解のときだけ
+    check(
+      "quiz_attempts_passed",
+      sql`${table.passed} = (${table.correctCount} = ${table.questionCount})`,
+    ),
+  ],
+);
+export type QuizAttemptRow = typeof quizAttempts.$inferSelect;
+
+/**
  * ポイントの台帳。合計・獲得履歴・ランキング・タイムラインはすべてここから毎回集計する。
  * 行は消さず、書き換えない。承認や出会いの付与の取り消しは、元の付与の符号を反転したマイナスの行を足す。
  * 記録が消えないよう、参照先のユーザー・進捗・出会い・付与の行は削除できない（restrict）。

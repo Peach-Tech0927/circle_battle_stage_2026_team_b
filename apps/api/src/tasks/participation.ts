@@ -39,7 +39,13 @@ export type ParticipationError =
   /** 参加していない（外れたあとも含む） */
   | { error: "not_participating" }
   /** いまの状態からは、その操作はできない */
-  | { error: "invalid_transition"; status: ProgressStatus };
+  | { error: "invalid_transition"; status: ProgressStatus }
+  /** 自分で作ったクイズには挑戦できない（#75）。403 にする */
+  | { error: "own_quiz" }
+  /** タスクの提出のしかたでは、その操作はできない（クイズのタスクでの判定の依頼、クイズでないタスクへの回答。#75） */
+  | { error: "invalid_method" }
+  /** 読んだあとにクイズの問題が編集された（#75）。読み直して答え直す */
+  | { error: "quiz_changed" };
 
 export type ParticipationResult = { ok: true; progress: MyProgress } | ParticipationError;
 
@@ -78,17 +84,18 @@ function rowsOf(results: readonly { results: unknown[] }[], n: number): unknown[
 
 /**
  * 失敗の理由を調べるための読み取り。書き込みと同じ batch（＝同じトランザクション）で流し、書き込みの直後の状態を読む。
- * 順に、タスクの状態、本人の外れていない進捗、本人が有効か
+ * 順に、タスクの状態（own_quiz は、本人が作ったクイズか。#75）、本人の外れていない進捗、本人が有効か
  */
 function diagnose(db: D1Database, taskId: string, userId: string) {
   return [
     db
       .prepare(
         `SELECT status, capacity, closes_at,
-           (SELECT count(*) FROM progress WHERE task_id = ?1 AND ${ACTIVE}) AS participant_count
+           (SELECT count(*) FROM progress WHERE task_id = ?1 AND ${ACTIVE}) AS participant_count,
+           (submission_method = 'quiz' AND created_by IS NOT NULL AND created_by = ?2) AS own_quiz
          FROM tasks WHERE id = ?1`,
       )
-      .bind(taskId),
+      .bind(taskId, userId),
     db
       .prepare(`SELECT status FROM progress WHERE task_id = ?1 AND user_id = ?2 AND ${ACTIVE}`)
       .bind(taskId, userId),
@@ -118,9 +125,13 @@ type TaskState = {
   capacity: number | null;
   closes_at: string | null;
   participant_count: number;
+  own_quiz: number;
 };
 
-/** 参加する。募集中で、まだ参加していなければ in_progress の進捗を作る。外れたあとの再参加も、新しい行を作る */
+/**
+ * 参加する。募集中で、まだ参加していなければ in_progress の進捗を作る。外れたあとの再参加も、新しい行を作る。
+ * クイズ（#75）は、作った本人は挑戦できない。作成者が消えて created_by が NULL のクイズは、誰でも挑戦できる
+ */
 export async function join(
   db: D1Database,
   taskId: string,
@@ -143,6 +154,7 @@ export async function join(
            AND NOT EXISTS (
              SELECT 1 FROM progress p WHERE p.task_id = t.id AND p.user_id = ?2 AND p.${ACTIVE})
            AND ${userIsActive(2)}
+           AND (t.submission_method != 'quiz' OR t.created_by IS NULL OR t.created_by != ?2)
          RETURNING *`,
       )
       .bind(crypto.randomUUID(), userId, now, taskId),
@@ -159,6 +171,8 @@ export async function join(
   const current = (rowsOf(results, 2)[0] as { status: ProgressStatus } | undefined)?.status;
   if (current === "completed") return { error: "already_completed" };
   if (current) return { error: "already_participating", status: current };
+  // 自分で作ったクイズは、募集の状態に関係なく挑戦できないので、募集の理由より先に伝える
+  if (task.own_quiz === 1) return { error: "own_quiz" };
   return {
     error: "not_recruiting",
     closedReasons: closedReasonsOf(

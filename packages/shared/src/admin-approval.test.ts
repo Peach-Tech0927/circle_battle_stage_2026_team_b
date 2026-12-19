@@ -63,6 +63,7 @@ describe("adminParticipantsResponseSchema", () => {
     updatedAt: "2026-12-19T00:00:00.000Z",
     grant: { entryId: "e1", points: 10, createdAt: "2026-12-19T00:00:00.000Z" },
     hasSubmission: false,
+    quizAttemptCount: 0,
   };
   const parse = (override: Record<string, unknown>) =>
     adminParticipantsResponseSchema.safeParse({

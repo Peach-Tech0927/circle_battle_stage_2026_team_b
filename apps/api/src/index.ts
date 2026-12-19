@@ -6,6 +6,7 @@ import { loadUser, requireAdmin, sameOriginOnly } from "./auth/session";
 import type { AppEnv } from "./env";
 import { authRateLimit, writeRateLimit } from "./rate-limit";
 import { taskRoutes } from "./tasks/routes";
+import { quizRoutes } from "./tasks/quiz-routes";
 import { adminTaskRoutes } from "./tasks/admin-routes";
 import { adminApprovalRoutes } from "./tasks/admin-approval-routes";
 import { rankingRoutes, timelineRoutes } from "./points/routes";
@@ -57,6 +58,8 @@ const api = new Hono<AppEnv>()
   .route("/device", deviceRoutes)
   .route("/admin", adminRoutes)
   .route("/tasks", taskRoutes)
+  // クイズの回答（#75）。taskRoutes と同じ /api/tasks の下
+  .route("/tasks", quizRoutes)
   .route("/ranking", rankingRoutes)
   .route("/timeline", timelineRoutes)
   .route("/me", meRoutes)

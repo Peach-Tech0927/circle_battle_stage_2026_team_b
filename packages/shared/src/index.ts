@@ -1,8 +1,7 @@
-import { z } from "zod";
-
-// zod は、速く検証するために new Function が使えるかを試す。画面の CSP（apps/web/public/_headers）は
-// eval を許していないので、試すたびにブラウザが CSP 違反として報告する。試さずに eval なしで検証させる
-z.config({ jitless: true });
+// z.config({ jitless: true }) は zod.ts で済ませてある。スキーマを作る前に効かせるため、zod はそこから読む
+import { z } from "./zod";
+import { normalizeNewlines, taskText, taskTextProblem } from "./text";
+import { memberQuizSchema, quizInputSchema, quizResultSchema } from "./quiz";
 
 /**
  * 画面に出すアプリ名。変えるときはここだけ直す。
@@ -70,14 +69,11 @@ export const SUBMISSION_METHODS = ["discord", "site", "quiz"] as const;
 export const submissionMethodSchema = z.enum(SUBMISSION_METHODS);
 export type SubmissionMethod = z.infer<typeof submissionMethodSchema>;
 
-/**
- * 作成画面・作成 API で選べる方式。quiz は問題の作成と採点ができてから（#75 の PR 3）足す。
- * DB の CHECK には quiz を先に入れてある（あとから CHECK を変えると tasks の作り直しになるため）
- */
-export const CREATABLE_SUBMISSION_METHODS = ["discord", "site"] as const;
+/** 作成画面・作成 API で選べる方式。quiz を選んだときは、同じ本文で問題（quiz）も送る */
+export const CREATABLE_SUBMISSION_METHODS = ["discord", "site", "quiz"] as const;
 export const creatableSubmissionMethodSchema = z.enum(
   CREATABLE_SUBMISSION_METHODS,
-  "提出のしかたは「Discord で提出」か「サイトで提出」を選んでください",
+  "提出のしかたは「Discord で提出」「サイトで提出」「クイズ」のどれかを選んでください",
 );
 export type CreatableSubmissionMethod = z.infer<typeof creatableSubmissionMethodSchema>;
 
@@ -267,6 +263,13 @@ export type Submission = z.infer<typeof submissionSchema>;
 export const memberTaskDetailSchema = memberTaskSchema.extend({
   adminRelease: adminReleaseSchema.nullable(),
   submission: submissionSchema.nullable(),
+  /** クイズ（#75）。方式が quiz で、本人が参加中のときだけ入る。正解は含めない */
+  quiz: memberQuizSchema.nullable(),
+  /**
+   * 本人が作ったクイズか（#75。作った本人は挑戦できない）。方式が quiz でなければ false。
+   * 誰が作ったかは返さない（作成者を返すと誰が運営か分かるため。真偽値だけなら、本人のことしか分からない）
+   */
+  ownQuiz: z.boolean(),
 });
 export type MemberTaskDetail = z.infer<typeof memberTaskDetailSchema>;
 
@@ -296,106 +299,8 @@ export const TASK_TITLE_MAX = 50;
 /** 説明の上限（文字数）。DB の CHECK（length() between 1 and 3000）と同じ */
 export const TASK_DESCRIPTION_MAX = 3000;
 
-/** 単独サロゲート。u フラグ付きなら、ペアになったサロゲート（絵文字など）には当たらない */
-const LONE_SURROGATE = /[\uD800-\uDFFF]/u;
-
-/**
- * 1 行の項目（タイトル）に使えない文字。C0・DEL・C1 の制御文字（改行・タブも含む）、
- * 双方向制御文字（表示の向きを変えて、ほかの部分を偽って見せられる）、行区切り・段落区切り。
- * \p{Cf} を丸ごと断らないのは、絵文字に使う ZWJ（U+200D）が Cf だから
- */
-const FORBIDDEN_SINGLE_LINE =
-  // oxlint-disable-next-line no-control-regex -- 制御文字を断るのが目的
-  /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029]/u;
-
-/** 複数行の項目（説明）に使えない文字。FORBIDDEN_SINGLE_LINE から改行（\n）とタブ（\t）を除いたもの */
-const FORBIDDEN_MULTI_LINE =
-  // oxlint-disable-next-line no-control-regex -- 制御文字を断るのが目的
-  /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029]/u;
-
-/**
- * 見えない文字だけの値（空も含む）。空白、書式文字（\p{Cf}: ゼロ幅スペース U+200B・ZWJ・BOM など）、
- * 表示しなくてよい文字（\p{Default_Ignorable_Code_Point}: 異体字セレクタ、U+034F、ハングルの空白文字など）、
- * 点字の空白（U+2800）だけでできていれば当たる。
- * trim() は U+200B を取らないので、trim のあとにこれで確かめる
- */
-const INVISIBLE_ONLY = /^[\s\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]*$/u;
-
-/** 見えない文字だけの値（空も含む）か。タイトル・説明の検証と、画面の表示名（displayName）で使う */
-export function isInvisibleOnly(value: string): boolean {
-  return INVISIBLE_ONLY.test(value);
-}
-
-/** 表示名から取り除く文字。タイトルに使えない文字（FORBIDDEN_SINGLE_LINE）と同じ集まりで、全部を置き換えるため g を付ける */
-const PROFILE_NAME_STRIP = new RegExp(FORBIDDEN_SINGLE_LINE.source, "gu");
-/** 単独サロゲート（LONE_SURROGATE）をすべて取り除くため、g を付けたもの。u があるので、ペアになった絵文字には当たらない */
-const LONE_SURROGATES = new RegExp(LONE_SURROGATE.source, "gu");
-
-/**
- * GitHub の表示名（Name 欄）を、保存・表示してよい形に整える。整えた結果がなければ null。
- * 制御文字（改行・タブも含む）と双方向制御文字（隣に並ぶ文の見え方まで入れ替えられる）、
- * 単独サロゲート（D1 に入れると U+FFFD に化ける）を取り除き、前後の空白を取る。
- * 空や見えない文字だけ（isInvisibleOnly）になったら null にする（画面ではユーザー名を出す）。
- * ログインで保存するとき（apps/api/src/auth/routes.ts）と、画面の displayName（整える前に保存された名前のため）で使う
- */
-export function sanitizeProfileName(name: string | null | undefined): string | null {
-  if (typeof name !== "string") return null;
-  const cleaned = name.replace(PROFILE_NAME_STRIP, "").replace(LONE_SURROGATES, "").trim();
-  return isInvisibleOnly(cleaned) ? null : cleaned;
-}
-
-/** 説明の改行を \n にそろえる（Windows の \r\n、古い Mac の \r） */
-const normalizeNewlines = (value: string) => value.replace(/\r\n?/g, "\n");
-
-/**
- * タイトル・説明を、保存するときと同じ形に整えてから数えた文字数（コードポイント数）。
- * 画面の「残り◯文字」に使い、スキーマの上限と同じ数を出す（maxLength や .length は UTF-16 で数えるので使わない）
- */
-export function taskTextLength(value: string): number {
-  return [...normalizeNewlines(value).trim().normalize("NFC")].length;
-}
-
-/**
- * タイトル・説明の値（整えたあと）の問題を 1 つ返す。問題がなければ undefined。
- * 確かめる順番は 単独サロゲート → 改行（タイトルだけ） → 使えない文字 → 見えない文字だけ → 文字数 で、最初に見つかったものだけを返す。
- * invisibleMessage は見えない文字だけのときの文。任意の項目（非承認の理由）では「入力してください」がそぐわないので差し替える
- */
-function taskTextProblem(
-  value: string,
-  label: string,
-  max: number,
-  multiLine: boolean,
-  invisibleMessage = `${label}を入力してください`,
-) {
-  if (LONE_SURROGATE.test(value)) return `${label}に使えない文字が含まれています`;
-  if (!multiLine && /[\r\n]/.test(value)) return `${label}に改行は使えません`;
-  if ((multiLine ? FORBIDDEN_MULTI_LINE : FORBIDDEN_SINGLE_LINE).test(value)) {
-    return `${label}に使えない文字が含まれています`;
-  }
-  if (isInvisibleOnly(value)) return invisibleMessage;
-  // コードポイントで数える（DB の length() と同じ）
-  if ([...value].length > max) return `${label}は${max}文字以内にしてください`;
-  return undefined;
-}
-
-/**
- * タイトル・説明の文字列のスキーマ。（説明だけ）改行をそろえる → 前後の空白を取る → NFC の順に整えてから、taskTextProblem で確かめる。
- * 単独サロゲートは trim・NFC で変わらないので、整えたあとに確かめても結果は同じ。
- * NFC は互換漢字（U+F900 台の「神」U+FA19 など）を標準の字（U+795E）に変えて保存する。
- * 異体字セレクタ付きの字はそのまま残る。人名など字形を変えてはいけない欄に使い回すときは考え直す。
- * 1 項目にエラーが 2 件出ないよう、確かめるのは 1 か所にまとめている
- * （refine の abort で止めると、createTaskSchema の superRefine（成長タスクの定員・締め切り）まで止まるため）
- */
-function taskText(label: string, max: number, multiLine: boolean) {
-  const base = z.string(`${label}を入力してください`);
-  return (multiLine ? base.overwrite(normalizeNewlines) : base)
-    .trim()
-    .normalize("NFC")
-    .superRefine((value, ctx) => {
-      const message = taskTextProblem(value, label, max, multiLine);
-      if (message) ctx.addIssue({ code: "custom", message });
-    });
-}
+// 文字列の決まり（taskText など）は text.ts にある。quiz.ts からも使うため、index.ts の外に分けている
+export { isInvisibleOnly, sanitizeProfileName, taskTextLength } from "./text";
 
 /** 締め切りに指定できる年の下限。上限の 9999 年は、日時の形式（年は 4 桁）で決まる */
 const CLOSES_AT_MIN_YEAR = "2000";
@@ -467,14 +372,25 @@ const taskFieldsSchema = z.strictObject({
 
 /**
  * タスク作成APIで受け取るデータ。種類と提出のしかた（submissionMethod）は作成時にだけ決める。
- * 提出のしかたは省くと discord。成長タスクのほかで discord 以外を送ったら断る（DB の CHECK tasks_submission_method_growth と同じ決まり）
+ * 提出のしかたは省くと discord。成長タスクのほかで discord 以外を送ったら断る（DB の CHECK tasks_submission_method_growth と同じ決まり）。
+ * quiz（クイズの問題、#75）は、提出のしかたがクイズのときは必須、ほかの方式では送れない
  */
 export const createTaskSchema = taskFieldsSchema
   .extend({
     type: creatableTaskTypeSchema,
     submissionMethod: creatableSubmissionMethodSchema.default("discord"),
+    quiz: quizInputSchema.optional(),
   })
   .superRefine((value, ctx) => {
+    if (value.submissionMethod === "quiz" && value.quiz === undefined) {
+      ctx.addIssue({ code: "custom", path: ["quiz"], message: "クイズの問題を入力してください" });
+    } else if (value.submissionMethod !== "quiz" && value.quiz !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["quiz"],
+        message: "問題を送れるのは、提出のしかたがクイズのときだけです",
+      });
+    }
     if (value.type !== "growth") {
       // 選べない値（enum のエラーがすでに出ている）には、同じ項目へエラーを重ねない
       const method: string = value.submissionMethod;
@@ -532,6 +448,15 @@ export const editSubmissionBodySchema = z.strictObject(
   { body: submissionBodySchema },
   "本文は { body } の形で指定してください",
 );
+
+// ---- クイズ（#75） ----
+
+// 問題・回答のスキーマと上限は quiz.ts にある
+export * from "./quiz";
+
+/** POST /api/tasks/:taskId/participation/quiz-answers の応答。採点の結果と、回答したあとの本人の進捗（合格なら completed） */
+export const quizAnswerResponseSchema = quizResultSchema.extend({ progress: myProgressSchema });
+export type QuizAnswerResponse = z.infer<typeof quizAnswerResponseSchema>;
 
 // ---- ポイントの台帳を読む API（ランキング・急上昇・タイムライン・マイページ・ユーザーのページ） ----
 
@@ -783,6 +708,8 @@ export const adminParticipantSchema = z.object({
   grant: adminGrantSchema.nullable(),
   /** サイトで提出した内容（#75）の行があるか。取り下げて参加中に戻った進捗でも、内容が残っていれば true */
   hasSubmission: z.boolean(),
+  /** クイズ（#75）に回答した回数（合格・不合格の両方）。クイズでないタスクでは 0 */
+  quizAttemptCount: z.number().int().nonnegative(),
 });
 
 /**
@@ -914,11 +841,14 @@ export const adminRejectResponseSchema = z.object({
   status: z.literal("released"),
 });
 
-/** POST /api/admin/point-entries/:entryId/reverse の応答 */
+/**
+ * POST /api/admin/point-entries/:entryId/reverse の応答。
+ * status は戻した先。運営が判定するタスクは承認待ち（submitted）、クイズ（#75）は参加中（in_progress。もう一度答えられる）
+ */
 export const adminReverseResponseSchema = z.object({
   ok: z.literal(true),
   progressId: z.string(),
-  status: z.literal("submitted"),
+  status: z.enum(["submitted", "in_progress"]),
   /** 足した取り消しの行（points はマイナス） */
   entry: adminPointEntrySchema,
 });

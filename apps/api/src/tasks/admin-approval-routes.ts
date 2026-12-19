@@ -16,7 +16,7 @@ import { type DrizzleD1Database, drizzle } from "drizzle-orm/d1";
 import { alias } from "drizzle-orm/sqlite-core";
 import { Hono } from "hono";
 import { jsonBodyLimit } from "../body-limit";
-import { pointEntries, progress, submissions, tasks, users } from "../db/schema";
+import { pointEntries, progress, quizAttempts, submissions, tasks, users } from "../db/schema";
 import { displayName, notifyMemberApproved, runAfterResponse } from "../discord/notify";
 import type { AppEnv } from "../env";
 import { optionalJson } from "../json-body";
@@ -26,6 +26,7 @@ import {
   releasableProgress,
   releasedNotification,
   reversedNotification,
+  reversedProgressStatus,
 } from "../notifications/statements";
 import { participantCountSql } from "./member-tasks";
 import { closedReasonsOf } from "./recruitment";
@@ -97,6 +98,38 @@ const notReversed = (db: Db, grant: typeof grants | typeof pointEntries) =>
   );
 
 /**
+ * 「同じ人・同じタスクに、取り消されていない付与がない」（外れて参加し直した別の progress の分も含める）。
+ * 外側の問い合わせの progress の行について見る。運営の承認と、クイズの合格（quiz.ts、#75）の付与で同じ条件を使う
+ */
+export const noActiveTaskGrant = (db: Db) =>
+  notExists(
+    db
+      .select({ one: sql`1` })
+      .from(grants)
+      .innerJoin(grantProgress, eq(grantProgress.id, grants.progressId))
+      .where(
+        and(
+          eq(grantProgress.taskId, progress.taskId),
+          eq(grantProgress.userId, progress.userId),
+          eq(grants.reason, "task"),
+          notReversed(db, grants),
+        ),
+      ),
+  );
+
+/**
+ * タスクの付与の dedupe_key。n は「その progress の付与の行の数 + 1」を SQL の中で数える（外側の問い合わせの progress の行）。
+ * 同時に同じ n になっても、dedupe_key の一意で 1 行しか入らない。運営の承認とクイズの合格で同じ作り方にする
+ */
+export const grantDedupeKey = (db: Db) => {
+  const grantCount = db
+    .select({ n: sql<number>`count(*)` })
+    .from(earlierGrants)
+    .where(and(eq(earlierGrants.progressId, progress.id), eq(earlierGrants.reason, "task")));
+  return sql<string>`'grant:' || ${progress.id} || ':' || ((${grantCount}) + 1)`.as("dedupe_key");
+};
+
+/**
  * 承認の INSERT … SELECT。条件をすべて満たすときだけ、付与の行を 1 行足す。
  * - その progress が承認待ち（submitted）
  * - その progress の本人が操作者ではない
@@ -116,11 +149,6 @@ export function approveStatements(
     submissionRevision,
   }: ActionInput & { entryId: string; submissionRevision?: number },
 ) {
-  const grantCount = db
-    .select({ n: sql<number>`count(*)` })
-    .from(earlierGrants)
-    .where(and(eq(earlierGrants.progressId, progress.id), eq(earlierGrants.reason, "task")));
-
   const insertGrant = db
     .insert(pointEntries)
     .select(
@@ -136,9 +164,7 @@ export function approveStatements(
           encounterId: sql<null>`null`.as("encounter_id"),
           reversesEntryId: sql<null>`null`.as("reverses_entry_id"),
           taskTitle: tasks.title,
-          dedupeKey: sql<string>`'grant:' || ${progress.id} || ':' || ((${grantCount}) + 1)`.as(
-            "dedupe_key",
-          ),
+          dedupeKey: grantDedupeKey(db),
           createdBy: sql<string>`${adminId}`.as("created_by"),
           createdAt: sql<string>`${now}`.as("created_at"),
         })
@@ -150,20 +176,7 @@ export function approveStatements(
             eq(progress.status, "submitted"),
             ne(progress.userId, adminId),
             submissionRevisionMatches(db, submissionRevision),
-            notExists(
-              db
-                .select({ one: sql`1` })
-                .from(grants)
-                .innerJoin(grantProgress, eq(grantProgress.id, grants.progressId))
-                .where(
-                  and(
-                    eq(grantProgress.taskId, progress.taskId),
-                    eq(grantProgress.userId, progress.userId),
-                    eq(grants.reason, "task"),
-                    notReversed(db, grants),
-                  ),
-                ),
-            ),
+            noActiveTaskGrant(db),
           ),
         ),
     )
@@ -252,10 +265,11 @@ export function reverseStatements(
       progressId: pointEntries.progressId,
     });
 
-  // この batch で足した取り消しの行があるときだけ、その行の進捗を承認待ちに戻す
-  const backToSubmitted = db
+  // この batch で足した取り消しの行があるときだけ、その行の進捗を戻す。
+  // 戻し先は方式で決める（クイズは参加中、ほかは承認待ち。#75）。応答はこの UPDATE が返した状態で決める
+  const revert = db
     .update(progress)
-    .set({ status: "submitted", updatedAt: now })
+    .set({ status: reversedProgressStatus, updatedAt: now })
     .where(
       and(
         eq(progress.status, "completed"),
@@ -268,9 +282,9 @@ export function reverseStatements(
         ),
       ),
     )
-    .returning({ id: progress.id });
+    .returning({ id: progress.id, status: progress.status });
 
-  return { insertReversal, backToSubmitted };
+  return { insertReversal, revert };
 }
 
 type ActionInput = { progressId: string; adminId: string; now: string };
@@ -401,6 +415,11 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
             sql<number>`exists (select 1 from ${submissions} where ${submissions.progressId} = ${progress.id})`
               .mapWith(Number)
               .as("has_submission"),
+          // クイズ（#75）に回答した回数。クイズでないタスクでは 0
+          quizAttemptCount:
+            sql<number>`(select count(*) from ${quizAttempts} where ${quizAttempts.progressId} = ${progress.id})`
+              .mapWith(Number)
+              .as("quiz_attempt_count"),
         })
         .from(progress)
         .innerJoin(users, eq(users.id, progress.userId))
@@ -437,9 +456,10 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
       },
       truncated,
       participants: items.map(
-        ({ grantId, grantPoints, grantCreatedAt, hasSubmission, ...row }) => ({
+        ({ grantId, grantPoints, grantCreatedAt, hasSubmission, quizAttemptCount, ...row }) => ({
           ...row,
           hasSubmission: Number(hasSubmission) === 1,
+          quizAttemptCount: Number(quizAttemptCount),
           grant:
             grantId !== null && grantPoints !== null && grantCreatedAt !== null
               ? { entryId: grantId, points: grantPoints, createdAt: grantCreatedAt }
@@ -702,7 +722,7 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
     },
   )
 
-  // 承認の取り消し。取り消す付与の行の ID を指定し、符号を反転した行を足して、進捗を承認待ちに戻す
+  // 承認の取り消し。取り消す付与の行の ID を指定し、符号を反転した行を足して、進捗を承認待ち（クイズは参加中。#75）に戻す
   .post("/point-entries/:entryId/reverse", async (c) => {
     const admin = c.var.user;
     if (!admin) return c.json({ ok: false, error: "unauthorized" }, 401);
@@ -710,7 +730,7 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
     const db = drizzle(c.env.DB);
     const reversalId = crypto.randomUUID();
     const now = new Date().toISOString();
-    const { insertReversal, backToSubmitted } = reverseStatements(db, {
+    const { insertReversal, revert } = reverseStatements(db, {
       entryId,
       reversalId,
       adminId: admin.id,
@@ -720,8 +740,8 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
     try {
       const [inserted, reverted, , [state]] = await db.batch([
         insertReversal,
-        backToSubmitted,
-        // 本人あての通知（#61）。今回の取り消しの行が入って承認待ちに戻ったときだけ 1 行入る
+        revert,
+        // 本人あての通知（#61）。今回の取り消しの行が入って進捗が戻ったときだけ 1 行入る
         reversedNotification(db, {
           notificationId: crypto.randomUUID(),
           reversalId,
@@ -754,13 +774,14 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
         ),
       ]);
       const [entry] = inserted;
-      if (entry?.progressId && reverted.length > 0) {
+      const [revertedRow] = reverted;
+      if (entry?.progressId && revertedRow) {
         const { progressId, ...rest } = entry;
         return c.json(
           adminReverseResponseSchema.parse({
             ok: true,
             progressId,
-            status: "submitted",
+            status: revertedRow.status,
             entry: rest,
           }),
           200,

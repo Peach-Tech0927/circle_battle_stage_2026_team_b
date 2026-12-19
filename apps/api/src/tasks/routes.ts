@@ -20,6 +20,7 @@ import { limitList } from "../list-limit";
 import { displayName, notifyAdminReviewRequested, runAfterResponse } from "../discord/notify";
 import { adminReleaseSince, selectAdminRelease } from "./admin-release";
 import { memberTasksQuery, selectMemberTasks, toMemberTasks } from "./member-tasks";
+import { memberQuizFields, selectMemberQuiz } from "./quiz";
 import {
   deleteSubmissionOnLeave,
   editSubmission,
@@ -34,10 +35,11 @@ import { claimReviewNotification } from "./review-notify";
  * 操作に失敗したときの応答。タスクがなければ 404、状態が合わなければ 409。
  * リクエストの途中で本人が無効にされていたら、ログインしていないのと同じ 401（requireUser と同じ形）
  */
-function participationError(c: Context<AppEnv>, result: ParticipationError) {
+export function participationError(c: Context<AppEnv>, result: ParticipationError) {
   const { error, ...detail } = result;
   if (error === "unauthorized") return c.json({ ok: false as const, error }, 401);
   if (error === "not_found") return c.json({ ok: false as const, error }, 404);
+  if (error === "own_quiz") return c.json({ ok: false as const, error }, 403);
   return c.json({ ok: false as const, error, ...detail }, 409);
 }
 
@@ -103,7 +105,7 @@ export const taskRoutes = new Hono<AppEnv>()
     const now = new Date().toISOString();
     const db = drizzle(c.env.DB);
     // 同じ batch（1 つのトランザクション）で読み、あいだに非承認や参加し直しが入って、食い違った組を返さないようにする
-    const [taskRows, [adminRelease], [submission]] = await db.batch([
+    const [taskRows, [adminRelease], [submission], [quizRow]] = await db.batch([
       memberTasksQuery(db, userId, taskId),
       selectAdminRelease(db, userId, taskId, adminReleaseSince(now)),
       // 本人の外れていない進捗の提出物。外れていない進捗は 1 タスクに多くても 1 行なので、提出物も多くても 1 行
@@ -124,6 +126,8 @@ export const taskRoutes = new Hono<AppEnv>()
           ),
         )
         .limit(1),
+      // クイズ（#75）。問題は本人が参加中のときだけ配り、作成者は「本人が作ったか」の真偽値だけにする（memberQuizFields）
+      selectMemberQuiz(db, userId, taskId),
     ]);
     const [task] = toMemberTasks(taskRows, now);
 
@@ -135,6 +139,7 @@ export const taskRoutes = new Hono<AppEnv>()
       ...task,
       adminRelease: adminRelease ?? null,
       submission: submission ?? null,
+      ...memberQuizFields(task, quizRow),
     });
     return c.json(response, 200);
   })
@@ -187,6 +192,10 @@ export const taskRoutes = new Hono<AppEnv>()
         .where(eq(tasks.id, taskId))
         .limit(1);
       if (!task) return c.json({ ok: false as const, error: "not_found" as const }, 404);
+      // クイズ（#75）は、答えるとサーバーが判定するので、判定の依頼はできない
+      if (task.submissionMethod === "quiz") {
+        return c.json({ ok: false as const, error: "invalid_method" as const }, 409);
+      }
 
       const site = task.submissionMethod === "site";
       if (site !== (body !== undefined)) {

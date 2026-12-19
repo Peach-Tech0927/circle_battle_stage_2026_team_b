@@ -117,8 +117,9 @@ describe("タスクの作成と応答の submissionMethod", () => {
 
   test.each([
     ["貢献タスクでサイトで提出", { type: "contribution", submissionMethod: "site" }],
-    ["まだ作れないクイズ", { submissionMethod: "quiz" }],
-  ])("%s は 400", async (_, overrides) => {
+    // クイズ（#75 の PR 3）は問題が要る。問題なしは quiz の項目のエラー
+    ["問題のないクイズ", { submissionMethod: "quiz" }, "quiz"],
+  ])("%s は 400", async (_, overrides, path = "submissionMethod") => {
     const { cookie } = await loginAsAdmin();
     const res = await sendJson(
       "POST",
@@ -129,7 +130,7 @@ describe("タスクの作成と応答の submissionMethod", () => {
     expect(res.status).toBe(400);
     const body = (await res.json()) as { error: string; issues: { path: string[] }[] };
     expect(body.error).toBe("invalid_input");
-    expect(body.issues.map((issue) => issue.path)).toEqual([["submissionMethod"]]);
+    expect(body.issues.map((issue) => issue.path)).toEqual([[path]]);
   });
 
   test("編集では変えられない（知らない項目として 400）", async () => {

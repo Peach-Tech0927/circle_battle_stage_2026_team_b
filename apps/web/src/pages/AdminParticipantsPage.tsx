@@ -119,6 +119,7 @@ function Participants({ taskId }: { taskId: string }) {
                     taskTitle={data.task.title}
                     rewardPoints={data.task.rewardPoints}
                     site={data.task.submissionMethod === "site"}
+                    quiz={data.task.submissionMethod === "quiz"}
                     mine={participant.user.id === me.id}
                     actions={actions}
                   />
@@ -142,6 +143,7 @@ function ParticipantRow({
   taskTitle,
   rewardPoints,
   site,
+  quiz,
   mine,
   actions,
 }: {
@@ -150,6 +152,8 @@ function ParticipantRow({
   rewardPoints: number;
   /** サイトで提出するタスクか。承認待ちの承認は、内容を読める提出物の詳細の画面で行う */
   site: boolean;
+  /** クイズのタスクか（#75）。回答した回数を出し、承認の取り消しでは参加中に戻ることを伝える */
+  quiz: boolean;
   mine: boolean;
   actions: RowActions;
 }) {
@@ -163,6 +167,12 @@ function ParticipantRow({
         <dd>{statusLabels[participant.status]}</dd>
         <dt className="font-bold text-ink-muted">参加した日時</dt>
         <dd>{formatDateTime(participant.joinedAt)}</dd>
+        {quiz && (
+          <>
+            <dt className="font-bold text-ink-muted">回答</dt>
+            <dd>{participant.quizAttemptCount} 回</dd>
+          </>
+        )}
         {grant && (
           <>
             <dt className="font-bold text-ink-muted">付けたポイント</dt>
@@ -226,7 +236,7 @@ function ParticipantRow({
               <ActionButton
                 variant="text"
                 actions={actions}
-                target={{ kind: "reverse", id: grant.entryId, label, points: grant.points }}
+                target={{ kind: "reverse", id: grant.entryId, label, points: grant.points, quiz }}
               >
                 承認を取り消す
               </ActionButton>

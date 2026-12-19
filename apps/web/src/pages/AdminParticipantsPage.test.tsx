@@ -38,6 +38,7 @@ const participant = (
       ? { entryId: `entry-${id}`, points: 25, createdAt: "2026-12-03T00:00:00.000Z" }
       : null,
   hasSubmission: false,
+  quizAttemptCount: 0,
 });
 
 let server: AdminParticipantsResponse | null;
@@ -345,4 +346,56 @@ test("サイトで提出するタスクは、承認待ち・完了で提出物�
   // 承認は内容を読める詳細の画面で行う。非承認と、完了の取り消しはここからもできる
   expect(buttonNames("梅 次郎")).toEqual(["非承認にする"]);
   expect(buttonNames("桜 三郎")).toEqual(["承認を取り消す"]);
+});
+
+test("クイズ（#75）のタスクでは回答の回数を出し、承認の取り消しは参加中に戻すことを伝える", async () => {
+  server!.task = { ...server!.task, type: "growth", submissionMethod: "quiz" };
+  server!.participants = [
+    { ...participant("p1", "桃 花子", "in_progress"), quizAttemptCount: 2 },
+    { ...participant("p3", "桜 三郎", "completed"), quizAttemptCount: 1 },
+  ];
+  handler = (path, method) => {
+    if (method === "POST" && path === "/api/admin/point-entries/entry-p3/reverse") {
+      server!.participants[1] = {
+        ...participant("p3", "桜 三郎", "in_progress"),
+        quizAttemptCount: 1,
+      };
+      return Response.json({
+        ok: true,
+        progressId: "p3",
+        status: "in_progress",
+        entry: {
+          id: "r1",
+          userId: "user-p3",
+          points: -25,
+          taskTitle: "紹介文を書く",
+          createdAt: "2026-12-12T00:00:00.000Z",
+        },
+      });
+    }
+    return defaultHandler(path, method);
+  };
+  renderPage();
+  await screen.findByRole("heading", { name: "参加者: 紹介文を書く" });
+  expect(rowOf("桃 花子").textContent).toContain("回答2 回");
+  expect(rowOf("桜 三郎").textContent).toContain("回答1 回");
+
+  await userEvent.click(
+    within(rowOf("桜 三郎")).getByRole("button", {
+      name: "承認を取り消す（桜 三郎 さんの「紹介文を書く」）",
+    }),
+  );
+  expect(rowOf("桜 三郎").textContent).toContain("参加中に戻します");
+  await userEvent.click(
+    within(rowOf("桜 三郎")).getByRole("button", { name: "取り消しを確定する" }),
+  );
+  expect(describedText(await findResult("承認を取り消しました"))).toBe(
+    "桜 三郎 さんの「紹介文を書く」の承認を取り消し、参加中に戻しました。",
+  );
+});
+
+test("クイズでないタスクでは、回答の回数を出さない", async () => {
+  renderPage();
+  await screen.findByRole("heading", { name: "参加者: 紹介文を書く" });
+  expect(rowOf("桃 花子").textContent).not.toContain("回答");
 });
