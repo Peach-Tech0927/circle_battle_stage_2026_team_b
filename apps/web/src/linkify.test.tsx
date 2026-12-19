@@ -57,3 +57,15 @@ test("改行はそのまま残す", () => {
   const { container } = renderText("1 行目\nhttps://example.com\n3 行目");
   expect(container.textContent).toBe("1 行目\nhttps://example.com（新しいタブで開きます）\n3 行目");
 });
+
+test.each([
+  ["https://en.wikipedia.org/wiki/Foo_(bar)", "https://en.wikipedia.org/wiki/Foo_(bar)"],
+  ["(https://en.wikipedia.org/wiki/Foo_(bar))", "https://en.wikipedia.org/wiki/Foo_(bar)"],
+  ["https://example.com/foo_(bar).", "https://example.com/foo_(bar)"],
+  ["[https://example.com/a[1]]", "https://example.com/a[1]"],
+  ["https://example.com/x)", "https://example.com/x"],
+  ['https://example.com/x"', "https://example.com/x"],
+])("かっこは対応を数え、余分な閉じかっこだけを削る: %s", (text, href) => {
+  renderText(text);
+  expect(screen.getByRole("link").getAttribute("href")).toBe(href);
+});
