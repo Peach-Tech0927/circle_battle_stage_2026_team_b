@@ -5,7 +5,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { users, type UserRow } from "../db/schema";
 import type { AppEnv } from "../env";
 import { pkceChallenge, randomToken, safeEqual } from "./crypto";
-import { endSession, isSecure, startSession } from "./session";
+import { endAllSessions, endSession, isSecure, requireUser, startSession } from "./session";
 
 // GitHub でのログイン（OAuth + PKCE）。流れ:
 //   1. GET /api/auth/login    … state と PKCE の verifier を Cookie に入れ、GitHub の同意画面へ送る。
@@ -230,6 +230,14 @@ export const authRoutes = new Hono<AppEnv>()
   })
   .post("/logout", async (c) => {
     await endSession(c);
+    return c.json({ ok: true as const });
+  })
+  // すべての端末からログアウトする。本人のセッションを（この端末のものも含めて）すべて消す
+  .post("/logout-all", requireUser, async (c) => {
+    // requireUser を通っているので必ずログイン済み。型の上で null を外すために確かめる
+    const user = c.var.user;
+    if (!user) return c.json({ ok: false as const, error: "unauthorized" }, 401);
+    await endAllSessions(c, user.id);
     return c.json({ ok: true as const });
   })
   // 自分の情報。未ログイン（無効にされた人も含む）なら user は null

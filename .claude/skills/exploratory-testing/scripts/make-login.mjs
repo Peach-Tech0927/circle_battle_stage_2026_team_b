@@ -29,8 +29,9 @@ const token = randomBytes(32).toString("base64url");
 const sessionId = createHash("sha256").update(token).digest("hex");
 const githubId = Number(githubIdArg);
 const now = new Date().toISOString();
-// セッションの期限は UNIX 秒。テストの途中で切れないよう 1 日先にする
-const expiresAt = Math.floor(Date.now() / 1000) + 60 * 60 * 24;
+// セッションの期限は UNIX 秒。本物のログインと同じく 14 日先にする（apps/api/src/auth/session.ts の SESSION_IDLE_SECONDS）。
+// 作ってから 1 日たつまでは、使っても延長されない（延長の Set-Cookie が出ない）
+const expiresAt = Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 14;
 const isAdmin = role === "admin" ? 1 : 0;
 
 console.log(`-- Cookie: session=${token}`);

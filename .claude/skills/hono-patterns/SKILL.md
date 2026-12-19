@@ -160,7 +160,7 @@ Discord への通知（`apps/api/src/discord/notify.ts`）が見本。外部に�
 
 ここには API を書くときの基本だけを置く。権限・セッション・外部 fetch・表示などの観点の一覧と実際にあった落とし穴は **security-checks** スキルにある。新しいルートや書き込みを足したら、そちらでも確かめる。
 
-- Cookie は `httpOnly: true`、`secure: isSecure(c)`、`sameSite: "Lax"`、`path` を必ず付ける（`session.ts` の `startSession`）。消すときは付けたときと同じ `path` と `secure` で `deleteCookie` する。
+- Cookie は `httpOnly: true`、`secure: isSecure(c)`、`sameSite: "Lax"`、`path` を必ず付ける（`session.ts` の `sessionCookieOptions`。セッションの Cookie は `setSessionCookie` / `clearSessionCookie` だけで発行・削除する）。消すときは付けたときと同じ `path` と `secure` で `deleteCookie` する。
 - セッションの Cookie には生の値、DB にはそのハッシュ（`sha256Hex`）を入れる。比べるときは `safeEqual` を使う（`auth/crypto.ts`）。
 - ほかの人について返すときは、決めた項目だけを返す。`publicUserColumns`（承認のルート、`points/queries.ts`）と `publicUserSchema` を使い、`users` の行をそのまま返さない。`isAdmin` や作成者・承認者など「誰が運営か」が分かる情報を、メンバー向けの応答に混ぜていないか確かめる。
 - ログインなしで DB に書き込めるルートを作らない。確認用のルートを足したら、公開する前に消す計画を立てる（雛形の `/api/health` は誰でも DB に書き込めたので消した）。
