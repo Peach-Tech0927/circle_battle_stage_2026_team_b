@@ -34,6 +34,7 @@ const participant = (
   user: { id: userId, githubUsername: `gh-${id}`, name, avatarUrl: null },
   joinedAt: "2026-12-01T00:00:00.000Z",
   updatedAt: "2026-12-02T00:00:00.000Z",
+  lastReturn: null,
   grant:
     status === "completed"
       ? { entryId: `entry-${id}`, points: 25, createdAt: "2026-12-03T00:00:00.000Z" }
@@ -60,6 +61,7 @@ beforeEach(() => {
     task: {
       id: TASK_ID,
       title: "紹介文を書く",
+      description: "200 文字で書く。\n写真を 1 枚付ける。",
       type: "contribution",
       rewardPoints: 25,
       status: "open",
@@ -72,6 +74,8 @@ beforeEach(() => {
       participant("p4", "運営 太郎", "completed", me.id),
     ],
     truncated: false,
+    released: [],
+    releasedTruncated: false,
   };
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
@@ -444,4 +448,71 @@ test("ポイントの記録があって削除できなければ、理由と代�
   expect(describedText(result)).toContain(
     "ポイントの記録があるため削除できません。代わりに、募集を終了してください。",
   );
+});
+
+test("承認を決めるための情報として、タスクの説明・GitHub のユーザー名・最後の差し戻しを出す", async () => {
+  server!.participants[1]!.lastReturn = {
+    returnedAt: "2026-12-04T03:00:00.000Z",
+    note: "写真を\n足してください",
+  };
+  renderPage();
+  await screen.findByText("梅 次郎");
+  const valueOf = (root: HTMLElement, label: string) =>
+    within(root).getByText(label, { selector: "dt" }).nextElementSibling?.textContent;
+
+  expect(screen.getByText("説明", { selector: "dt" }).nextElementSibling?.textContent).toBe(
+    "200 文字で書く。\n写真を 1 枚付ける。",
+  );
+  expect(valueOf(rowOf("梅 次郎"), "GitHub")).toBe("gh-p2");
+  expect(valueOf(rowOf("梅 次郎"), "最後の差し戻し")).toBe(
+    "2026年12月4日 12:00写真を\n足してください",
+  );
+  expect(within(rowOf("桃 花子")).queryByText("最後の差し戻し")).toBeNull();
+});
+
+test("外れた記録に、外れ方・日時・伝えた理由を出す。辞退には理由の欄を出さず、操作のボタンもない", async () => {
+  const released = (
+    id: string,
+    name: string,
+    releasedReason: "member" | "admin",
+    note: string | null,
+  ) => ({
+    progressId: id,
+    user: { id: `user-${id}`, githubUsername: `gh-${id}`, name, avatarUrl: null },
+    releasedReason,
+    joinedAt: "2026-12-01T00:00:00.000Z",
+    releasedAt: "2026-12-05T00:00:00.000Z",
+    note,
+  });
+  server!.released = [
+    released("r1", "外 一郎", "admin", "連絡がつかないため"),
+    released("r2", "外 二郎", "admin", null),
+    released("r3", "外 三郎", "member", null),
+  ];
+  server!.releasedTruncated = true;
+  renderPage();
+
+  expect(await screen.findByRole("heading", { name: "外れた記録（3 件）" })).toBeTruthy();
+  const pairs = (name: string) =>
+    within(rowOf(name))
+      .getAllByRole("term")
+      .map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]);
+  expect(pairs("外 一郎")).toEqual([
+    ["GitHub", "gh-r1"],
+    ["外れ方", "運営が外した"],
+    ["参加した日時", "2026年12月1日 09:00"],
+    ["外れた日時", "2026年12月5日 09:00"],
+    ["伝えた理由", "連絡がつかないため"],
+  ]);
+  expect(pairs("外 二郎").at(-1)).toEqual(["伝えた理由", "なし"]);
+  expect(pairs("外 三郎").map(([label]) => label)).not.toContain("伝えた理由");
+  expect(pairs("外 三郎")).toContainEqual(["外れ方", "本人が辞退"]);
+  expect(buttonNames("外 一郎")).toEqual([]);
+  expect(screen.getByText("新しい 200 件までを表示しています。")).toBeTruthy();
+});
+
+test("外れた人がいなければ、そう伝える", async () => {
+  renderPage();
+  expect(await screen.findByRole("heading", { name: "外れた記録（0 件）" })).toBeTruthy();
+  expect(screen.getByText("外れた人はいません。")).toBeTruthy();
 });

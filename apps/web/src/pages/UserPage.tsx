@@ -6,7 +6,7 @@ import {
   userProfileResponseSchema,
 } from "@app/shared";
 import { useCallback } from "react";
-import { useParams } from "react-router";
+import { useLocation, useParams } from "react-router";
 import { client, responseError } from "../api";
 import { useMe } from "../auth";
 import { Avatar } from "../components/Avatar";
@@ -32,7 +32,29 @@ export function UserPage() {
   // ID の形でなければ、そのユーザーはいない。API のパスを差し替えられないよう、呼ばずに「見つかりません」を出す
   if (!isId(userId)) return <UserNotFound />;
   // 別のユーザーのページへ移ったら、読み込みも「もっと見る」の状態も最初からやり直す
-  return <UserPageContent key={userId} userId={userId} />;
+  return (
+    <>
+      <BackToAdmin />
+      <UserPageContent key={userId} userId={userId} />
+    </>
+  );
+}
+
+/** 運営の画面で名前を押して来たときだけ、元の画面へ戻るリンクを出す（このページはメンバー画面なので、ナビでは戻れない） */
+function BackToAdmin() {
+  const me = useMe();
+  const state: unknown = useLocation().state;
+  const from =
+    state && typeof state === "object" && "adminFrom" in state ? state.adminFrom : undefined;
+  if (!me.isAdmin || typeof from !== "string" || !from.startsWith("/admin/")) return null;
+  return (
+    <div>
+      <ButtonLink to={from} variant="text" size="sm" className="-ml-3">
+        <span aria-hidden="true">←</span>
+        運営の画面へ戻る
+      </ButtonLink>
+    </div>
+  );
 }
 
 function UserNotFound() {

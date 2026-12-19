@@ -19,7 +19,7 @@ import { freezeTime, insertTask } from "./points-helpers";
 
 // 非承認・「参加から外す」で、外された本人に理由と取り消されたことを伝える（#65）。
 // 理由は reject の本文で受け取り、状態と同じ条件付き UPDATE で progress.released_note に書く。
-// 見られるのは外された本人だけで、タスクの詳細の adminRelease とマイページの adminReleasedTasks（理由なし）で返す
+// メンバーの中で見られるのは外された本人だけで、タスクの詳細の adminRelease とマイページの adminReleasedTasks（理由なし）で返す
 
 const db = drizzle(env.DB);
 const HOUR = 60 * 60 * 1000;
@@ -309,7 +309,7 @@ describe("外された本人への知らせ（タスクの詳細の adminRelease
     expect((await detailOf(task.id, member.cookie)).adminRelease?.note).toBeNull();
   });
 
-  test("理由は、ほかのメンバー・運営の API・タスクの一覧・/api/users/:userId に出ない", async () => {
+  test("理由は、ほかのメンバー・タスクの一覧・/api/users/:userId に出ない。運営には参加者の一覧でだけ出る", async () => {
     const SECRET = "ほかの人には見せない理由";
     const { admin, member, task, progressRow } = await setUp("submitted");
     expect((await rejectWith(progressRow.id, { reason: SECRET }, admin.cookie)).status).toBe(200);
@@ -325,7 +325,6 @@ describe("外された本人への知らせ（タスクの詳細の adminRelease
       [`/api/users/${member.user.id}`, other.cookie],
       [`/api/users/${member.user.id}`, member.cookie],
       ["/api/me/summary", member.cookie],
-      [`/api/admin/tasks/${task.id}/participants`, admin.cookie],
       ["/api/admin/submissions", admin.cookie],
       ["/api/admin/recent-grants", admin.cookie],
       ["/api/admin/members", admin.cookie],
@@ -336,6 +335,10 @@ describe("外された本人への知らせ（タスクの詳細の adminRelease
       const text = await res.text();
       expect(text, path).not.toContain(SECRET);
     }
+    // 運営は、参加者の一覧の「外れた記録」で見られる（#78）。メンバーはこの API を呼べない
+    const participantsPath = `/api/admin/tasks/${task.id}/participants`;
+    expect(await (await send("GET", participantsPath, admin.cookie)).text()).toContain(SECRET);
+    expect((await send("GET", participantsPath, other.cookie)).status).toBe(403);
     // 一覧の項目には adminRelease がない
     const list = (await (await send("GET", "/api/tasks", member.cookie)).json()) as {
       items: Record<string, unknown>[];

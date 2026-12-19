@@ -2,11 +2,7 @@ import { UNREAD_COUNT_CAP } from "@app/shared";
 import { Link, useMatch } from "react-router";
 import { useUnreadCount } from "../unreadCount";
 import { focusRing } from "./Button";
-
-/** 数字の印に出す文字。10 件以上は「9+」 */
-function badgeText(count: number): string {
-  return count >= 10 ? "9+" : String(count);
-}
+import { CountBadge } from "./CountBadge";
 
 /** リンクの名前。数字の印は読み上げないので、件数はここで伝える */
 function bellLabel(count: number): string {
@@ -47,14 +43,7 @@ export function NotificationBell() {
         <path d="M6 9a6 6 0 0 1 12 0c0 6.5 2.5 8 2.5 8h-17S6 15.5 6 9" />
         <path d="M10 20.5a2.2 2.2 0 0 0 4 0" />
       </svg>
-      {count > 0 && (
-        <span
-          aria-hidden="true"
-          className="absolute top-0.5 right-0 min-w-5 rounded-full bg-pink-300 px-1 text-center font-num text-xs leading-5 font-bold text-pink-900 ring-2 ring-cream"
-        >
-          {badgeText(count)}
-        </span>
-      )}
+      <CountBadge count={count} className="top-0.5 right-0 ring-cream" />
     </Link>
   );
 }

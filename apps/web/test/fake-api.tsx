@@ -18,6 +18,9 @@ import { AuthProvider } from "../src/auth";
 /** お知らせの未読の件数の API。ページを移るたびにベルが読む */
 export const UNREAD_COUNT_KEY = "GET /api/notifications/unread-count";
 
+/** 承認待ちの件数の API。運営の画面では、ナビがページを移るたびに読む */
+export const PENDING_COUNT_KEY = "GET /api/admin/submissions/count";
+
 export type Handler = (url: URL) => Response | Promise<Response>;
 
 /** ログイン中の本人として使うユーザー */
@@ -47,6 +50,8 @@ export function mockApi(routes: Record<string, Handler>) {
     if (!handler && key === "GET /api/auth/me") return Response.json({ user: me });
     // お知らせの未読の件数も、ログイン中はヘッダーのベルがどのページでも読むので、用意がなければ 0 件として答える
     if (!handler && key === UNREAD_COUNT_KEY) return Response.json({ count: 0 });
+    // 運営の画面では、ナビが承認待ちの件数を読むので、用意がなければ 0 件として答える
+    if (!handler && key === PENDING_COUNT_KEY) return Response.json({ count: 0 });
     // ホームは開いているあいだお祝いを聞くので、用意がなければ「お祝いはない」と答える（お祝いは EncounterCelebration.test.tsx で確かめる）
     if (!handler && key === "GET /api/me/encounter-grants") {
       return Response.json({ items: [], hasMore: false });

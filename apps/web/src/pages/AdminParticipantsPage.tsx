@@ -1,6 +1,7 @@
 import {
   type AdminParticipant,
   type AdminParticipantsResponse,
+  type AdminReleasedParticipant,
   LIST_LIMIT,
   TASK_TYPE_LABELS,
   adminParticipantsResponseSchema,
@@ -108,6 +109,8 @@ function Participants({ taskId }: { taskId: string }) {
               <dd>
                 <Badge tone={recruitmentTone(data.task)}>{recruitmentLabel(data.task)}</Badge>
               </dd>
+              <dt className="font-bold text-ink-muted">説明</dt>
+              <dd className="break-all whitespace-pre-wrap">{data.task.description}</dd>
             </dl>
             <TaskActions task={data.task} actions={actions} />
           </Card>
@@ -133,6 +136,24 @@ function Participants({ taskId }: { taskId: string }) {
               <p className="text-sm text-ink-muted">
                 参加順に {LIST_LIMIT} 人までを表示しています。
               </p>
+            )}
+          </Card>
+
+          <Card title={`外れた記録（${data.released.length} 件）`}>
+            <p className="text-sm text-ink-muted">
+              辞退した人と、運営が外した人の記録です。運営が外したものには、非承認・参加から外す・メンバーの無効化があります。
+            </p>
+            {data.released.length === 0 ? (
+              <p className="text-ink-muted">外れた人はいません。</p>
+            ) : (
+              <ul className="flex w-full flex-col gap-3">
+                {data.released.map((item) => (
+                  <ReleasedRow key={item.progressId} item={item} />
+                ))}
+              </ul>
+            )}
+            {data.releasedTruncated && (
+              <p className="text-sm text-ink-muted">新しい {LIST_LIMIT} 件までを表示しています。</p>
             )}
           </Card>
         </>
@@ -200,6 +221,31 @@ function TaskActions({
   );
 }
 
+/** 外れた参加 1 件（#78）。理由は、運営が外したときに書けるものなので、辞退では欄ごと出さない */
+function ReleasedRow({ item }: { item: AdminReleasedParticipant }) {
+  return (
+    <li className="flex flex-col gap-3 rounded-2xl bg-sand-50 p-4">
+      <UserLink user={item.user} />
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
+        <dt className="font-bold text-ink-muted">GitHub</dt>
+        <dd className="break-all">{item.user.githubUsername}</dd>
+        <dt className="font-bold text-ink-muted">外れ方</dt>
+        <dd>{item.releasedReason === "member" ? "本人が辞退" : "運営が外した"}</dd>
+        <dt className="font-bold text-ink-muted">参加した日時</dt>
+        <dd>{formatDateTime(item.joinedAt)}</dd>
+        <dt className="font-bold text-ink-muted">外れた日時</dt>
+        <dd>{formatDateTime(item.releasedAt)}</dd>
+        {item.releasedReason === "admin" && (
+          <>
+            <dt className="font-bold text-ink-muted">伝えた理由</dt>
+            <dd className="break-all whitespace-pre-wrap">{item.note ?? "なし"}</dd>
+          </>
+        )}
+      </dl>
+    </li>
+  );
+}
+
 function ParticipantRow({
   participant,
   taskTitle,
@@ -214,15 +260,26 @@ function ParticipantRow({
   actions: RowActions;
 }) {
   const label = `${displayName(participant.user)} さんの「${taskTitle}」`;
-  const { grant } = participant;
+  const { grant, lastReturn } = participant;
   return (
     <li className="flex flex-col gap-3 rounded-2xl bg-sand-50 p-4">
       <UserLink user={participant.user} />
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
+        <dt className="font-bold text-ink-muted">GitHub</dt>
+        <dd className="break-all">{participant.user.githubUsername}</dd>
         <dt className="font-bold text-ink-muted">状態</dt>
         <dd>{statusLabels[participant.status]}</dd>
         <dt className="font-bold text-ink-muted">参加した日時</dt>
         <dd>{formatDateTime(participant.joinedAt)}</dd>
+        {lastReturn && (
+          <>
+            <dt className="font-bold text-ink-muted">最後の差し戻し</dt>
+            <dd>
+              {formatDateTime(lastReturn.returnedAt)}
+              <span className="block break-all whitespace-pre-wrap">{lastReturn.note}</span>
+            </dd>
+          </>
+        )}
         {grant && (
           <>
             <dt className="font-bold text-ink-muted">付けたポイント</dt>

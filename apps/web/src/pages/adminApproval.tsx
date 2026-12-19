@@ -15,6 +15,7 @@ import { ConfirmAction } from "../components/ConfirmAction";
 import { borderFor, inputClass } from "../components/formStyles";
 import { RemainingCount } from "../components/RemainingCount";
 import { formatPoints, formatSignedPoints } from "../format";
+import { usePendingSubmissions } from "../pendingSubmissions";
 
 // 運営画面（承認画面 AdminSubmissionsPage、参加者の画面 AdminParticipantsPage、メンバーの画面 AdminMembersPage、
 // デバイスの画面 AdminDevicesPage、出会いの画面 AdminEncountersPage）で共通の道具。
@@ -370,6 +371,8 @@ type Confirming = { target: ActionTarget; opener: HTMLElement | null };
 export function useAdminAction(
   onDone: (target: ActionTarget, ok: boolean, body?: unknown) => void | Promise<void>,
 ) {
+  // 承認待ちの件数は同じページのままでは取り直されないので、操作のあとに取り直す（ナビの数字を古いままにしない）
+  const { refresh: refreshPendingSubmissions } = usePendingSubmissions();
   const [busy, setBusy] = useState(false);
   /** 応答を待っている操作。結果が出たら null（読み直しを待つあいだは、busy だけが残る） */
   const [sending, setSending] = useState<ActionTarget | null>(null);
@@ -411,6 +414,7 @@ export function useAdminAction(
             : target.count;
         const done = { ...target, points, count };
         finish({ kind: "success", title: successTitle(done), message: successMessage(done) });
+        refreshPendingSubmissions();
         await onDone(target, true, body);
         return;
       }
@@ -431,7 +435,10 @@ export function useAdminAction(
         title: failureTitle(target),
         message: failureMessage(status, error),
       });
-      if (status === 409 || status === 404) await onDone(target, false);
+      if (status === 409 || status === 404) {
+        refreshPendingSubmissions();
+        await onDone(target, false);
+      }
     } catch (e) {
       console.error("運営の操作に失敗しました", e);
       finish({
@@ -629,7 +636,9 @@ function ReasonConfirm({
             : "メンバーに伝える理由（任意、200 文字まで）"}
         </label>
         <p id={`${id}-hint`} className="text-sm text-ink-muted">
-          {required ? "メンバーの画面に表示されます。" : "理由はメンバーの画面に表示されます。"}
+          {required
+            ? "メンバーの画面と、運営の参加者の画面に表示されます。"
+            : "理由はメンバーの画面と、運営の参加者の画面に表示されます。"}
         </p>
         <textarea
           id={id}

@@ -9,9 +9,10 @@ import {
   adminReturnBodySchema,
   adminReturnResponseSchema,
   adminReverseResponseSchema,
+  adminSubmissionCountResponseSchema,
   adminSubmissionsResponseSchema,
 } from "@app/shared";
-import { and, asc, desc, eq, exists, inArray, ne, notExists, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, exists, inArray, ne, notExists, sql } from "drizzle-orm";
 import { type DrizzleD1Database, drizzle } from "drizzle-orm/d1";
 import { alias } from "drizzle-orm/sqlite-core";
 import { Hono } from "hono";
@@ -297,6 +298,15 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
     return c.json(adminSubmissionsResponseSchema.parse(limitList(rows)), 200);
   })
 
+  // 承認待ちの件数。運営のナビとホームに出す。一覧と違い、上限で切らずに数える（#78）
+  .get("/submissions/count", async (c) => {
+    const [row] = await drizzle(c.env.DB)
+      .select({ count: count() })
+      .from(progress)
+      .where(eq(progress.status, "submitted"));
+    return c.json(adminSubmissionCountResponseSchema.parse({ count: row?.count ?? 0 }), 200);
+  })
+
   // 最近の承認（有効な付与）。新しい順。承認画面から取り消せるようにするため
   .get("/recent-grants", async (c) => {
     const db = drizzle(c.env.DB);
@@ -320,16 +330,18 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
   })
 
   // タスクごとの参加者（参加中・承認待ち・完了）を、参加した順に上限（LIST_LIMIT）人まで。完了には有効な付与の行を付ける。
-  // 募集の状態は、メンバー向けの一覧・詳細と同じ closedReasonsOf で決める（満員・締め切りも反映する）
+  // 募集の状態は、メンバー向けの一覧・詳細と同じ closedReasonsOf で決める（満員・締め切りも反映する）。
+  // 外れた参加（辞退・運営が外した）は、書いた理由と一緒に別の配列で返す。理由を見られるのは本人と運営だけ（#78）
   .get("/tasks/:taskId/participants", async (c) => {
     const taskId = c.req.param("taskId");
     const now = new Date().toISOString();
     const db = drizzle(c.env.DB);
-    const [taskRows, rows] = await db.batch([
+    const [taskRows, rows, releasedRows] = await db.batch([
       db
         .select({
           id: tasks.id,
           title: tasks.title,
+          description: tasks.description,
           type: tasks.type,
           rewardPoints: tasks.rewardPoints,
           status: tasks.status,
@@ -356,6 +368,8 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
           ),
           joinedAt: sql<string>`${progress.createdAt}`.as("joined_at"),
           updatedAt: sql<string>`${progress.updatedAt}`.as("progress_updated_at"),
+          returnedAt: progress.returnedAt,
+          returnedNote: progress.returnedNote,
           user: {
             id: sql<string>`${users.id}`.as("user_id"),
             githubUsername: users.githubUsername,
@@ -385,22 +399,50 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
         )
         .orderBy(asc(progress.createdAt), asc(progress.id))
         .limit(LIST_READ_LIMIT),
+      // 外れた参加。外れた日時（updated_at）の新しい順。同じ人が何度も外れていれば、その数だけ並ぶ
+      db
+        .select({
+          progressId: sql<string>`${progress.id}`.as("progress_id"),
+          user: {
+            id: sql<string>`${users.id}`.as("user_id"),
+            githubUsername: users.githubUsername,
+            name: users.name,
+            avatarUrl: users.avatarUrl,
+          },
+          releasedReason: progress.releasedReason,
+          joinedAt: sql<string>`${progress.createdAt}`.as("joined_at"),
+          releasedAt: sql<string>`${progress.updatedAt}`.as("released_at"),
+          note: progress.releasedNote,
+        })
+        .from(progress)
+        .innerJoin(users, eq(users.id, progress.userId))
+        .where(and(eq(progress.taskId, taskId), eq(progress.status, "released")))
+        .orderBy(desc(progress.updatedAt), desc(progress.id))
+        .limit(LIST_READ_LIMIT),
     ]);
     const [task] = taskRows;
     if (!task) return c.json({ ok: false, error: "not_found" }, 404);
     const { items, truncated } = limitList(rows);
+    const released = limitList(releasedRows);
     const response = adminParticipantsResponseSchema.parse({
       task: {
         id: task.id,
         title: task.title,
+        description: task.description,
         type: task.type,
         rewardPoints: task.rewardPoints,
         status: task.status,
         closedReasons: closedReasonsOf(task, task.participantCount, now),
       },
       truncated,
+      released: released.items,
+      releasedTruncated: released.truncated,
       participants: items.map(({ grantId, grantPoints, grantCreatedAt, ...row }) => ({
         ...row,
+        lastReturn:
+          row.returnedAt !== null && row.returnedNote !== null
+            ? { returnedAt: row.returnedAt, note: row.returnedNote }
+            : null,
         grant:
           grantId !== null && grantPoints !== null && grantCreatedAt !== null
             ? { entryId: grantId, points: grantPoints, createdAt: grantCreatedAt }
