@@ -1,8 +1,12 @@
 import type { D1Database } from "@cloudflare/workers-types";
+import { type SQL, sql } from "drizzle-orm";
+import type { DrizzleD1Database } from "drizzle-orm/d1";
+import { progress } from "../db/schema";
 
 // 判定の依頼の運営向け Discord 通知の間引き（#44）。同じ人・同じタスクについて、REVIEW_NOTIFY_INTERVAL_MS に 1 回まで送る。
 // 判定の依頼と取り下げを繰り返して、運営のチャンネルに通知が大量に届かないようにする。
 // メンバー向けの通知（承認されたとき）は間引かない。
+// 運営が非承認にした・承認を取り消したときは、間引きの記録を消す（resetReviewNotification）。
 
 /** 同じ人・同じタスクの判定の依頼の通知を、もう一度送れるようになるまでの長さ（10 分） */
 export const REVIEW_NOTIFY_INTERVAL_MS = 10 * 60 * 1000;
@@ -34,4 +38,18 @@ export async function claimReviewNotification(
     .bind(now.toISOString(), target.progressId, target.taskId, target.userId, since)
     .first();
   return row !== null;
+}
+
+/**
+ * 同じ人・同じタスクの全部の progress 行の submit_notified_at を NULL に戻す文。運営の非承認・承認の取り消しの batch に入れる。
+ * 運営に戻されたあとの出し直しは、本人の取り下げ → 再依頼とは違って運営が知るべきなので、10 分以内でも通知させるため。
+ * owner は、その操作で実際に変わった行の (task_id, user_id) を 1 行返すサブクエリ。何も変わっていなければ 0 行なので、どの行も更新しない。
+ * updated_at は変えない（その操作がもともと変える行の updated_at は、操作の文のほうで変わる）。
+ * 運営がメンバーを無効化して参加を外すときは戻さない（無効なあいだは依頼できないため）
+ */
+export function resetReviewNotification(db: DrizzleD1Database, owner: SQL) {
+  return db
+    .update(progress)
+    .set({ submitNotifiedAt: null })
+    .where(sql`(${progress.taskId}, ${progress.userId}) = (${owner})`);
 }

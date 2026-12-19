@@ -269,3 +269,129 @@ describe("判定の依頼の通知の間引き（同じ人・同じタスクで 
     expect(REVIEW_NOTIFY_INTERVAL_MS).toBe(10 * MINUTE);
   });
 });
+
+describe("運営が非承認にした・承認を取り消した直後の出し直しは、10 分以内でも送る", () => {
+  /** 運営の操作。承認の通知（メンバー向け）は URL を入れないので送らない */
+  async function adminPost(path: string, cookie: string) {
+    const res = await app.request(path, { method: "POST", headers: { Cookie: cookie } }, env);
+    expect(res.status).toBe(200);
+    return res.json() as Promise<{ entry?: { id: string } }>;
+  }
+
+  async function participation(method: "POST" | "DELETE", taskId: string, cookie: string) {
+    return app.request(
+      `/api/tasks/${taskId}/participation`,
+      { method, headers: { Cookie: cookie } },
+      env,
+    );
+  }
+
+  async function progressId(taskId: string, userId: string) {
+    const row = await env.DB.prepare(
+      "SELECT id FROM progress WHERE task_id = ?1 AND user_id = ?2 AND status != 'released'",
+    )
+      .bind(taskId, userId)
+      .first<{ id: string }>();
+    if (!row) throw new Error("進捗がありません");
+    return row.id;
+  }
+
+  test("非承認の直後に参加し直して依頼すると送る", async () => {
+    const spy = mockFetch();
+    const { member, task } = await setUp();
+    const admin = await login({ isAdmin: true });
+
+    expect((await post("submit", task.id, member.cookie)).status).toBe(200);
+    const rejectedId = await progressId(task.id, member.user.id);
+    const before = await env.DB.prepare("SELECT updated_at FROM progress WHERE id = ?1")
+      .bind(rejectedId)
+      .first<{ updated_at: string }>();
+    await adminPost(`/api/admin/progress/${rejectedId}/reject`, admin.cookie);
+    expect((await participation("POST", task.id, member.cookie)).status).toBe(201);
+    expect((await post("submit", task.id, member.cookie)).status).toBe(200);
+    expect(spy).toHaveBeenCalledTimes(2);
+
+    // 外した行の updated_at は非承認の日時に変わる（非承認の文の変更）。間引きの解除では、ほかの行の updated_at を変えない
+    const rows = await env.DB.prepare(
+      "SELECT id, status, updated_at FROM progress WHERE task_id = ?1 AND user_id = ?2",
+    )
+      .bind(task.id, member.user.id)
+      .all<{ id: string; status: string; updated_at: string }>();
+    expect(rows.results.find((r) => r.id === rejectedId)?.updated_at).not.toBe(before?.updated_at);
+  });
+
+  test("承認の取り消しの直後に取り下げて依頼し直すと送る", async () => {
+    const spy = mockFetch();
+    const { member, task } = await setUp();
+    const admin = await login({ isAdmin: true });
+
+    expect((await post("submit", task.id, member.cookie)).status).toBe(200);
+    const id = await progressId(task.id, member.user.id);
+    const approved = await adminPost(`/api/admin/progress/${id}/approve`, admin.cookie);
+    await adminPost(`/api/admin/point-entries/${approved.entry?.id}/reverse`, admin.cookie);
+    // 取り消しで承認待ちに戻るので、取り下げてから依頼し直す
+    expect((await post("withdraw", task.id, member.cookie)).status).toBe(200);
+    expect((await post("submit", task.id, member.cookie)).status).toBe(200);
+    expect(spy).toHaveBeenCalledTimes(2);
+  });
+
+  test("別の人・別のタスクの記録は解かない", async () => {
+    const spy = mockFetch();
+    const { member, task } = await setUp();
+    const otherTask = await insertTask("ゴミ出し");
+    await insertProgress(otherTask.id, member.user.id, "in_progress");
+    const admin = await login({ isAdmin: true });
+
+    expect((await post("submit", task.id, member.cookie)).status).toBe(200);
+    expect((await post("submit", otherTask.id, member.cookie)).status).toBe(200);
+    await adminPost(
+      `/api/admin/progress/${await progressId(task.id, member.user.id)}/reject`,
+      admin.cookie,
+    );
+    // 非承認にしていないほうのタスクは、10 分以内の出し直しで送らない
+    expect((await post("withdraw", otherTask.id, member.cookie)).status).toBe(200);
+    expect((await post("submit", otherTask.id, member.cookie)).status).toBe(200);
+    expect(spy).toHaveBeenCalledTimes(2);
+  });
+
+  test("非承認にできなかったとき（409）は解かない", async () => {
+    const spy = mockFetch();
+    const { member, task } = await setUp();
+    const admin = await login({ isAdmin: true });
+
+    expect((await post("submit", task.id, member.cookie)).status).toBe(200);
+    expect((await participation("DELETE", task.id, member.cookie)).status).toBe(200);
+    const released = await env.DB.prepare(
+      "SELECT id FROM progress WHERE task_id = ?1 AND user_id = ?2",
+    )
+      .bind(task.id, member.user.id)
+      .first<{ id: string }>();
+    const res = await app.request(
+      `/api/admin/progress/${released?.id}/reject`,
+      { method: "POST", headers: { Cookie: admin.cookie } },
+      env,
+    );
+    expect(res.status).toBe(409);
+    expect((await participation("POST", task.id, member.cookie)).status).toBe(201);
+    expect((await post("submit", task.id, member.cookie)).status).toBe(200);
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+});
+
+test("同じ人・同じタスクの別の行で同時に権利を取りに来ても、取れるのは 1 つだけ", async () => {
+  const member = await login();
+  const task = await insertTask("別の行");
+  const released = await insertProgress(task.id, member.user.id, "released");
+  const current = await insertProgress(task.id, member.user.id, "submitted");
+  const now = new Date();
+  const results = await Promise.all(
+    [released, current, released, current].map((row) =>
+      claimReviewNotification(
+        env.DB,
+        { progressId: row.id, taskId: task.id, userId: member.user.id },
+        now,
+      ),
+    ),
+  );
+  expect(results.filter(Boolean)).toHaveLength(1);
+});
