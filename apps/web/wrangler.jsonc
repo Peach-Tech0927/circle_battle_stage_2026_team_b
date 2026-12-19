@@ -32,10 +32,10 @@
       "simple": { "limit": 30, "period": 60 },
     },
     {
-      // ログインの開始と GitHub からの戻りを、IP ごとに 60 秒 10 回まで
+      // ログインの開始と GitHub からの戻りを、それぞれ別々に、IP ごとに 60 秒 30 回まで
       "name": "AUTH_RATE_LIMITER",
       "namespace_id": "44002",
-      "simple": { "limit": 10, "period": 60 },
+      "simple": { "limit": 30, "period": 60 },
     },
   ],
 }

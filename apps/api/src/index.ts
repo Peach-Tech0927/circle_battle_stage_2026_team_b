@@ -31,9 +31,9 @@ const adminRoutes = new Hono<AppEnv>()
 
 const api = new Hono<AppEnv>()
   .use(sameOriginOnly)
-  // ログインの開始と GitHub からの戻りは、IP ごとに数える（src/rate-limit.ts）。loadUser の DB の読み取りより先に判定する
-  .use("/auth/login", authRateLimit)
-  .use("/auth/callback", authRateLimit)
+  // ログインの開始と GitHub からの戻りは、それぞれ IP ごとに数える（src/rate-limit.ts）。loadUser の DB の読み取りより先に判定する
+  .use("/auth/login", authRateLimit("login"))
+  .use("/auth/callback", authRateLimit("callback"))
   .use(loadUser)
   // /api/admin/ 以下は、どこに書いたルートでも必ず運営チェックを通す。
   // ルートより先に登録する必要があるので、この行は下の .route より上に置くこと

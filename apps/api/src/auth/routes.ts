@@ -67,6 +67,12 @@ function deleteTxCookie(c: Context<AppEnv>, name: string) {
   deleteCookie(c, name, { path: TX_PATH, secure: isSecure(c) });
 }
 
+/** ログインの途中だけ使う 2 つの Cookie（state と戻り先）を消す。戻りの処理と、戻りをレート制限で止めたとき（src/rate-limit.ts）に使う */
+export function clearLoginTxCookies(c: Context<AppEnv>) {
+  deleteTxCookie(c, TX_COOKIE);
+  deleteTxCookie(c, NEXT_COOKIE);
+}
+
 /**
  * ADMIN_GITHUB_IDS（カンマ区切りの GitHub の数値 ID）を読む。
  * Number() は "1e3"・"0x10"・"1.0" なども数として読んでしまうので、前後の空白を除いたうえで、
@@ -198,8 +204,7 @@ export const authRoutes = new Hono<AppEnv>()
     const tx = getCookie(c, TX_COOKIE);
     const next = getCookie(c, NEXT_COOKIE);
     // どちらも一度きりの値なので、成否にかかわらず消す
-    deleteTxCookie(c, TX_COOKIE);
-    deleteTxCookie(c, NEXT_COOKIE);
+    clearLoginTxCookies(c);
 
     const code = c.req.query("code");
     const state = c.req.query("state");

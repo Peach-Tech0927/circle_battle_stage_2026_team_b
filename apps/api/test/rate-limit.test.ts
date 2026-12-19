@@ -1,7 +1,9 @@
 import type { RateLimit } from "@cloudflare/workers-types";
 import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import wranglerConfig from "../../web/wrangler.jsonc?raw";
 import { app } from "../src/index";
+import { AUTH_RATE_LIMITER, WRITE_RATE_LIMITER } from "../src/rate-limit";
 import { login, loginAsAdmin, loginAsMember } from "./helpers";
 
 // レート制限（#44、src/rate-limit.ts）。テストの env には Rate Limiting のバインディングが無いので、
@@ -124,6 +126,41 @@ describe("書き込みのレート制限（ユーザーごと）", () => {
     }
   });
 
+  test("上限に達していても、ログアウトと全端末ログアウトはでき、数えない", async () => {
+    const { limiter, keys } = fakeLimiter(0);
+    const a = await loginAsMember();
+    const logout = await send(
+      "/api/auth/logout",
+      { method: "POST", headers: { Cookie: a.cookie } },
+      { WRITE_RATE_LIMITER: limiter },
+    );
+    expect(logout.status).toBe(200);
+
+    const b = await loginAsMember();
+    const logoutAll = await send(
+      "/api/auth/logout-all",
+      { method: "POST", headers: { Cookie: b.cookie } },
+      { WRITE_RATE_LIMITER: limiter },
+    );
+    expect(logoutAll.status).toBe(200);
+    expect(keys).toEqual([]);
+    // セッションが消え、もう使えない
+    expect((await write(b.cookie, {})).status).toBe(401);
+  });
+
+  test("ほかのサイトからの書き込み（bad_origin の 403）は数えない", async () => {
+    const member = await loginAsMember();
+    const { limiter, keys } = fakeLimiter(0);
+    const res = await send(
+      "/api/tasks/no-such-task/participation",
+      { method: "POST", headers: { Cookie: member.cookie, Origin: "https://evil.example" } },
+      { WRITE_RATE_LIMITER: limiter },
+    );
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ ok: false, error: "bad_origin" });
+    expect(keys).toEqual([]);
+  });
+
   test("limit() が例外を投げたら、ログに残して通す", async () => {
     const member = await loginAsMember();
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -153,6 +190,7 @@ describe("ログインの開始と GitHub からの戻りのレート制限（IP
   test.each(["/api/auth/login", "/api/auth/callback"])(
     "%s は IP ごとに数え、超えたら /login?login_error=rate_limited へ戻す",
     async (path) => {
+      const scope = path.endsWith("/login") ? "login" : "callback";
       const { limiter, keys } = fakeLimiter(1);
       const first = await open(path, "203.0.113.1", limiter);
       expect(first.status).toBe(302);
@@ -161,7 +199,7 @@ describe("ログインの開始と GitHub からの戻りのレート制限（IP
       const second = await open(path, "203.0.113.1", limiter);
       expect(second.status).toBe(302);
       expect(second.headers.get("Location")).toBe("/login?login_error=rate_limited");
-      expect(keys).toEqual(["ip:203.0.113.1", "ip:203.0.113.1"]);
+      expect(keys).toEqual([`${scope}:ip:203.0.113.1`, `${scope}:ip:203.0.113.1`]);
 
       // 別の IP は別枠
       const other = await open(path, "203.0.113.2", limiter);
@@ -173,7 +211,43 @@ describe("ログインの開始と GitHub からの戻りのレート制限（IP
     const { limiter, keys } = fakeLimiter(0);
     const res = await open("/api/auth/login", null, limiter);
     expect(res.headers.get("Location")).toBe("/login?login_error=rate_limited");
-    expect(keys).toEqual(["ip:unknown"]);
+    expect(keys).toEqual(["login:ip:unknown"]);
+  });
+
+  test("開始と戻りは別々に数える（片方を使い切っても、もう片方は通る）", async () => {
+    const { limiter, keys } = fakeLimiter(1);
+    await open("/api/auth/login", "203.0.113.3", limiter);
+    const login = await open("/api/auth/login", "203.0.113.3", limiter);
+    expect(login.headers.get("Location")).toBe("/login?login_error=rate_limited");
+
+    const callback = await open("/api/auth/callback", "203.0.113.3", limiter);
+    expect(callback.headers.get("Location")).not.toBe("/login?login_error=rate_limited");
+    expect(keys).toEqual([
+      "login:ip:203.0.113.3",
+      "login:ip:203.0.113.3",
+      "callback:ip:203.0.113.3",
+    ]);
+  });
+
+  test("戻りを止めたときは、ログインの途中の Cookie（oauth_tx・oauth_next）を消してから戻す", async () => {
+    const { limiter } = fakeLimiter(0);
+    const res = await send(
+      "/api/auth/callback?code=c&state=s",
+      {
+        headers: {
+          "CF-Connecting-IP": "203.0.113.4",
+          Cookie: "oauth_tx=s.verifier; oauth_next=%2Ftasks",
+        },
+      },
+      { AUTH_RATE_LIMITER: limiter },
+    );
+    expect(res.headers.get("Location")).toBe("/login?login_error=rate_limited");
+    const cookies = res.headers.getSetCookie();
+    for (const name of ["oauth_tx", "oauth_next"]) {
+      const cookie = cookies.find((v) => v.startsWith(`${name}=`));
+      expect(cookie).toContain("Max-Age=0");
+      expect(cookie).toContain("Path=/api/auth");
+    }
   });
 
   test("そのほかの GET（/api/auth/me）は数えない", async () => {
@@ -196,7 +270,7 @@ describe("ログインの開始と GitHub からの戻りのレート制限（IP
   });
 
   test("バインディングが無ければ制限しない", async () => {
-    for (let i = 0; i < 11; i++) {
+    for (let i = 0; i < 31; i++) {
       const res = await send(
         "/api/auth/login",
         { headers: { "CF-Connecting-IP": "203.0.113.9" } },
@@ -216,5 +290,34 @@ describe("ログインの開始と GitHub からの戻りのレート制限（IP
     const res = await open("/api/auth/login", "203.0.113.1", broken);
     expect(res.headers.get("Location")).not.toBe("/login?login_error=rate_limited");
     expect(errors).toHaveBeenCalled();
+  });
+});
+
+describe("wrangler.jsonc の設定", () => {
+  /** コメントと末尾のカンマを除いて読む（このファイルの書き方の範囲で足りる簡単な読み方） */
+  const config = JSON.parse(
+    wranglerConfig
+      .split("\n")
+      .filter((line) => !line.trim().startsWith("//"))
+      .join("\n")
+      .replace(/,(\s*[}\]])/g, "$1"),
+  ) as {
+    ratelimits: { name: string; namespace_id: string; simple: { limit: number; period: number } }[];
+  };
+
+  test("ratelimits の name が、コードで使うバインディングの名前と一致する（ずれると本番で黙って素通しになる）", () => {
+    expect(config.ratelimits.map((r) => r.name).sort()).toEqual(
+      [AUTH_RATE_LIMITER, WRITE_RATE_LIMITER].sort(),
+    );
+  });
+
+  test("上限はどちらも 60 秒 30 回で、namespace_id は重ならない整数", () => {
+    for (const r of config.ratelimits) {
+      expect(r.simple).toEqual({ limit: 30, period: 60 });
+      expect(r.namespace_id).toMatch(/^\d+$/);
+    }
+    expect(new Set(config.ratelimits.map((r) => r.namespace_id)).size).toBe(
+      config.ratelimits.length,
+    );
   });
 });
