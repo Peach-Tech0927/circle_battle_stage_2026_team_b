@@ -8,7 +8,13 @@ import {
   mySummaryResponseSchema,
 } from "@app/shared";
 import { useRef, useState } from "react";
-import { client, responseError, UnauthorizedError } from "../api";
+import {
+  client,
+  RATE_LIMITED_MESSAGE,
+  RateLimitedError,
+  responseError,
+  UnauthorizedError,
+} from "../api";
 import { useAuth } from "../auth";
 import { ActionResult, type ActionResultValue } from "../components/ActionResult";
 import { Avatar } from "../components/Avatar";
@@ -205,12 +211,15 @@ function LogoutAllSection() {
       setResult(
         e instanceof UnauthorizedError
           ? { kind: "unauthorized" }
-          : {
-              kind: "error",
-              // 応答だけが失われ、サーバーでは消えていることもあるので、「ログインしたまま」とは言い切らない
-              title: "ログアウトできたか確認できませんでした",
-              message: "もう一度お試しください。",
-            },
+          : e instanceof RateLimitedError
+            ? // 429 はサーバーが何もせずに断ったので、ログインしたままだと言い切れる
+              { kind: "error", title: "ログアウトできませんでした", message: RATE_LIMITED_MESSAGE }
+            : {
+                kind: "error",
+                // 応答だけが失われ、サーバーでは消えていることもあるので、「ログインしたまま」とは言い切らない
+                title: "ログアウトできたか確認できませんでした",
+                message: "もう一度お試しください。",
+              },
       );
     } finally {
       pending.current = false;

@@ -464,6 +464,17 @@ describe("戻る", () => {
   });
 });
 
+test("429（操作が多すぎる）なら、少し待つよう案内し、入力は残す", async () => {
+  fetchMock.mockResolvedValue(Response.json({ ok: false, error: "rate_limited" }, { status: 429 }));
+  renderPage();
+  await fillContribution();
+  await userEvent.click(screen.getByRole("button", { name: "投稿" }));
+
+  const result = await findResult("タスクを作成できませんでした");
+  expect(describedText(result)).toBe("操作が多すぎます。少し待ってからもう一度お試しください。");
+  expect((screen.getByLabelText(/タイトル/) as HTMLInputElement).value).not.toBe("");
+});
+
 test("ログインの期限が切れていたら（401）、ログインし直す案内を出してそこへフォーカスを移す", async () => {
   fetchMock.mockImplementation(async (input) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
