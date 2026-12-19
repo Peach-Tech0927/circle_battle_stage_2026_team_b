@@ -70,9 +70,6 @@ importers:
       '@cloudflare/workers-types':
         specifier: ^5.20261203.1
         version: 5.20261203.1
-      '@digital-go-jp/tailwind-theme-plugin':
-        specifier: ^2.0.0
-        version: 2.0.0(tailwindcss@4.3.5)
       '@tailwindcss/vite':
         specifier: ^4.3.5
         version: 4.3.5(vite@8.4.1(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15))
@@ -241,11 +238,6 @@ packages:
   '@cspotcode/source-map-support@0.8.1':
     resolution: {integrity: sha512-IchNf6dN4tHoMFIn/7OE8LWZ19Y6q/67Bmf6vnGREv8RSbBVb9LPJxEcnwrcwX6ixSvaiGoomAUvu4YSxXrVgw==}
     engines: {node: '>=12'}
-
-  '@digital-go-jp/tailwind-theme-plugin@2.0.0':
-    resolution: {integrity: sha512-u77xBcxBshOhV75dN/1W5eVA0R0Ko0lGwni1jnG+fN7dP1TMycmFyDsvNfiWzKCCxg2+bFRINvBjnXloLUEfHQ==}
-    peerDependencies:
-      tailwindcss: ^3.4.17 || ^4.0.0
 
   '@drizzle-team/brocli@0.10.2':
     resolution: {integrity: sha512-z33Il7l5dKjUgGULTqBsQBQwckHh5AbIuxhdsIxDDiZAzBOrZO6q9ogcWC65kU382AfynTfgNumVcNIjuIua6w==}
@@ -2541,10 +2533,6 @@ snapshots:
   '@cspotcode/source-map-support@0.8.1':
     dependencies:
       '@jridgewell/trace-mapping': 0.3.9
-
-  '@digital-go-jp/tailwind-theme-plugin@2.0.0(tailwindcss@4.3.5)':
-    dependencies:
-      tailwindcss: 4.3.5
 
   '@drizzle-team/brocli@0.10.2': {}
 

@@ -44,17 +44,18 @@ function TimelineList({ first }: { first: Page<TimelineItem> }) {
   }
   return (
     <>
-      <ol aria-label="みんなの獲得" className="flex w-full flex-col divide-y divide-solid-gray-420">
+      <ol aria-label="みんなの獲得" className="flex w-full flex-col gap-1">
         {list.items.map((item) => (
-          <li key={item.id} className="flex flex-col gap-1 py-3 first:pt-0">
+          <li key={item.id} className="flex flex-col gap-1 rounded-2xl px-3 py-3 odd:bg-sand-50">
+            {/* 読み上げでも「だれが・何を・何点」の順に伝わるよう、点数は文のすぐ後ろに置く */}
             <p className="flex flex-wrap items-center gap-x-1 gap-y-1">
               <UserLink user={item.user} />
               <span className="break-all">さんが『{item.taskTitle}』をクリア</span>
-              <span className="text-std-16B-170 text-key-900">
+              <span className="ml-1 rounded-full bg-pink-100 px-2.5 py-0.5 font-num text-sm font-semibold text-pink-800">
                 {formatSignedPoints(item.points)}
               </span>
             </p>
-            <p className="text-solid-gray-700">
+            <p className="pl-10 text-xs text-ink-muted">
               <time dateTime={item.createdAt}>{formatDateTime(item.createdAt)}</time>
             </p>
           </li>

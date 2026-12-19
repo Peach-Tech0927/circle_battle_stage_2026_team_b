@@ -3,6 +3,7 @@ import { Navigate, Outlet, Route, Routes, useLocation } from "react-router";
 import { useAuth } from "./auth";
 import { Button } from "./components/Button";
 import { Layout } from "./components/Layout";
+import { Loading } from "./components/LoadState";
 import { Notice } from "./components/Notice";
 import { AdminHomePage } from "./pages/AdminHomePage";
 import { AdminMembersPage } from "./pages/AdminMembersPage";
@@ -28,7 +29,7 @@ import { TasksPage } from "./pages/TasksPage";
 /** ログイン状態の確認が終わるまで待つ。確認に失敗したら、未ログイン扱いにせず、やり直しを出す */
 function WaitForAuth() {
   const { status, reload } = useAuth();
-  if (status.state === "loading") return <p className="text-std-16N-170">読み込み中…</p>;
+  if (status.state === "loading") return <Loading />;
   if (status.state === "error") {
     return (
       <>

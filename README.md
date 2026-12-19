@@ -94,10 +94,10 @@ ADMIN_GITHUB_IDS=
 1. ブラウザで <http://localhost:5173/> を開く（ログインページに移る）
 2. 「GitHub でログイン」を押す
 3. GitHub の画面に移るので、「Authorize」を押す（GitHub にログインしていなければ、先にログインを求められる）
-4. ホームに戻り、「ようこそ、◯◯ さん。」と表示されれば成功（ログインしていない状態で別のページを開いた場合は、そのページに戻る）
+4. ホームに戻り、「おかえりなさい」と自分の名前、今週・累計のポイントが表示されれば成功（ポイントは DB から読むので、画面・API・DB がつながっていることも分かる。ログインしていない状態で別のページを開いた場合は、そのページに戻る）
 5. 右上の「ログアウト」を押すと、ログインページに戻る
 
-`ADMIN_GITHUB_IDS` に自分の ID を書いた人は、ホームの「権限」が「運営」になり、右上に「運営画面へ」が出ます。
+`ADMIN_GITHUB_IDS` に自分の ID を書いた人は、ホームの名前の下に「運営」と出て、「タスク作成」のボタンと、右上の「運営画面へ」が出ます。
 
 うまくいかないとき:
 
@@ -168,19 +168,21 @@ URL は `https://discord.com/api/webhooks/（ID）/（トークン）` の形で
 
 ## 見た目の作り方
 
-見た目は[デジタル庁デザインシステム](https://design.digital.go.jp/dads/)を参考にしています。Tailwind CSS と、デジタル庁公式の Tailwind 用テーマ（`@digital-go-jp/tailwind-theme-plugin`）を使っています。
+見た目は、団体のロゴ（ピンクの桃・緑の葉・黄色のきらめき）の色をもとにした、やわらかい雰囲気にしています。Tailwind CSS を使い、色・書体・影は `apps/web/src/index.css` の `@theme` で自分たちで決めています。
 
-- **色・角丸・文字の大きさは、テーマのクラスを使う**: `bg-key-900`（主なピンク）、`text-solid-gray-800`（本文の文字色）、`rounded-8`（角丸）、`text-std-16N-170`（本文の文字）など。自分で色コードを書かないでください。
-- **キーカラーはピンクに差し替えている**: テーマの `key` の色（もとは青）を `apps/web/src/index.css` で上書きしています。指定のピンク `#F29FC2` は `key-300` に置き、白い文字を載せる `key-900` には同じ色合いの濃いピンクを使っています。
-- **部品は `apps/web/src/components/` のものを使う**: `Button`（ボタン）、`Card`（枠）、`Notice`（結果や注意の表示）、`PageTitle`（ページの見出し）、`Badge`（状態や種類の小さなラベル）、`Avatar`（ユーザーのアイコン。画像がない人は名前の 1 文字目）、`UserLink`（アイコンと、ユーザーのページへの名前のリンク）、`TextLink`（文中のリンク）、`PointStanding`（累計・今週のポイントと順位）、`Loading`・`LoadError`・`LoadMore`（読み込み中・読み込みの失敗・「もっと見る」。`LoadState.tsx`）、`ConfirmAction`（取り消せない操作の前の、その場の確認）、`ActionResult`（ボタンで行った操作の結果。出たらそこへフォーカスを移す）。
+- **色は `index.css` で決めたものだけを使う**: Tailwind もとの色（`blue-500` など）は消してあり、使えるのは次の色だけです。自分で色コードを書かないでください。
+  - `ink`（本文の文字）・`ink-muted`（補足の文字）・`cream`（ページの背景）・`sand-50〜600`（区切りや、白の上の薄い面。`sand-600` は入力欄の枠）
+  - `pink-50〜900`（主な色。ロゴのピンク `#F09DC1` が `pink-300`。ピンクの上の文字は `pink-900`、白の上のリンクは `pink-700`）
+  - `mint`（成長タスク・募集中・完了）・`butter`（承認待ち・1 位）・`amber`（満員）・`red`（エラー）
+- **書体**: 日本語は Zen Maru Gothic（`font-sans`。何も書かなければこれ）、ポイントや順位の数字は Fredoka（`font-num`）。どちらも `apps/web/index.html` で Google Fonts から読み込んでいます。
+- **形と影**: 白い面は `rounded-3xl bg-white shadow-soft`、ボタンや小さなラベルは `rounded-full` を基本にしています。
+- **部品は `apps/web/src/components/` のものを使う**: `Button`（ボタン）、`Card`（枠）、`Notice`（結果や注意の表示）、`PageTitle`（ページの見出し）、`Badge`（状態や種類の小さなラベル）、`Avatar`（ユーザーのアイコン。画像がない人は名前の 1 文字目）、`UserLink`（アイコンと、ユーザーのページへの名前のリンク）、`TextLink`（文中のリンク）、`PointStanding`（累計・今週のポイントと順位）、`PillNav`（丸いタブで表示を切り替えるリンクの並び）、`WeekRankingPanel`（今週のランキングの上位 3 人の小窓）、`Loading`・`LoadError`・`LoadMore`（読み込み中・読み込みの失敗・「もっと見る」。`LoadState.tsx`）、`ConfirmAction`（取り消せない操作の前の、その場の確認）、`ActionResult`（ボタンで行った操作の結果。出たらそこへフォーカスを移す）。
 - **日時・ポイント・順位・名前の書き方は `apps/web/src/format.ts` の関数を使う**: 日時は端末に関係なく日本時間で出します（`formatDateTime`）。順位がないときの「—」もここで決めています。名前は `displayName` を通します（表示名が見えない文字だけならユーザー名にし、文字の向きを変える制御文字を取り除きます）。
 - **URL から来た ID は `apps/web/src/ids.ts` の `isId` で形を確かめてから API に渡す**: hono の `hc` は `param` をエンコードせずにパスへ埋め込むので、`..%2F` のような値で別の API を呼べてしまいます。英数字・`_`・`-` だけの 64 文字以内（UUID も、手元の D1 に入れた `test-member-1` のような ID も通る）でなければ、API を呼ばずに「見つかりません」を出します。
 - **API から読む処理は `useLoad`、「もっと見る」は `usePagedList` を使う**（`apps/web/src/`）: 読み込み中・失敗・古い応答の扱いと、二重送信の防止をまとめています。API の失敗は `api.ts` の `responseError` で例外にすると、401（ログインの期限切れ）のときに `LoadError`・`LoadMore` が「ログインし直す」案内を出します。
 - **ボタンの使い分け**: 塗り（`solid`）はそのページでいちばん大事な操作に 1 つだけ。その次はアウトライン（`outline`）、補助的な操作はテキスト（`text`）。
 - **色だけで伝えない**: エラーや成功は、色に加えて言葉でも伝えます（`Notice` の `title`）。
-- **足りない部品があるとき**: 公式の [React のサンプル](https://github.com/digital-go-jp/design-system-example-components-react)からコピーして使えます（サンプルは Tailwind CSS v3 向けに書かれているので、動かないクラスがあれば直してください）。
-
-このアプリは行政機関のものではありません。デジタル庁のロゴや名称を、公式のサイトと誤解される形で使わないでください。
+- **ロゴ**: `apps/web/public/logo.png`（ヘッダーとログインページ）と `favicon.png`（タブのアイコン）にあります。
 
 ## ログインと権限のしくみ
 

@@ -68,7 +68,8 @@ function Participants({ taskId }: { taskId: string }) {
   return (
     <>
       <div>
-        <ButtonLink to="/admin/submissions" variant="outline" size="sm">
+        <ButtonLink to="/admin/submissions" variant="text" size="sm" className="-ml-3">
+          <span aria-hidden="true">←</span>
           承認待ちの一覧へ
         </ButtonLink>
       </div>
@@ -88,12 +89,12 @@ function Participants({ taskId }: { taskId: string }) {
       {data && (
         <>
           <Card title="タスク">
-            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1">
-              <dt className="text-std-16B-170">種類</dt>
+            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
+              <dt className="font-bold text-ink-muted">種類</dt>
               <dd>{TASK_TYPE_LABELS[data.task.type]}</dd>
-              <dt className="text-std-16B-170">いまの配点</dt>
+              <dt className="font-bold text-ink-muted">いまの配点</dt>
               <dd>{data.task.rewardPoints} ポイント</dd>
-              <dt className="text-std-16B-170">募集</dt>
+              <dt className="font-bold text-ink-muted">募集</dt>
               {/* メンバーのタスク詳細と同じく、満員・締め切りも反映した状態を出す */}
               <dd>
                 <Badge tone={recruitmentTone(data.task)}>{recruitmentLabel(data.task)}</Badge>
@@ -103,9 +104,9 @@ function Participants({ taskId }: { taskId: string }) {
 
           <Card title={`参加者（${data.participants.length} 人）`}>
             {data.participants.length === 0 ? (
-              <p>参加している人はいません。</p>
+              <p className="text-ink-muted">参加している人はいません。</p>
             ) : (
-              <ul className="flex w-full flex-col divide-y divide-solid-gray-420">
+              <ul className="flex w-full flex-col gap-3">
                 {data.participants.map((participant) => (
                   <ParticipantRow
                     key={participant.progressId}
@@ -141,16 +142,16 @@ function ParticipantRow({
   const label = `${displayName(participant.user)} さんの「${taskTitle}」`;
   const { grant } = participant;
   return (
-    <li className="flex flex-col gap-3 py-4 first:pt-0 last:pb-0">
+    <li className="flex flex-col gap-3 rounded-2xl bg-sand-50 p-4">
       <UserBadge user={participant.user} />
-      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1">
-        <dt className="text-std-16B-170">状態</dt>
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
+        <dt className="font-bold text-ink-muted">状態</dt>
         <dd>{statusLabels[participant.status]}</dd>
-        <dt className="text-std-16B-170">参加した日時</dt>
+        <dt className="font-bold text-ink-muted">参加した日時</dt>
         <dd>{formatJst(participant.joinedAt)}</dd>
         {grant && (
           <>
-            <dt className="text-std-16B-170">付けたポイント</dt>
+            <dt className="font-bold text-ink-muted">付けたポイント</dt>
             <dd>
               {grant.points} ポイント（{formatJst(grant.createdAt)} に承認）
             </dd>
@@ -158,7 +159,7 @@ function ParticipantRow({
         )}
       </dl>
       {mine ? (
-        <p className="text-solid-gray-600">
+        <p className="text-sm text-ink-muted">
           自分の分は操作できません。ほかの運営に依頼してください。
         </p>
       ) : (

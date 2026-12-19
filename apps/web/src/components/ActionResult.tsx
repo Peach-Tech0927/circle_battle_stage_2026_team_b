@@ -21,7 +21,7 @@ export function ActionResult({ result }: { result: ActionResultValue | null }) {
   }, [result]);
   if (!result) return null;
   return (
-    <div ref={box} tabIndex={-1} className={`rounded-12 ${focusRing}`}>
+    <div ref={box} tabIndex={-1} className={`rounded-2xl ${focusRing}`}>
       {result.kind === "unauthorized" ? (
         <SessionExpired />
       ) : (

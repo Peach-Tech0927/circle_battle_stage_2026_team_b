@@ -38,21 +38,23 @@ export function LoginPage() {
   if (me) return <Navigate to={next ?? "/"} replace />;
 
   return (
-    <>
+    <div className="mx-auto flex w-full max-w-md flex-col items-center gap-6 rounded-[2rem] bg-white px-6 py-10 text-center shadow-soft sm:mt-8 sm:px-10">
+      {/* 説明文にアプリ名があるので、ロゴは読み上げない */}
+      <img src="/logo.png" alt="" width={96} height={96} className="size-24" />
       <PageTitle title="ログイン">
         {APP_NAME} は、GitHub のアカウントでログインして使います。
       </PageTitle>
       {loginError && (
-        <Notice kind="error" title="ログインできませんでした">
-          {loginErrorMessage(loginError)}
-        </Notice>
+        <div className="text-left">
+          <Notice kind="error" title="ログインできませんでした">
+            {loginErrorMessage(loginError)}
+          </Notice>
+        </div>
       )}
-      <div>
-        {/* API へ移動するので、アプリ内リンクではなく普通のリンクにする。戻り先は API がもう一度確かめる */}
-        <ButtonAnchor href={loginStartPath(next)} size="lg">
-          GitHub でログイン
-        </ButtonAnchor>
-      </div>
-    </>
+      {/* API へ移動するので、アプリ内リンクではなく普通のリンクにする。戻り先は API がもう一度確かめる */}
+      <ButtonAnchor href={loginStartPath(next)} size="lg" className="w-full">
+        GitHub でログイン
+      </ButtonAnchor>
+    </div>
   );
 }

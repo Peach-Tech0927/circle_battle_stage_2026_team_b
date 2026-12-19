@@ -1,6 +1,6 @@
 ---
 name: react-patterns
-description: "apps/web（React 19 + react-router + Tailwind v4 + デジタル庁テーマ）の画面・部品・hooks を実装するときの主担当のスキル。既存の道具（useLoad・usePagedList・LoadError・format.ts など）の使い方と、読み込み・操作・フォーム・画面のテストの書き方をまとめている。「ページを足して」「画面を作って」「コンポーネントを作って」「API から読み込んで表示して」「フォームを作って」「ボタンで API を呼んで」「この画面のテストを書いて」と頼まれたときや、apps/web/src の .tsx・.ts を書く・直すときは、先に必ずこのスキルを読むこと。API 側の実装は hono-patterns、書き終えた画面の点検は ux-checks・a11y-checks を使う。"
+description: "apps/web（React 19 + react-router + Tailwind v4 + index.css の自前のテーマ）の画面・部品・hooks を実装するときの主担当のスキル。既存の道具（useLoad・usePagedList・LoadError・format.ts など）の使い方と、読み込み・操作・フォーム・画面のテストの書き方をまとめている。「ページを足して」「画面を作って」「コンポーネントを作って」「API から読み込んで表示して」「フォームを作って」「ボタンで API を呼んで」「この画面のテストを書いて」と頼まれたときや、apps/web/src の .tsx・.ts を書く・直すときは、先に必ずこのスキルを読むこと。API 側の実装は hono-patterns、書き終えた画面の点検は ux-checks・a11y-checks を使う。"
 ---
 
 # React の書き方（apps/web）
@@ -29,7 +29,7 @@ description: "apps/web（React 19 + react-router + Tailwind v4 + デジタル庁
 | ログイン中の人                                | `useMe`（ログイン必須のページ）、`useAuth`                                                   | `apps/web/src/auth.tsx`                                                 |
 | 画面と API で共有する型・zod スキーマ・ラベル | `createTaskSchema`、`TASK_TYPE_LABELS` など                                                  | `packages/shared/src/index.ts`                                          |
 
-部品が足りないときは、README の「見た目の作り方」にあるとおり、デジタル庁の React サンプルを元に `apps/web/src/components/` に足す。使えない理由があって既存のものを使わないときは、その理由をユーザーに伝える。
+部品が足りないときは、README の「見た目の作り方」の色・形の決まりに沿って `apps/web/src/components/` に足す。使えない理由があって既存のものを使わないときは、その理由をユーザーに伝える。
 
 ### 手本にしないもの
 
@@ -125,10 +125,11 @@ effect は「React の外のものと同期する」ときだけ使う（`docume
 - `useMemo` / `memo` は、重い計算か、子に渡す値の同一性が意味を持つときだけ使う。`useLoad` に渡す関数と、Context の値（`auth.tsx`）は同一性が意味を持つので `useCallback` / `useMemo` にしている。それ以外で迷ったら付けない。
 - React 19 なので、`ref` はふつうの props として受け取る（`forwardRef` は要らない）。Context は `<AuthContext value={...}>` の形で渡している。
 
-## 見た目（Tailwind とデジタル庁テーマ）
+## 見た目（Tailwind と index.css のテーマ）
 
-- **色・角丸・文字はテーマのクラスを使い、色コードを直書きしない**（`bg-key-900`、`text-solid-gray-800`、`rounded-8`、`text-std-16N-170`）。キーカラーは `apps/web/src/index.css` でピンクに差し替えてあり、直書きすると差し替えが効かない。
-- 指定のピンク `#F29FC2` は `key-300`。白い文字を載せない（コントラスト比 2.0）。白文字を載せる塗りは `key-900`。色の組み合わせを新しく作るときは `a11y-checks` の表で確かめる。
+- **色は `apps/web/src/index.css` の `@theme` で決めたものだけを使い、色コードを直書きしない**（`text-ink`、`text-ink-muted`、`bg-cream`、`bg-sand-50`、`bg-pink-300`、`text-pink-700` など）。Tailwind 既定の色（`gray-*`・`blue-*` など）は消してあり、書いても CSS が出ない（エラーにもならないので見落としやすい）。
+- 白い面は `rounded-3xl bg-white shadow-soft`（`Card`）、ボタンや小さなラベルは `rounded-full`。数字は `font-num`（Fredoka）。
+- ロゴのピンク `#F09DC1` は `pink-300`。白い文字を載せない（コントラスト比 2.04）。上の文字は `pink-900`。色の組み合わせを新しく作るときは `a11y-checks` の表で確かめる。
 - ボタンは `solid`（そのページで一番大事な操作 1 つ）→ `outline` → `text` の順に使い分ける。
 - 長い英数字（GitHub のユーザー名、タスク名、URL）が入る要素には `min-w-0 break-all` を付ける（既存の `UserLink`、`TaskDetailPage` の説明と同じ）。
 - 新しいクラスを付けたら `pnpm fmt` でクラスの順番を揃える。

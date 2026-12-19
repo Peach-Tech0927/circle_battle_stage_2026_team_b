@@ -1,33 +1,31 @@
 import type { ComponentProps } from "react";
 import { Link } from "react-router";
 
-// デジタル庁デザインシステムのボタンに沿った見た目。
+// ボタンの見た目。
 // 塗り（solid）= いちばん大事な操作、アウトライン（outline）= その次、テキスト（text）= 補助的な操作。
 // 塗りボタンは 1 画面に 1 つまでが目安。
 
 type Variant = "solid" | "outline" | "text";
 type Size = "lg" | "md" | "sm";
 
-/** キーボード操作のときに出る枠。黄色と黒の二重で、どの背景でも見える */
+/** キーボード操作のときに出る枠。濃いピンクの線を、部品の外へ少し離して引く（枠が乗る cream・白・薄いピンクの上でコントラスト比 3 以上） */
 export const focusRing =
-  "focus-visible:outline-solid focus-visible:outline-4 focus-visible:outline-black focus-visible:outline-offset-[calc(2/16*1rem)] focus-visible:ring-[calc(2/16*1rem)] focus-visible:ring-yellow-300";
+  "focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-pink-700";
 
-const base = `inline-flex cursor-pointer items-center justify-center text-center underline-offset-[calc(3/16*1rem)] ${focusRing}`;
+const base = `inline-flex cursor-pointer items-center justify-center gap-2 rounded-full text-center font-bold transition-colors aria-disabled:cursor-not-allowed aria-disabled:opacity-60 ${focusRing}`;
 
 const variants: Record<Variant, string> = {
-  solid:
-    "bg-key-900 text-white hover:bg-key-1000 hover:underline active:bg-key-1200 active:underline",
+  solid: "bg-pink-300 text-pink-900 shadow-sm hover:bg-pink-400 active:bg-pink-400",
   outline:
-    "border border-current bg-white text-key-900 hover:bg-key-200 hover:text-key-1000 hover:underline active:bg-key-300 active:text-key-1200 active:underline",
-  text: "text-key-900 underline hover:bg-key-50 hover:text-key-1000 hover:decoration-[calc(3/16*1rem)] active:bg-key-100 active:text-key-1200 focus-visible:bg-yellow-300",
+    "bg-white text-ink shadow-sm ring-1 ring-sand-300 ring-inset hover:bg-sand-50 hover:ring-sand-500 active:bg-sand-100",
+  text: "text-pink-700 hover:bg-pink-50 hover:text-pink-800 active:bg-pink-100",
 };
 
 const sizes: Record<Size, string> = {
-  lg: "min-h-14 min-w-[136px] rounded-8 px-4 py-3 text-oln-16B-100",
-  md: "min-h-12 min-w-24 rounded-8 px-4 py-2 text-oln-16B-100",
-  // 見た目は 36px だが、押せる範囲を上下に 5px ずつ広げて 44px 以上を確保する
-  // （枠線つきのボタンは、枠線の内側が基準になるぶん 1px ずつ足りなくなるため、4px ではなく 5px）
-  sm: "relative min-h-9 min-w-20 rounded-6 px-3 py-0.5 text-oln-16B-100 after:absolute after:inset-x-0 after:-inset-y-[5px]",
+  lg: "min-h-14 min-w-[136px] px-8 py-3 text-lg",
+  md: "min-h-12 min-w-24 px-6 py-2 text-base",
+  // 見た目は 36px だが、押せる範囲を上下に 4px ずつ広げて 44px 以上を確保する
+  sm: "relative min-h-9 min-w-20 px-4 py-1 text-sm after:absolute after:inset-x-0 after:-inset-y-1",
 };
 
 function classes(variant: Variant, size: Size, className?: string): string {

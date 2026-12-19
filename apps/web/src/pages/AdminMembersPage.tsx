@@ -52,9 +52,9 @@ export function AdminMembersPage() {
       {state.status === "ready" && (
         <Card title={`メンバー（${state.data.length} 人）`}>
           {state.data.length === 0 ? (
-            <p>まだ誰もログインしていません。</p>
+            <p className="text-ink-muted">まだ誰もログインしていません。</p>
           ) : (
-            <ul className="flex w-full flex-col divide-y divide-solid-gray-420">
+            <ul className="flex w-full flex-col gap-3">
               {state.data.map((member) => (
                 <MemberRow
                   key={member.id}
@@ -84,24 +84,24 @@ function MemberRow({
   const label = `${displayName(member)} さん`;
   const disabled = member.disabledAt !== null;
   return (
-    <li className="flex flex-col gap-3 py-4 first:pt-0 last:pb-0">
+    <li className="flex flex-col gap-3 rounded-2xl bg-sand-50 p-4">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <UserBadge user={member} />
         {member.isAdmin && <Badge>運営</Badge>}
         <Badge tone="neutral">{disabled ? "無効" : "有効"}</Badge>
       </div>
-      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1">
-        <dt className="text-std-16B-170">GitHub</dt>
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
+        <dt className="font-bold text-ink-muted">GitHub</dt>
         <dd className="break-all">{member.githubUsername}</dd>
         {member.disabledAt !== null && (
           <>
-            <dt className="text-std-16B-170">無効にした日時</dt>
+            <dt className="font-bold text-ink-muted">無効にした日時</dt>
             <dd>{formatJst(member.disabledAt)}</dd>
           </>
         )}
       </dl>
       {self ? (
-        <p className="text-solid-gray-600">自分自身は無効にできません。</p>
+        <p className="text-sm text-ink-muted">自分自身は無効にできません。</p>
       ) : (
         <>
           <div>

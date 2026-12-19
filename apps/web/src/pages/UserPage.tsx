@@ -100,8 +100,8 @@ function UserPageContent({ userId }: { userId: string }) {
         <div className="flex min-w-0 items-center gap-4">
           <Avatar url={data.user.avatarUrl} name={name} size="lg" />
           <div className="min-w-0">
-            <p className="text-std-20B-150 break-all text-solid-gray-900">{name}</p>
-            <p className="break-all">
+            <p className="text-xl font-black break-all">{name}</p>
+            <p className="text-sm break-all text-ink-muted">
               <span className="sr-only">GitHub のユーザー名 </span>@{data.user.githubUsername}
             </p>
           </div>
@@ -130,23 +130,23 @@ function UserHistoryList({ userId, first }: { userId: string; first: Page<Public
   );
   const list = usePagedList(first, fetchHistory);
   if (list.items.length === 0) {
-    return <p>まだ、ポイントを獲得していません。</p>;
+    return <p className="text-ink-muted">まだ、ポイントを獲得していません。</p>;
   }
   return (
     <>
-      <ol aria-label="獲得履歴" className="flex w-full flex-col divide-y divide-solid-gray-420">
+      <ol aria-label="獲得履歴" className="flex w-full flex-col divide-y divide-sand-200">
         {list.items.map((item) => (
           <li
             key={item.id}
-            className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1 py-3 first:pt-0"
+            className="flex items-start justify-between gap-4 py-3 first:pt-0 last:pb-0"
           >
             <div className="flex min-w-0 flex-col gap-1">
               <p className="break-all">『{item.taskTitle}』をクリア</p>
-              <p className="text-solid-gray-700">
+              <p className="text-xs text-ink-muted">
                 <time dateTime={item.createdAt}>{formatDateTime(item.createdAt)}</time>
               </p>
             </div>
-            <p className="text-std-18B-160 text-solid-gray-900">
+            <p className="shrink-0 font-num text-lg font-semibold">
               {formatSignedPoints(item.points)}
             </p>
           </li>

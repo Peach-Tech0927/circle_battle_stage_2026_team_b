@@ -19,7 +19,7 @@ SKILL.md の「コントラストと色」の補足。色の組み合わせを�
 | UI の部品の境目（入力欄の枠、チェックの印、アイコン）、フォーカス枠（1.4.11） | 3:1 以上（隣の色に対して） |
 | 押せない部品、飾り、ロゴ                                                      | 対象外                     |
 
-`text-std-16N-170` などの 16px の文字は本文扱い。`text-std-20B-150` のような 20px 太字は大きな文字扱い。迷ったら 4.5:1 を目指す。
+`text-base`（16px）や `text-sm` の文字は本文扱い。`text-2xl font-black`（24px 太字）の見出しは大きな文字扱い。迷ったら 4.5:1 を目指す。
 
 ## 2. 計算のしかた
 
@@ -42,28 +42,31 @@ const ratio = (a, b) => {
   const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p);
   return ((x + 0.05) / (y + 0.05)).toFixed(2);
 };
-console.log(ratio("#ba1f76", "#ffffff"));
+console.log(ratio("#a3245f", "#ffffff"));
 ```
 
-半透明の色（`opacity-gray-*`）は、下の背景と混ぜた色にしてから計算する。
+半透明の色（`bg-white/80` など）は、下の背景と混ぜた色にしてから計算する。
 
 ## 3. 色の値の出どころ
 
-- `key-*`（ピンク）: `apps/web/src/index.css` の `@theme` で上書きしている。**ここを変えたら、下の表を計算し直す。**
-- それ以外（`solid-gray-*`、`error-*`、`success-*`、`yellow-*`）: `@digital-go-jp/tailwind-theme-plugin` の `dist/v4.css`（`apps/web/node_modules/` の下。依存を入れていない作業場所には無い）。
+すべて `apps/web/src/index.css` の `@theme` で決めている（Tailwind 既定の色は `--color-*: initial` で消してある）。**ここを変えたら、下の表を計算し直す。**
 
-| 名前       | 値                      | 名前           | 値      |
-| ---------- | ----------------------- | -------------- | ------- |
-| key-50     | #faf0f4                 | solid-gray-420 | #949494 |
-| key-100    | #fbe0eb                 | solid-gray-536 | #767676 |
-| key-200    | #fbcadd                 | solid-gray-600 | #666666 |
-| key-300    | #f29fc2（指定のピンク） | solid-gray-700 | #4d4d4d |
-| key-700    | #dc4592                 | solid-gray-800 | #333333 |
-| key-800    | #cb3383                 | solid-gray-900 | #1a1a1a |
-| key-900    | #ba1f76                 | error-1        | #ec0000 |
-| key-1000   | #9a1660                 | error-2        | #ce0000 |
-| key-1200   | #620a3c                 | success-1      | #259d63 |
-| yellow-300 | #ffd43d                 | success-2      | #197a4b |
+| 名前      | 値      | 名前       | 値                      |
+| --------- | ------- | ---------- | ----------------------- |
+| ink       | #3b2a22 | pink-50    | #fff3f8                 |
+| ink-muted | #6e5a50 | pink-100   | #fde4ef                 |
+| cream     | #fff8fa | pink-200   | #fbcfe2                 |
+| sand-50   | #fbf6f2 | pink-300   | #f09dc1（ロゴのピンク） |
+| sand-100  | #f6efea | pink-400   | #ea86b3                 |
+| sand-200  | #efe7e1 | pink-700   | #a3245f                 |
+| sand-300  | #e2d6ce | pink-800   | #861c4d                 |
+| sand-500  | #a8968b | pink-900   | #3a1426                 |
+| sand-600  | #8f7e73 | mint-100   | #dff5ea                 |
+| red-50    | #fdf0ee | mint-300   | #3fb585（ロゴの緑）     |
+| red-200   | #f6c6bf | mint-700   | #1f6e4f                 |
+| red-700   | #b42318 | butter-100 | #fff0c7                 |
+| amber-100 | #ffebd1 | butter-300 | #ffe898（ロゴの黄）     |
+| amber-800 | #8a4b00 | butter-800 | #6b4e00                 |
 
 ## 4. 組み合わせの表
 
@@ -71,52 +74,43 @@ console.log(ratio("#ba1f76", "#ffffff"));
 
 ### 文字
 
-| 文字 / 背景                 | 比    | 判定           | どこで使うか                                                         |
-| --------------------------- | ----- | -------------- | -------------------------------------------------------------------- |
-| white / key-900             | 5.92  | OK             | 塗りボタン（`solid`）                                                |
-| white / key-1000            | 7.90  | OK             | 塗りボタンの hover                                                   |
-| white / key-300             | 2.00  | **NG**         | 使わない（指定のピンクに白文字）                                     |
-| key-900 / white             | 5.92  | OK             | リンク、アウトライン・テキストのボタン、`Badge`                      |
-| key-900 / key-50            | 5.31  | OK             | 自分の行、テキストボタンの hover 前後                                |
-| key-900 / key-100           | 4.78  | OK             |                                                                      |
-| key-900 / key-200           | 4.12  | **NG**         | アウトラインボタンの hover は文字を key-1000 にしているので OK（下） |
-| key-900 / key-300           | 2.97  | **NG**         | 本文には使わない                                                     |
-| key-900 / yellow-300        | 4.16  | **NG**         | テキストボタンのフォーカス時（背景が黄色、文字が key-900 のまま）    |
-| key-1000 / key-50           | 7.09  | OK             | テキストボタンの hover                                               |
-| key-1000 / key-200          | 5.49  | OK             | アウトラインボタンの hover                                           |
-| key-1200 / key-300          | 6.46  | OK             | アウトラインボタンの active                                          |
-| key-1200 / key-100          | 10.42 | OK             | `Avatar` の頭文字                                                    |
-| key-800 / white             | 4.84  | OK             |                                                                      |
-| key-700 / white             | 3.96  | **NG**         | 本文には使わない（大きな文字なら可）                                 |
-| solid-gray-900 / yellow-300 | 12.21 | OK             | フォーカス時の文字はこれにする                                       |
-| solid-gray-900 / white      | 17.40 | OK             | 見出し                                                               |
-| solid-gray-800 / white      | 12.63 | OK             | 本文                                                                 |
-| solid-gray-800 / key-50     | 11.33 | OK             | 薄いピンクの枠の中の本文                                             |
-| solid-gray-700 / white      | 8.45  | OK             | 日時などの補足                                                       |
-| solid-gray-700 / key-50     | 7.58  | OK             |                                                                      |
-| solid-gray-600 / white      | 5.74  | OK             | 入力欄の補足、「任意」                                               |
-| solid-gray-600 / key-50     | 5.15  | OK             |                                                                      |
-| solid-gray-536 / white      | 4.54  | OK（ぎりぎり） | 薄い補足の下限                                                       |
-| solid-gray-420 / white      | 3.03  | **NG**（文字） | 枠線用。文字に使わない                                               |
-| error-1 / white             | 4.60  | OK（ぎりぎり） | エラー文、「※必須」                                                  |
-| error-1 / key-50            | 4.12  | **NG**         | 薄いピンクの上のエラー文は error-2 にする                            |
-| error-2 / key-50            | 5.20  | OK             | 薄いピンクの上のエラー文                                             |
-| error-2 / white             | 5.79  | OK             |                                                                      |
-| success-1 / white           | 3.45  | **NG**（文字） | 文字には success-2                                                   |
-| success-2 / white           | 5.35  | OK             |                                                                      |
+| 文字 / 背景             | 比    | 判定   | どこで使うか                                    |
+| ----------------------- | ----- | ------ | ----------------------------------------------- |
+| pink-900 / pink-300     | 7.87  | OK     | 塗りボタン（`solid`）、ナビの現在地             |
+| pink-900 / pink-400     | 6.54  | OK     | 塗りボタンの hover                              |
+| white / pink-300        | 2.04  | **NG** | 使わない（ロゴのピンクに白文字）                |
+| ink / white             | 13.63 | OK     | 本文、見出し、アウトラインボタン                |
+| ink / cream             | 13.02 | OK     | ページの背景の上の本文                          |
+| white / ink             | 13.63 | OK     | `PillNav` の選んでいるタブ                      |
+| ink-muted / white       | 6.48  | OK     | 補足、日時、説明                                |
+| ink-muted / cream       | 6.19  | OK     |                                                 |
+| ink-muted / sand-50     | 6.04  | OK     | 一覧の行の補足                                  |
+| ink-muted / sand-200    | 5.30  | OK     | `Badge` の `neutral`                            |
+| ink-muted / pink-100    | 5.41  | OK     |                                                 |
+| pink-700 / white        | 7.06  | OK     | リンク（`TextLink`）、テキストのボタン          |
+| pink-700 / pink-50      | 6.53  | OK     | テキストのボタンの hover                        |
+| pink-700 / pink-100     | 5.89  | OK     |                                                 |
+| pink-800 / pink-100     | 7.66  | OK     | 「運営画面へ」、ポイントの札、`Avatar` の頭文字 |
+| mint-700 / mint-100     | 5.41  | OK     | 成長タスクのポイント、`Badge` の `success`      |
+| butter-800 / butter-100 | 6.83  | OK     | `Badge` の `waiting`（承認待ち）                |
+| butter-800 / butter-300 | 6.35  | OK     | 1 位の印                                        |
+| amber-800 / amber-100   | 5.85  | OK     | `Badge` の `full`（満員）                       |
+| red-700 / red-50        | 5.91  | OK     | エラーの `Notice`、「※必須」                    |
+| red-700 / white         | 6.57  | OK     | 入力欄のエラー文                                |
 
 ### UI の部品とフォーカス枠（3:1 の基準）
 
-| 部品 / 背景             | 比    | 判定           | どこで使うか                                                                                                     |
-| ----------------------- | ----- | -------------- | ---------------------------------------------------------------------------------------------------------------- |
-| solid-gray-600 / white  | 5.74  | OK             | 入力欄の枠                                                                                                       |
-| error-1 / white         | 4.60  | OK             | エラーの欄の枠、エラーの `Notice` の枠                                                                           |
-| key-900 / white         | 5.92  | OK             | アウトラインボタンの枠、`Badge` の枠                                                                             |
-| black / yellow-300      | 14.74 | OK             | `focusRing`（黒い枠 + 黄色の輪）。黄色は白の上で 1.43 だが、黒の枠が白に対して 21:1 あるので、どの背景でも見える |
-| solid-gray-420 / white  | 3.03  | OK（ぎりぎり） | カードや一覧の区切り線                                                                                           |
-| solid-gray-420 / key-50 | 2.72  | **NG**         | 入力欄など、境目が操作に必要な部品には使わない（飾りの区切りなら可）                                             |
-| key-300 / white         | 2.00  | **NG**         | 飾りの枠（`RankingPage` の囲み、`Avatar` の縁）だけに使う。境目が操作に必要な部品には使わない                    |
-| key-300 / key-50        | 1.79  | **NG**         | 同上                                                                                                             |
+| 部品 / 背景         | 比   | 判定   | どこで使うか                                                                                        |
+| ------------------- | ---- | ------ | --------------------------------------------------------------------------------------------------- |
+| sand-600 / white    | 3.89 | OK     | 入力欄の枠                                                                                          |
+| red-700 / white     | 6.57 | OK     | エラーの欄の枠                                                                                      |
+| pink-700 / cream    | 6.74 | OK     | `focusRing`。枠は部品の外（`outline-offset-2`）に出るので、隣は cream・白・薄いピンクになる         |
+| pink-700 / white    | 7.06 | OK     | 同上                                                                                                |
+| pink-700 / pink-300 | 3.46 | OK     | ピンクの面の上のフォーカス枠（あいさつの帯の中など）                                                |
+| pink-700 / ink      | 1.93 | **NG** | 濃い面のすぐ外に枠が来る置き方をしない                                                              |
+| sand-500 / white    | 2.84 | **NG** | 境目が操作に必要な部品には使わない（アウトラインボタンの hover の輪は、文字で押せると分かるので可） |
+| sand-300 / white    | 1.42 | **NG** | 飾りの輪・区切りだけに使う                                                                          |
+| pink-300 / white    | 2.04 | **NG** | 飾り（自分の行の輪など）だけに使う                                                                  |
 
 ## 5. 使われている場所での注意
 

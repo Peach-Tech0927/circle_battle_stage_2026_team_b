@@ -2,6 +2,7 @@ import { type PublicUser, adminApproveResponseSchema } from "@app/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { client, failureOf, type LoadFailure } from "../api";
 import type { ActionResultValue } from "../components/ActionResult";
+import { Avatar } from "../components/Avatar";
 import { Button } from "../components/Button";
 import { ConfirmAction } from "../components/ConfirmAction";
 import { displayName } from "../format";
@@ -28,13 +29,8 @@ export function formatJst(iso: string): string {
 export function UserBadge({ user }: { user: PublicUser }) {
   return (
     <span className="flex min-w-0 items-center gap-2">
-      {user.avatarUrl ? (
-        // 名前を隣に出しているので、画像は読み上げない
-        <img src={user.avatarUrl} alt="" className="size-8 shrink-0 rounded-full" />
-      ) : (
-        <span aria-hidden="true" className="size-8 shrink-0 rounded-full bg-solid-gray-200" />
-      )}
-      <span className="min-w-0 break-all">{displayName(user)}</span>
+      <Avatar url={user.avatarUrl} name={displayName(user)} />
+      <span className="min-w-0 font-bold break-all">{displayName(user)}</span>
     </span>
   );
 }

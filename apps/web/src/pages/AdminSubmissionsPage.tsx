@@ -5,14 +5,13 @@ import {
   adminRecentGrantsResponseSchema,
   adminSubmissionsResponseSchema,
 } from "@app/shared";
-import { Link } from "react-router";
 import { client, responseError } from "../api";
 import { useMe } from "../auth";
 import { ActionResult } from "../components/ActionResult";
-import { focusRing } from "../components/Button";
 import { Card } from "../components/Card";
 import { LoadError, Loading } from "../components/LoadState";
 import { PageTitle } from "../components/PageTitle";
+import { TextLink } from "../components/TextLink";
 import { displayName } from "../format";
 import {
   ActionButton,
@@ -44,8 +43,6 @@ async function fetchLists(): Promise<Lists> {
     recent: adminRecentGrantsResponseSchema.parse(await recentRes.json()).items,
   };
 }
-
-const linkClass = `rounded-4 text-key-900 underline hover:text-key-1000 ${focusRing}`;
 
 export function AdminSubmissionsPage() {
   const me = useMe();
@@ -91,9 +88,9 @@ export function AdminSubmissionsPage() {
         <>
           <Card title={`承認待ち（${state.data.submissions.length} 件）`}>
             {state.data.submissions.length === 0 ? (
-              <p>承認待ちの参加はありません。</p>
+              <p className="text-ink-muted">承認待ちの参加はありません。</p>
             ) : (
-              <ul className="flex w-full flex-col divide-y divide-solid-gray-420">
+              <ul className="flex w-full flex-col gap-3">
                 {state.data.submissions.map((item) => (
                   <SubmissionRow
                     key={item.progressId}
@@ -107,11 +104,13 @@ export function AdminSubmissionsPage() {
           </Card>
 
           <Card title="最近の承認">
-            <p>間違えて承認したときは、ここから取り消せます。取り消すと承認待ちに戻ります。</p>
+            <p className="text-sm text-ink-muted">
+              間違えて承認したときは、ここから取り消せます。取り消すと承認待ちに戻ります。
+            </p>
             {state.data.recent.length === 0 ? (
-              <p>まだ承認したものはありません。</p>
+              <p className="text-ink-muted">まだ承認したものはありません。</p>
             ) : (
-              <ul className="flex w-full flex-col divide-y divide-solid-gray-420">
+              <ul className="flex w-full flex-col gap-3">
                 {state.data.recent.map((item) => (
                   <RecentGrantRow
                     key={item.entryId}
@@ -139,24 +138,22 @@ type RowProps<T> = {
 function SubmissionRow({ item, mine, actions }: RowProps<AdminSubmission>) {
   const label = `${displayName(item.user)} さんの「${item.task.title}」`;
   return (
-    <li className="flex flex-col gap-3 py-4 first:pt-0 last:pb-0">
+    <li className="flex flex-col gap-3 rounded-2xl bg-sand-50 p-4">
       <UserBadge user={item.user} />
-      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1">
-        <dt className="text-std-16B-170">タスク</dt>
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
+        <dt className="font-bold text-ink-muted">タスク</dt>
         <dd className="break-all">
-          <Link to={`/admin/tasks/${item.task.id}/participants`} className={linkClass}>
-            {item.task.title}
-          </Link>
+          <TextLink to={`/admin/tasks/${item.task.id}/participants`}>{item.task.title}</TextLink>
         </dd>
-        <dt className="text-std-16B-170">種類</dt>
+        <dt className="font-bold text-ink-muted">種類</dt>
         <dd>{TASK_TYPE_LABELS[item.task.type]}</dd>
-        <dt className="text-std-16B-170">配点</dt>
+        <dt className="font-bold text-ink-muted">配点</dt>
         <dd>{item.task.rewardPoints} ポイント</dd>
-        <dt className="text-std-16B-170">依頼の日時</dt>
+        <dt className="font-bold text-ink-muted">依頼の日時</dt>
         <dd>{formatJst(item.submittedAt)}</dd>
       </dl>
       {mine ? (
-        <p className="text-solid-gray-600">
+        <p className="text-sm text-ink-muted">
           自分の分は承認できません。ほかの運営に依頼してください。
         </p>
       ) : (
@@ -192,22 +189,20 @@ function SubmissionRow({ item, mine, actions }: RowProps<AdminSubmission>) {
 function RecentGrantRow({ item, mine, actions }: RowProps<AdminRecentGrant>) {
   const label = `${displayName(item.user)} さんの「${item.taskTitle}」`;
   return (
-    <li className="flex flex-col gap-3 py-4 first:pt-0 last:pb-0">
+    <li className="flex flex-col gap-3 rounded-2xl bg-sand-50 p-4">
       <UserBadge user={item.user} />
-      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1">
-        <dt className="text-std-16B-170">タスク</dt>
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
+        <dt className="font-bold text-ink-muted">タスク</dt>
         <dd className="break-all">
-          <Link to={`/admin/tasks/${item.taskId}/participants`} className={linkClass}>
-            {item.taskTitle}
-          </Link>
+          <TextLink to={`/admin/tasks/${item.taskId}/participants`}>{item.taskTitle}</TextLink>
         </dd>
-        <dt className="text-std-16B-170">付けたポイント</dt>
+        <dt className="font-bold text-ink-muted">付けたポイント</dt>
         <dd>{item.points} ポイント</dd>
-        <dt className="text-std-16B-170">承認の日時</dt>
+        <dt className="font-bold text-ink-muted">承認の日時</dt>
         <dd>{formatJst(item.createdAt)}</dd>
       </dl>
       {mine ? (
-        <p className="text-solid-gray-600">自分の分は取り消せません。</p>
+        <p className="text-sm text-ink-muted">自分の分は取り消せません。</p>
       ) : (
         <>
           <div>

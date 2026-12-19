@@ -53,7 +53,7 @@ export function ConfirmAction({
     <div
       role="group"
       aria-labelledby={questionId}
-      className="w-full rounded-12 border-[3px] border-key-900 bg-white p-4"
+      className="w-full rounded-2xl bg-white p-4 ring-2 ring-pink-300"
       onKeyDown={(e) => {
         if (e.key === "Escape") cancel();
       }}
@@ -62,11 +62,11 @@ export function ConfirmAction({
         id={questionId}
         ref={questionRef}
         tabIndex={-1}
-        className={`rounded-4 text-std-17B-170 text-solid-gray-900 ${focusRing}`}
+        className={`rounded-lg font-bold text-ink ${focusRing}`}
       >
         {question}
       </p>
-      {detail && <div className="mt-1 text-std-16N-170 text-solid-gray-800">{detail}</div>}
+      {detail && <div className="mt-1 text-sm text-ink-muted">{detail}</div>}
       <div className="mt-3 flex flex-wrap items-center gap-4">
         {/* 押せない状態にしても、フォーカスが外れないよう同じボタンのまま文だけ替える */}
         <Button variant="outline" size={size} onClick={onConfirm} aria-disabled={busy}>

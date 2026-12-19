@@ -3,10 +3,31 @@ import { useState } from "react";
 import { Link, Outlet, useMatch, useNavigate } from "react-router";
 import { useAuth } from "../auth";
 import { displayName } from "../format";
-import { Button, ButtonLink, focusRing } from "./Button";
+import { Avatar } from "./Avatar";
+import { Badge } from "./Badge";
+import { Button, focusRing } from "./Button";
 import { Notice } from "./Notice";
 
-// 全ページ共通の枠。上にヘッダー（アプリ名、ページへのリンク、ログイン中の人、画面の切り替え、ログアウト）を置く。
+// 全ページ共通の枠。上にヘッダー（ロゴ、ページへのリンク、ログイン中の人、画面の切り替え、ログアウト）を置く。
+
+/** メンバー画面の主なページへのリンク 1 つ。いまのページはピンクで塗り、aria-current でも伝える */
+function NavLink({ to, current, children }: { to: string; current: boolean; children: string }) {
+  return (
+    <li className="flex-1 lg:flex-none">
+      <Link
+        to={to}
+        aria-current={current ? "page" : undefined}
+        className={`flex min-h-11 items-center justify-center rounded-full px-3 text-sm whitespace-nowrap min-[400px]:px-5 ${focusRing} ${
+          current
+            ? "bg-pink-300 font-bold text-pink-900"
+            : "font-medium text-ink-muted hover:bg-sand-50 hover:text-ink"
+        }`}
+      >
+        {children}
+      </Link>
+    </li>
+  );
+}
 
 export function Layout() {
   const { me, logout } = useAuth();
@@ -17,6 +38,11 @@ export function Layout() {
   const onTasks = useMatch("/tasks/*") !== null;
   const onRanking = useMatch("/ranking") !== null;
   const onMe = useMatch("/me") !== null;
+  // 横にランキングの小窓を並べるホーム・タスク一覧と、急上昇を 3 列に並べるランキングは広く、それ以外は読みやすい幅に絞る
+  // （フックは毎回同じ順に呼ぶ必要があるので、|| でつながず先に呼んでおく）
+  const onHome = useMatch("/") !== null;
+  const onTaskList = useMatch("/tasks") !== null;
+  const wide = onHome || onTaskList || onRanking;
 
   async function onLogout() {
     setLogoutError(null);
@@ -29,72 +55,68 @@ export function Layout() {
   }
 
   return (
-    <div className="min-h-screen bg-white font-sans text-solid-gray-800">
-      <header className="border-b border-solid-gray-420">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 py-4">
-          <div className="flex items-center gap-3">
+    <div className="min-h-screen">
+      <header className="mx-auto max-w-6xl px-4 pt-4 sm:px-8 sm:pt-5">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+          <div className="flex items-center gap-2">
             <Link
               to="/"
-              className={`rounded-4 text-std-20B-150 text-solid-gray-900 hover:underline ${focusRing}`}
+              className={`flex items-center gap-2 rounded-full pr-2 text-lg font-black text-ink ${focusRing}`}
             >
-              {APP_NAME}
+              {/* 隣にアプリ名があるので、ロゴは読み上げない */}
+              <img src="/logo.png" alt="" width={36} height={36} className="size-9" />
+              {/* 狭い画面ではロゴだけを見せ、アプリ名は読み上げにだけ使う（ヘッダーを 2 段に収めるため） */}
+              <span className="sr-only sm:not-sr-only">{APP_NAME}</span>
             </Link>
             {/* いま運営画面にいることを、色だけでなく言葉でも伝える */}
-            {inAdmin && (
-              <span className="rounded-4 border border-key-900 px-2 py-0.5 text-oln-14B-100 text-key-900">
-                運営画面
-              </span>
-            )}
+            {inAdmin && <Badge>運営画面</Badge>}
           </div>
 
-          {/* メンバー画面の主なページへのリンク。運営画面では、運営用の操作の邪魔をしないよう出さない */}
+          {/* メンバー画面の主なページへのリンク。運営画面では、運営用の操作の邪魔をしないよう出さない。
+              lg より狭い画面ではヘッダーの 2 段目に横いっぱいで並べる。そのとき見た目はアカウントの操作が先になるが、
+              キーボードで使う人の多い広い画面の並び（ロゴ → ナビ → アカウント）に、HTML の順を合わせている */}
           {me && !inAdmin && (
-            <nav aria-label="メイン" className="flex flex-wrap items-center gap-x-2 gap-y-3">
-              <ButtonLink
-                to="/tasks"
-                variant="text"
-                size="sm"
-                aria-current={onTasks ? "page" : undefined}
-              >
-                タスク
-              </ButtonLink>
-              <ButtonLink
-                to="/ranking"
-                variant="text"
-                size="sm"
-                aria-current={onRanking ? "page" : undefined}
-              >
-                ランキング
-              </ButtonLink>
-              <ButtonLink
-                to="/me"
-                variant="text"
-                size="sm"
-                aria-current={onMe ? "page" : undefined}
-              >
-                マイページ
-              </ButtonLink>
+            <nav
+              aria-label="メイン"
+              className="order-last w-full lg:order-none lg:mx-auto lg:w-auto"
+            >
+              <ul className="flex gap-1 rounded-full bg-white p-1 shadow-soft">
+                <NavLink to="/tasks" current={onTasks}>
+                  タスク
+                </NavLink>
+                <NavLink to="/ranking" current={onRanking}>
+                  ランキング
+                </NavLink>
+                <NavLink to="/me" current={onMe}>
+                  マイページ
+                </NavLink>
+              </ul>
             </nav>
           )}
 
           {me && (
-            <nav aria-label="アカウント" className="flex flex-wrap items-center gap-x-4 gap-y-3">
-              <span className="min-w-0 text-std-16N-170 break-all">
-                {displayName(me)}
+            <nav aria-label="アカウント" className="ml-auto flex items-center gap-1 sm:gap-2">
+              {/* 運営の人にだけ、画面の切り替えを出す。本当の権限チェックは API 側で行っている */}
+              {me.isAdmin && (
+                <Link
+                  to={inAdmin ? "/" : "/admin"}
+                  className={`flex min-h-9 items-center rounded-full bg-pink-100 px-3.5 text-sm font-bold whitespace-nowrap text-pink-800 hover:bg-pink-200 ${focusRing}`}
+                >
+                  {inAdmin ? "メンバー画面へ" : "運営画面へ"}
+                </Link>
+              )}
+              <span className="flex min-w-0 items-center gap-2 pl-1">
+                <Avatar url={me.avatarUrl} name={displayName(me)} />
+                {/* 狭い画面ではアイコンだけを見せ、名前は読み上げにだけ使う */}
+                {/* lg:not-sr-only は overflow を戻すので、省略（truncate）は内側の要素に付ける */}
+                <span className="sr-only lg:not-sr-only">
+                  <span className="block max-w-40 truncate text-sm font-bold">
+                    {displayName(me)}
+                  </span>
+                </span>
                 <span className="sr-only">としてログイン中</span>
               </span>
-              {/* 運営の人にだけ、画面の切り替えを出す。本当の権限チェックは API 側で行っている */}
-              {me.isAdmin &&
-                (inAdmin ? (
-                  <ButtonLink to="/" variant="outline" size="sm">
-                    メンバー画面へ
-                  </ButtonLink>
-                ) : (
-                  <ButtonLink to="/admin" variant="outline" size="sm">
-                    運営画面へ
-                  </ButtonLink>
-                ))}
-              <Button variant="text" size="sm" onClick={onLogout}>
+              <Button variant="text" size="sm" onClick={onLogout} className="min-w-0">
                 ログアウト
               </Button>
             </nav>
@@ -102,7 +124,11 @@ export function Layout() {
         </div>
       </header>
 
-      <main className="mx-auto flex max-w-5xl flex-col gap-8 px-4 py-10">
+      <main
+        className={`mx-auto flex flex-col gap-6 px-4 pt-6 pb-16 sm:px-8 sm:pt-8 ${
+          wide ? "max-w-6xl" : "max-w-3xl"
+        }`}
+      >
         {logoutError && (
           <Notice kind="error" title="ログアウトできませんでした">
             まだログインしたままです。もう一度お試しください。（{logoutError}）
