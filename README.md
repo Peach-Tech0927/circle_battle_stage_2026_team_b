@@ -168,6 +168,7 @@ URL は `https://discord.com/api/webhooks/（ID）/（トークン）` の形で
 | `/admin/submissions/:progressId`    | サイトで提出された内容（承認・非承認）                 | 運営の人                                                 |
 | `/admin/tasks`                      | 運営用のタスク一覧（参加者の画面への入口）             | 運営の人                                                 |
 | `/admin/tasks/:taskId/participants` | タスクごとの参加者（承認・非承認・取り消し）           | 運営の人                                                 |
+| `/admin/tasks/:taskId/quiz`         | クイズの問題の編集                                     | 運営の人                                                 |
 | `/admin/tasks/new`                  | タスクの作成                                           | 運営の人                                                 |
 | `/admin/members`                    | メンバーの一覧と、無効化・解除                         | 運営の人                                                 |
 | `/admin/notifications/new`          | お知らせの作成                                         | 運営の人                                                 |
@@ -322,13 +323,15 @@ Workers の Rate Limiting バインディングで、短いあいだに同じ人
 
 ## 運営のタスク API
 
-運営がタスクを作成・編集・削除するための API です。URL は `/api/admin/` 以下で、運営以外は断られます（未ログインは 401、メンバーは 403）。入力の形は `packages/shared/src/index.ts` の `createTaskSchema`・`updateTaskSchema`、応答の形は `taskSchema` にあり、ルートは `apps/api/src/tasks/admin-routes.ts`、編集の書き込みは `apps/api/src/tasks/task-edit.ts` にあります。
+運営がタスクを作成・編集・削除するための API です。URL は `/api/admin/` 以下で、運営以外は断られます（未ログインは 401、メンバーは 403）。入力の形は `packages/shared/src/index.ts` の `createTaskSchema`・`updateTaskSchema`、応答の形は `taskSchema` にあり、ルートは `apps/api/src/tasks/admin-routes.ts`、編集の書き込みは `apps/api/src/tasks/task-edit.ts`、クイズの問題の編集（#75）は `apps/api/src/tasks/admin-quiz-routes.ts` と `quiz-edit.ts` にあります。
 
-| URL                               | すること                                                                                                                                                 |
-| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST /api/admin/tasks`           | 作成。全項目と種類（`type`）が必要。締め切りはいまより後だけ。201 で作ったタスク。募集中（`open`）で作ると、全員向けの「新しいタスクの公開」の通知を作る |
-| `PATCH /api/admin/tasks/:taskId`  | 編集（部分更新）。送った項目だけを変え、省いた項目は変えない。200 で編集後のタスク                                                                       |
-| `DELETE /api/admin/tasks/:taskId` | 削除。台帳に 1 行でも記録があれば消さない（409 `has_point_entries`）。204                                                                                |
+| URL                                 | すること                                                                                                                                                                                                                                                                                                                                                                       |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `POST /api/admin/tasks`             | 作成。全項目と種類（`type`）が必要。締め切りはいまより後だけ。201 で作ったタスク。募集中（`open`）で作ると、全員向けの「新しいタスクの公開」の通知を作る                                                                                                                                                                                                                       |
+| `PATCH /api/admin/tasks/:taskId`    | 編集（部分更新）。送った項目だけを変え、省いた項目は変えない。200 で編集後のタスク                                                                                                                                                                                                                                                                                             |
+| `DELETE /api/admin/tasks/:taskId`   | 削除。台帳に 1 行でも記録があれば消さない（409 `has_point_entries`）。204                                                                                                                                                                                                                                                                                                      |
+| `GET /api/admin/tasks/:taskId/quiz` | クイズの問題を正解つきで読む。200 で `{ revision, questions, updatedAt }`。タスクがない・提出のしかたがクイズでないときは 404                                                                                                                                                                                                                                                  |
+| `PUT /api/admin/tasks/:taskId/quiz` | クイズの問題を置き換える。本文は `{ revision, questions }`（`questions` の決まりは作成と同じ）。`revision` が読んだときの版のままなら全体を置き換えて版を 1 進め、200 で新しい `{ revision, questions, updatedAt }`。版が違えば 409 `edit_conflict`（ほかの運営が先に編集した）。合格した人の進捗・台帳・回答の記録は変えない。挑戦中の人の古い版での回答は 409 `quiz_changed` |
 
 - 編集では、定員（`capacity`）と締め切り（`closesAt`）に `null` を送ると「なし」に戻ります。何も送らない `{}`、知らない項目、種類（`type`。作成後は変えられない）は 400 `invalid_input` です。
 - 成長タスクは定員・締め切りを持てません。編集では、送った値と DB の今の値を合わせた結果で確かめます（成長タスクに定員だけを送ると 400）。

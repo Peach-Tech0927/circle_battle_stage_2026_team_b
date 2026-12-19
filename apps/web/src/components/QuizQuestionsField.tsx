@@ -5,6 +5,7 @@ import {
   QUIZ_PROMPT_MAX,
   QUIZ_QUESTIONS_MAX,
   type QuizInput,
+  type QuizQuestion,
 } from "@app/shared";
 import { useEffect, useRef } from "react";
 import { Button, focusRing } from "./Button";
@@ -46,6 +47,25 @@ export function emptyQuestion(): QuizQuestionDraft {
   };
 }
 
+/**
+ * 保存した問題（API の応答）を、入力中の問題にする。クイズの編集（AdminQuizEditPage）で、読み込んだ問題を入力欄に入れるのに使う。
+ * previous を渡すと、同じ位置の問題・選択肢の key を使い回す（保存のあとに入力欄を作り直さず、フォーカスを保つため）
+ */
+export function toQuizDrafts(
+  questions: readonly QuizQuestion[],
+  previous: readonly QuizQuestionDraft[] = [],
+): QuizQuestionDraft[] {
+  return questions.map((question, q) => ({
+    key: previous[q]?.key ?? newKey(),
+    prompt: question.prompt,
+    choices: question.choices.map((text, c) => ({
+      key: previous[q]?.choices[c]?.key ?? newKey(),
+      text,
+    })),
+    answerIndex: question.answerIndex,
+  }));
+}
+
 /** 入力中の問題を、API に送る形にする。正解が未選択なら answerIndex を送らず、スキーマの「正解を選んでください」にする */
 export function toQuizInput(
   questions: readonly QuizQuestionDraft[],
@@ -80,6 +100,7 @@ export function toQuizErrors(
 const promptId = (id: string, q: number) => `${id}-${q}-prompt`;
 const choiceId = (id: string, q: number, c: number) => `${id}-${q}-choice-${c}`;
 const answerId = (id: string, q: number, c: number) => `${id}-${q}-answer-${c}`;
+const moveId = (id: string, q: number, direction: "up" | "down") => `${id}-${q}-${direction}`;
 
 /** エラーのある最初の入力欄の id（画面の並び順）。エラーの要約のリンクから移る先 */
 export function firstQuizErrorId(
@@ -108,6 +129,7 @@ export function QuizQuestionsField({
   questions,
   errors,
   readOnly = false,
+  reorderable = false,
   onChange,
   clearErrors,
 }: {
@@ -116,6 +138,8 @@ export function QuizQuestionsField({
   errors: QuizErrors;
   /** 送信中は入力欄を readOnly にする（disabled にするとフォーカスが外れる） */
   readOnly?: boolean;
+  /** 問題の並べ替え（「上へ」「下へ」）を出す。クイズの編集（AdminQuizEditPage）で使い、作成画面では出さない */
+  reorderable?: boolean;
   onChange: (questions: QuizQuestionDraft[]) => void;
   clearErrors: (keys: string[] | null) => void;
 }) {
@@ -146,6 +170,23 @@ export function QuizQuestionsField({
     // 消した位置の問題（最後なら 1 つ前の問題）の問題文へ移る
     focusAfter.current = promptId(id, Math.min(q, questions.length - 2));
     onChange(questions.filter((_, index) => index !== q));
+    clearErrors(null);
+  }
+
+  /**
+   * 問題を 1 つ上か下へ動かす。端の問題では何もしない（ボタンは aria-disabled で残し、フォーカスの行き先を消さない）。
+   * 動かしたあとは、動かした問題の同じボタンへフォーカスを移す（続けて押せば、さらに動かせる）
+   */
+  function moveQuestion(q: number, direction: "up" | "down") {
+    const to = direction === "up" ? q - 1 : q + 1;
+    const moving = questions[q];
+    const other = questions[to];
+    if (readOnly || !moving || !other) return;
+    focusAfter.current = moveId(id, to, direction);
+    onChange(
+      questions.map((question, index) => (index === q ? other : index === to ? moving : question)),
+    );
+    // エラーのキーは問題の位置で決まるので、位置がずれたら全部消す
     clearErrors(null);
   }
 
@@ -195,7 +236,32 @@ export function QuizQuestionsField({
             {/* legend は fieldset の最初の子に置く決まりなので、削除のボタンは次の行に置く */}
             <legend className="font-bold text-ink">問題 {q + 1}</legend>
             {questions.length > 1 && (
-              <div className="-mt-2 flex justify-end">
+              <div className="-mt-2 flex flex-wrap justify-end gap-3">
+                {/* 並べ替え（編集の画面だけ）。端の問題でもボタンは消さず aria-disabled にし、動かしたあとのフォーカスの行き先を残す */}
+                {reorderable && (
+                  <>
+                    <Button
+                      id={moveId(id, q, "up")}
+                      variant="text"
+                      size="sm"
+                      onClick={() => moveQuestion(q, "up")}
+                      aria-disabled={readOnly || q === 0}
+                    >
+                      上へ
+                      <span className="sr-only">（問題 {q + 1}）</span>
+                    </Button>
+                    <Button
+                      id={moveId(id, q, "down")}
+                      variant="text"
+                      size="sm"
+                      onClick={() => moveQuestion(q, "down")}
+                      aria-disabled={readOnly || q === questions.length - 1}
+                    >
+                      下へ
+                      <span className="sr-only">（問題 {q + 1}）</span>
+                    </Button>
+                  </>
+                )}
                 <Button
                   variant="text"
                   size="sm"

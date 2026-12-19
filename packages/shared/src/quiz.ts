@@ -67,13 +67,47 @@ export const quizQuestionsSchema = z
 
 /**
  * タスクの作成（POST /api/admin/tasks）で、提出のしかたがクイズのときに送る問題。
- * 編集（#75 の PR 4）でも同じ形の questions を受け取る予定
+ * 編集（PUT /api/admin/tasks/:taskId/quiz）も同じ quizQuestionsSchema で questions を受け取る
  */
 export const quizInputSchema = z.strictObject(
   { questions: quizQuestionsSchema },
   "クイズは { questions } の形で指定してください",
 );
 export type QuizInput = z.infer<typeof quizInputSchema>;
+
+/** 版（quizzes.revision）。回答と編集の本文で、読んだときの版として送る */
+const quizRevisionInput = z
+  .number("版は整数で指定してください")
+  .int("版は整数で指定してください")
+  .min(1, "版は1以上で指定してください");
+
+/**
+ * クイズの問題の編集（PUT /api/admin/tasks/:taskId/quiz、#75 の PR 4）の本文。
+ * revision は読み込んだときの版で、いまの版と違えば 409 edit_conflict（ほかの運営が先に編集した）。
+ * questions は作成と同じ決まりで、全体を置き換える（問題の追加・削除・並べ替え・文と正解の変更をまとめて送る）
+ */
+export const quizEditBodySchema = z.strictObject(
+  { revision: quizRevisionInput, questions: quizQuestionsSchema },
+  "本文は { revision, questions } の形で指定してください",
+);
+export type QuizEditBody = z.infer<typeof quizEditBodySchema>;
+
+/**
+ * 運営が読む・保存したクイズ（GET・PUT /api/admin/tasks/:taskId/quiz の応答）。正解（answerIndex）を含むので、運営の API だけで返す。
+ * questions は保存のときに quizQuestionsSchema で確かめた形なので、ここでは形だけを見る
+ */
+export const adminQuizSchema = z.object({
+  revision: z.number().int().min(1),
+  questions: z.array(
+    z.object({
+      prompt: z.string(),
+      choices: z.array(z.string()),
+      answerIndex: z.number().int().nonnegative(),
+    }),
+  ),
+  updatedAt: z.string(),
+});
+export type AdminQuiz = z.infer<typeof adminQuizSchema>;
 
 /**
  * メンバーに配るクイズ（GET /api/tasks/:taskId の quiz）。方式がクイズで、本人が参加中のときだけ返す。
@@ -93,10 +127,7 @@ export type MemberQuiz = z.infer<typeof memberQuizSchema>;
  */
 export const quizAnswerBodySchema = z.strictObject(
   {
-    revision: z
-      .number("版は整数で指定してください")
-      .int("版は整数で指定してください")
-      .min(1, "版は1以上で指定してください"),
+    revision: quizRevisionInput,
     answers: z
       .array(
         z

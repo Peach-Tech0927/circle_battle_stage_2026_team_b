@@ -6,8 +6,10 @@ import {
   createTaskSchema,
   memberQuizSchema,
   memberTaskDetailSchema,
+  adminQuizSchema,
   quizAnswerBodySchema,
   quizAnswerIssues,
+  quizEditBodySchema,
   quizQuestionSchema,
   quizQuestionsSchema,
 } from "./index";
@@ -192,5 +194,57 @@ describe("回答", () => {
     const qs = [question, { ...question, answerIndex: 0 }];
     expect(countCorrect(qs, [1, 0])).toBe(2);
     expect(countCorrect(qs, [1, 1])).toBe(1);
+  });
+});
+
+describe("quizEditBodySchema（問題の編集の本文、#75 の PR 4）", () => {
+  test("版と問題を送れば通る。問題の決まりは作成と同じ", () => {
+    expect(quizEditBodySchema.safeParse({ revision: 1, questions: questions(1) }).success).toBe(
+      true,
+    );
+    expect(quizEditBodySchema.safeParse({ revision: 3, questions: questions(10) }).success).toBe(
+      true,
+    );
+    expect(pathsOf(quizEditBodySchema.safeParse({ revision: 1, questions: [] }))).toEqual([
+      "questions",
+    ]);
+    expect(
+      pathsOf(quizEditBodySchema.safeParse({ revision: 1, questions: questions(11) })),
+    ).toEqual(["questions"]);
+    expect(
+      pathsOf(
+        quizEditBodySchema.safeParse({
+          revision: 1,
+          questions: [{ ...question, prompt: "あ".repeat(QUIZ_PROMPT_MAX + 1) }],
+        }),
+      ),
+    ).toEqual(["questions.0.prompt"]);
+  });
+
+  test.each([
+    ["版がない", { questions: questions(1) }],
+    ["版が 0", { revision: 0, questions: questions(1) }],
+    ["版が小数", { revision: 1.5, questions: questions(1) }],
+    ["版が文字列", { revision: "1", questions: questions(1) }],
+  ])("%s なら revision の issue", (_, body) => {
+    expect(pathsOf(quizEditBodySchema.safeParse(body))).toEqual(["revision"]);
+  });
+
+  test("知らない項目と、問題がないのは断る", () => {
+    expect(
+      quizEditBodySchema.safeParse({ revision: 1, questions: questions(1), taskId: "x" }).success,
+    ).toBe(false);
+    expect(pathsOf(quizEditBodySchema.safeParse({ revision: 1 }))).toEqual(["questions"]);
+  });
+});
+
+describe("adminQuizSchema（運営が読むクイズ）", () => {
+  test("正解を含めて返す", () => {
+    const parsed = adminQuizSchema.parse({
+      revision: 2,
+      questions: [question],
+      updatedAt: "2026-12-19T00:00:00.000Z",
+    });
+    expect(parsed.questions[0]?.answerIndex).toBe(1);
   });
 });

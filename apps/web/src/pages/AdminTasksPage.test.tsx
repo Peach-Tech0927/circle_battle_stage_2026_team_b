@@ -134,3 +134,22 @@ test("上限で切ったときは、一覧のあとに案内を出す", async ()
   const note = screen.getByText("新しい 200 件までを表示しています。");
   expect(list.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
+
+test("クイズの行だけに「問題を編集」のリンクを出す（#75）", async () => {
+  mockApi({
+    "GET /api/auth/me": () => Response.json({ user: admin }),
+    "GET /api/tasks": () =>
+      taskList([
+        memberTask({ id: T2, title: "ももポのクイズ", type: "growth", submissionMethod: "quiz" }),
+        memberTask({ id: T1, title: "README を書く", type: "growth", submissionMethod: "site" }),
+      ]),
+  });
+  renderApp("/admin/tasks");
+
+  const list = await screen.findByRole("list", { name: "タスクの一覧" });
+  const [quiz, site] = within(list).getAllByRole("listitem");
+  expect(
+    within(quiz!).getByRole("link", { name: "問題を編集（ももポのクイズ）" }).getAttribute("href"),
+  ).toBe(`/admin/tasks/${T2}/quiz`);
+  expect(within(site!).queryByRole("link", { name: /問題を編集/ })).toBeNull();
+});

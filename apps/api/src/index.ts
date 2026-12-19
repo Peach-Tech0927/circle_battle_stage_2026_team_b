@@ -8,6 +8,7 @@ import { authRateLimit, writeRateLimit } from "./rate-limit";
 import { taskRoutes } from "./tasks/routes";
 import { quizRoutes } from "./tasks/quiz-routes";
 import { adminTaskRoutes } from "./tasks/admin-routes";
+import { adminQuizRoutes } from "./tasks/admin-quiz-routes";
 import { adminApprovalRoutes } from "./tasks/admin-approval-routes";
 import { rankingRoutes, timelineRoutes } from "./points/routes";
 import { adminMemberRoutes } from "./users/admin-member-routes";
@@ -30,6 +31,8 @@ const adminRoutes = new Hono<AppEnv>()
     }),
   )
   .route("/tasks", adminTaskRoutes)
+  // クイズの問題の読み取りと編集（#75）。adminTaskRoutes と同じ /api/admin/tasks の下
+  .route("/tasks", adminQuizRoutes)
   // メンバーの一覧と、無効化・解除
   .route("/members", adminMemberRoutes)
   // 名札デバイスの登録・割り当て・無効化
