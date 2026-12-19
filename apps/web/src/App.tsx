@@ -9,6 +9,7 @@ import { Notice } from "./components/Notice";
 import { PageTitle, focusPageTitle } from "./components/PageTitle";
 import { AdminHomePage } from "./pages/AdminHomePage";
 import { AdminMembersPage } from "./pages/AdminMembersPage";
+import { AdminNotificationFormPage } from "./pages/AdminNotificationFormPage";
 import { AdminParticipantsPage } from "./pages/AdminParticipantsPage";
 import { AdminSubmissionsPage } from "./pages/AdminSubmissionsPage";
 import { AdminTaskNewPage } from "./pages/AdminTaskNewPage";
@@ -30,7 +31,7 @@ import { UnreadCountProvider } from "./unreadCount";
 //   /         … ログインした人（メンバー画面）
 //   /tasks/*  … ログインした人（タスクの一覧・詳細。運営も参加できる）
 //   /notifications/* … ログインした人（お知らせの一覧・詳細）
-//   /admin/*  … 運営の人（運営画面）
+//   /admin/*  … 運営の人（運営画面。お知らせの作成・編集もここ）
 // ここでの出し分けは見た目の整理で、本当の権限チェックは API 側（/api/admin/*）で行っている。
 
 /**
@@ -122,6 +123,8 @@ export function App() {
                 <Route path="submissions" element={<AdminSubmissionsPage />} />
                 <Route path="tasks/:taskId/participants" element={<AdminParticipantsPage />} />
                 <Route path="members" element={<AdminMembersPage />} />
+                <Route path="notifications/new" element={<AdminNotificationFormPage />} />
+                <Route path="notifications/:id/edit" element={<AdminNotificationFormPage />} />
                 <Route path="*" element={<NotFoundPage />} />
               </Route>
               <Route path="*" element={<NotFoundPage />} />

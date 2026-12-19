@@ -29,6 +29,18 @@ export function AdminHomePage() {
         <ButtonLink to="/admin/tasks/new">タスクを作成する</ButtonLink>
       </Card>
 
+      <Card title="お知らせ">
+        <p>
+          全員に届くお知らせを書きます。出したお知らせは、お知らせの一覧から開いて編集・削除できます。
+        </p>
+        <ButtonLink to="/notifications" variant="outline">
+          お知らせの一覧を見る
+        </ButtonLink>
+        <ButtonLink to="/admin/notifications/new" variant="outline">
+          お知らせを作成する
+        </ButtonLink>
+      </Card>
+
       <Card title="メンバー">
         <p>
           ログインしたことのある人の一覧です。関係のない人がログインしていたら、ここから無効にできます。
