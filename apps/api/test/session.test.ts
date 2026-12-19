@@ -112,11 +112,10 @@ describe("期限の延長", () => {
 
     const { res } = await me(`session=${s.token}`);
     const stored = (await storedExpiresAt(s.token)) ?? 0;
-    const cap = s.expiresAt - 3600 + 10 * DAY;
-    expect(Math.abs(stored - cap)).toBeLessThanOrEqual(2);
-    expect(
-      Math.abs((maxAgeOf(setCookiesOf(res, "session")[0]) ?? 0) - 10 * DAY),
-    ).toBeLessThanOrEqual(2);
+    // 行を入れた時点の「いま」+ 10 日 = ログイン + 60 日（ちょうど上限）
+    expect(stored).toBe(s.expiresAt - 3600 + 10 * DAY);
+    const maxAge = maxAgeOf(setCookiesOf(res, "session")[0]) ?? 0;
+    expect(Math.abs(maxAge - (stored - nowSec()))).toBeLessThanOrEqual(2);
   });
 
   test("上限の直前では、使うたびに書き込まない", async () => {
