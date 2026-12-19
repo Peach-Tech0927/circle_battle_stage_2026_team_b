@@ -26,6 +26,7 @@ function summary(fields: Partial<MySummaryResponse> = {}): MySummaryResponse {
     totalRank: null,
     weekRank: null,
     activeTasks: [],
+    adminReleasedTasks: [],
     history: { items: [], nextCursor: null },
     ...fields,
   };

@@ -35,6 +35,18 @@ export function formatDateTime(iso: string): string {
   return `${p.year}年${p.month}月${p.day}日 ${p.hour}:${p.minute}`;
 }
 
+const monthDayFormat = new Intl.DateTimeFormat("ja-JP", {
+  timeZone: "Asia/Tokyo",
+  month: "numeric",
+  day: "numeric",
+});
+
+/** ISO 8601 の日時を「12月19日」の形にする（日本時間）。運営に参加を取り消された日に使う */
+export function formatMonthDay(iso: string): string {
+  const p = partsOf(monthDayFormat, new Date(iso));
+  return `${p.month}月${p.day}日`;
+}
+
 /** 日付を「12月14日（月）」の形にする（日本時間） */
 function formatDay(date: Date): string {
   const p = partsOf(dayFormat, date);

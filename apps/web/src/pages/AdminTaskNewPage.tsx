@@ -7,7 +7,6 @@ import {
   TASK_TYPE_LABELS,
   closesAtPastIssues,
   createTaskSchema,
-  taskTextLength,
 } from "@app/shared";
 import {
   type FormEvent,
@@ -21,10 +20,12 @@ import {
 import { useLocation, useNavigate } from "react-router";
 import { client } from "../api";
 import { Button, focusRing } from "../components/Button";
+import { borderFor, inputClass } from "../components/formStyles";
 import { ConfirmAction } from "../components/ConfirmAction";
 import { SessionExpired } from "../components/LoadState";
 import { Notice } from "../components/Notice";
 import { PageTitle } from "../components/PageTitle";
+import { RemainingCount } from "../components/RemainingCount";
 import { TextLink } from "../components/TextLink";
 
 // 運営がタスクを新しく作るページ（/admin/tasks/new）。
@@ -207,12 +208,6 @@ function toFieldErrors(issues: readonly { path: readonly unknown[]; message: str
 
 const INVALID_INPUT_MESSAGE = "入力内容を確認してください";
 const FAILED_MESSAGE = "処理に失敗しました。もう一度お試しください";
-
-const inputClass = `w-full rounded-2xl border bg-white px-4 py-3 text-ink ${focusRing}`;
-
-function borderFor(error: string | undefined) {
-  return error ? "border-2 border-red-700" : "border-sand-600 hover:border-ink";
-}
 
 /** 項目名の横に付ける「※必須 / 任意」の印 */
 function RequirementMark({ required = false }: { required?: boolean }) {
@@ -412,22 +407,6 @@ function describedBy(id: string, hint: boolean, error: string | undefined, count
     .filter(Boolean)
     .join(" ");
   return { "aria-describedby": ids || undefined, "aria-invalid": error ? true : undefined };
-}
-
-/**
- * 「残り◯文字」の表示。保存するときと同じく、前後の空白を取って NFC にしてからコードポイントで数える（taskTextLength）。
- * 打つたびに読み上げるとうるさいので live region にはせず、aria-describedby で入力欄に結び付ける
- */
-function RemainingCount({ id, value, max }: { id: string; value: string; max: number }) {
-  const left = max - taskTextLength(value);
-  return (
-    <p
-      id={`${id}-count`}
-      className={`text-sm ${left < 0 ? "font-bold text-red-700" : "text-ink-muted"}`}
-    >
-      {left >= 0 ? `残り${left}文字` : `${-left}文字多すぎます`}
-    </p>
-  );
 }
 
 /**
