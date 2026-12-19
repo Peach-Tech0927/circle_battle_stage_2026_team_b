@@ -215,7 +215,7 @@ describe("戻る", () => {
     const { location } = await openEdit();
     await userEvent.type(screen.getByLabelText(/タイトル/), "を頼む");
     await userEvent.click(screen.getByRole("button", { name: "戻る" }));
-    expect(screen.getByRole("button", { name: "内容を消して戻る" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "内容を消して移る" })).toBeTruthy();
     expect(location()).toBe(EDIT);
   });
 });

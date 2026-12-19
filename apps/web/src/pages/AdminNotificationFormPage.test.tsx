@@ -224,7 +224,7 @@ test("編集で、保存していない入力があるときに「戻る」を�
   await userEvent.click(screen.getByRole("button", { name: "戻る" }));
   expect(
     screen.getByRole("group", {
-      name: "入力した内容は保存されていません。戻ると消えますが、よろしいですか？",
+      name: "入力した内容は保存されていません。ページを移ると消えますが、よろしいですか？",
     }),
   ).toBeTruthy();
 });

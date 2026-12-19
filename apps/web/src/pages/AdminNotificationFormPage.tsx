@@ -7,11 +7,11 @@ import {
   announcementDetailSchema,
   announcementInputSchema,
 } from "@app/shared";
-import { type FormEvent, type MouseEvent, useCallback, useId, useRef, useState } from "react";
+import { type FormEvent, useCallback, useId, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
 import { client, RATE_LIMITED_MESSAGE, responseError } from "../api";
 import { Button, ButtonLink } from "../components/Button";
-import { ConfirmAction } from "../components/ConfirmAction";
+import { LeaveGuard } from "../components/LeaveGuard";
 import {
   FAILED_MESSAGE,
   Field,
@@ -139,8 +139,8 @@ function NotificationForm({ mode }: { mode: Mode }) {
   const [submit, setSubmit] = useState<FormSubmit>({ status: "idle" });
   /** 送信中か。state は次の描画まで変わらないので、同じ描画のうちに 2 回押されても止められるよう ref で持つ */
   const submittingRef = useRef(false);
-  /** 入力の途中で「戻る」を押し、確認を出しているところ。押した「戻る」（やめたらフォーカスを戻す先）を持つ */
-  const [confirmingBack, setConfirmingBack] = useState<{ opener: HTMLElement } | null>(null);
+  /** 作成に成功して、自分で詳細へ移るところか。このときは、入力が残っていても確かめない */
+  const createdRef = useRef(false);
 
   const f = (name: FieldName) => `${id}-${name}`;
 
@@ -154,13 +154,6 @@ function NotificationForm({ mode }: { mode: Mode }) {
     // URL を直接開いたときは戻る先がないので、作るときは運営画面のホーム、直すときはそのお知らせへ移る
     if (location.key === "default") navigate(mode.kind === "edit" ? detailPath(mode.id) : "/admin");
     else navigate(-1);
-  }
-
-  function goBack(e: MouseEvent<HTMLButtonElement>) {
-    // 保存していない入力があれば、消えてしまう前に確かめる
-    const dirty = values.title !== baseline.title || values.body !== baseline.body;
-    if (dirty) setConfirmingBack({ opener: e.currentTarget });
-    else leave();
   }
 
   /** エラーの要約のリンクから、その項目の入力欄へフォーカスを移す */
@@ -221,6 +214,7 @@ function NotificationForm({ mode }: { mode: Mode }) {
           return;
         }
         // 作成したら、できたお知らせの詳細へ移る（送り先は応答の ID）。移った先の見出しへフォーカスが移る（PageTitle）
+        createdRef.current = true;
         navigate(detailPath(saved.id));
         return;
       }
@@ -270,25 +264,18 @@ function NotificationForm({ mode }: { mode: Mode }) {
   }
 
   const loading = submit.status === "loading";
+  /** 保存していない入力があるか */
+  const dirty = values.title !== baseline.title || values.body !== baseline.body;
   return (
     <>
       <div>
-        <Button variant="text" size="sm" onClick={goBack} className="-ml-3">
+        <Button variant="text" size="sm" onClick={leave} className="-ml-3">
           <span aria-hidden="true">←</span>
           戻る
         </Button>
       </div>
-      {/* alert / confirm は使わず、ページの中に出す。やめたら（Esc でも）押した「戻る」へフォーカスを戻す */}
-      {confirmingBack && (
-        <ConfirmAction
-          question="入力した内容は保存されていません。戻ると消えますが、よろしいですか？"
-          confirmLabel="内容を消して戻る"
-          cancelLabel="入力を続ける"
-          opener={confirmingBack.opener}
-          onConfirm={leave}
-          onCancel={() => setConfirmingBack(null)}
-        />
-      )}
+      {/* 入力の途中なら、「戻る」でもナビのリンクでも、移る前に確かめる。alert / confirm は使わず、ページの中に出す */}
+      <LeaveGuard dirty={dirty} allowRef={createdRef} />
 
       {editing ? (
         <PageTitle title="お知らせを編集">
