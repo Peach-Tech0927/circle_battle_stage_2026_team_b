@@ -69,6 +69,16 @@ test("「もっと見る」で 401 なら、ボタンの代わりにログイン
     expect(document.activeElement).not.toBe(document.body);
     expect(document.activeElement?.contains(relogin)).toBe(true);
   });
+  // フォーカスを移す囲みは、名前と説明で読ませる。中に live region を重ねない（通知とフォーカスで二重に読まれないように）
+  const box = document.activeElement;
+  expect(box?.getAttribute("role")).toBe("group");
+  expect(document.getElementById(box?.getAttribute("aria-labelledby") ?? "")?.textContent).toBe(
+    "ログインの期限が切れました",
+  );
+  expect(document.getElementById(box?.getAttribute("aria-describedby") ?? "")?.textContent).toBe(
+    "ログインし直してください。",
+  );
+  expect(box?.querySelector('[role="alert"], [role="status"]')).toBeNull();
   expect(screen.queryByText("続きを読み込めませんでした")).toBeNull();
 
   auth.expire();

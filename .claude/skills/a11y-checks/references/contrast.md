@@ -101,7 +101,7 @@ console.log(ratio("#a3245f", "#ffffff"));
 | amber-800 / amber-100   | 5.85  | OK     | `Badge` の `full`（満員）                          |
 | red-700 / red-50        | 5.91  | OK     | エラーの `Notice`、「※必須」                       |
 | red-700 / white         | 6.57  | OK     | 入力欄のエラー文                                   |
-| white / red-700         | 6.57  | OK     | 確定ボタン（`danger`）。hover は明るさ 90%（7.62） |
+| white / red-700         | 6.57  | OK     | 確定ボタン（`danger`）。hover は明るさ 90%（6.09） |
 
 ### UI の部品とフォーカス枠（3:1 の基準）
 

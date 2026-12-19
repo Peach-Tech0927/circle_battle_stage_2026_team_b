@@ -11,25 +11,25 @@ description: "apps/web（React 19 + react-router + Tailwind v4 + index.css の�
 
 このリポジトリには、読み込み・エラー・表記・見た目の道具がすでに揃っている。新しく作る前に必ず探し、あれば使う。似たものを作ると、表記や 401 の扱いが画面ごとにずれていく（実際に運営画面で起きた）。
 
-| 用途                                                       | 使うもの                                                                                     | 場所                                                                    |
-| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| 画面を開いたときの読み込み                                 | `useLoad`                                                                                    | `apps/web/src/useLoad.ts`                                               |
-| 「もっと見る」で続きを足す一覧                             | `usePagedList` と `LoadMore`                                                                 | `apps/web/src/usePagedList.ts`、`apps/web/src/components/LoadState.tsx` |
-| 読み込み中・失敗・401 の表示                               | `Loading`、`LoadError`（`reason="unauthorized"` で再ログインの案内になる）、`SessionExpired` | `apps/web/src/components/LoadState.tsx`                                 |
-| API の失敗を例外にする                                     | `responseError`、`failureOf`、`UnauthorizedError`                                            | `apps/web/src/api.ts`                                                   |
-| URL から来た ID の形                                       | `isId`                                                                                       | `apps/web/src/ids.ts`                                                   |
-| 取り消せない操作の前の確認                                 | `ConfirmAction`                                                                              | `apps/web/src/components/ConfirmAction.tsx`                             |
-| ボタンで行った操作の結果（成功・失敗・401）                | `ActionResult`（値の型は `ActionResultValue`）                                               | `apps/web/src/components/ActionResult.tsx`                              |
-| 日時・ポイント・順位・名前                                 | `formatDateTime`、`formatPoints`、`formatSignedPoints`、`formatRank`、`displayName`          | `apps/web/src/format.ts`                                                |
-| ポイントの表示（見える「10pt」と読み上げの「10ポイント」） | `Points`（`signed` で「+10pt」）。文の中に入れるときは `pointsSpeech`                        | `apps/web/src/components/Points.tsx`、`apps/web/src/format.ts`          |
-| タイトル・説明の文字数（「残り◯文字」）                    | `taskTextLength`、`TASK_TITLE_MAX`、`TASK_DESCRIPTION_MAX`                                   | `packages/shared/src/index.ts`                                          |
-| タスクの状態の言葉                                         | `recruitmentLabel`、`myStatusLabel`、`conflictMessage`、`isSubdued` など                     | `apps/web/src/taskDisplay.ts`                                           |
-| 押すと消えるボタンのあとのフォーカス                       | `focusPageTitle`（いまのページの h1 へ移す）                                                 | `apps/web/src/components/PageTitle.tsx`                                 |
-| ボタン・リンク                                             | `Button`、`ButtonLink`、`ButtonAnchor`、`TextLink`、`focusRing`                              | `apps/web/src/components/Button.tsx`、`TextLink.tsx`                    |
-| 枠・結果表示・見出し                                       | `Card`、`Notice`、`PageTitle`、`Badge`                                                       | `apps/web/src/components/`                                              |
-| ユーザーの表示                                             | `UserLink`（アイコン + ページへのリンク）、`Avatar`                                          | `apps/web/src/components/`                                              |
-| ログイン中の人                                             | `useMe`（ログイン必須のページ）、`useAuth`                                                   | `apps/web/src/auth.tsx`                                                 |
-| 画面と API で共有する型・zod スキーマ・ラベル              | `createTaskSchema`、`TASK_TYPE_LABELS` など                                                  | `packages/shared/src/index.ts`                                          |
+| 用途                                                       | 使うもの                                                                                      | 場所                                                                    |
+| ---------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| 画面を開いたときの読み込み                                 | `useLoad`                                                                                     | `apps/web/src/useLoad.ts`                                               |
+| 「もっと見る」で続きを足す一覧                             | `usePagedList` と `LoadMore`                                                                  | `apps/web/src/usePagedList.ts`、`apps/web/src/components/LoadState.tsx` |
+| 読み込み中・失敗・401 の表示                               | `Loading`、`LoadError`（`reason="unauthorized"` で再ログインの案内になる）、`SessionExpired`  | `apps/web/src/components/LoadState.tsx`                                 |
+| API の失敗を例外にする                                     | `responseError`、`failureOf`、`UnauthorizedError`                                             | `apps/web/src/api.ts`                                                   |
+| URL から来た ID の形                                       | `isId`                                                                                        | `apps/web/src/ids.ts`                                                   |
+| 取り消せない操作の前の確認                                 | `ConfirmAction`                                                                               | `apps/web/src/components/ConfirmAction.tsx`                             |
+| ボタンで行った操作の結果（成功・失敗・401）                | `ActionResult`（値の型は `ActionResultValue`）                                                | `apps/web/src/components/ActionResult.tsx`                              |
+| 日時・ポイント・順位・名前                                 | `formatDateTime`、`formatPoints`、`formatSignedPoints`、`formatRank`、`displayName`           | `apps/web/src/format.ts`                                                |
+| ポイントの表示（見える「10pt」と読み上げの「10ポイント」） | `Points`（`signed` で「+10pt」）。数字と単位を分けて書く箇所の読み上げ用の文は `pointsSpeech` | `apps/web/src/components/Points.tsx`、`apps/web/src/format.ts`          |
+| タイトル・説明の文字数（「残り◯文字」）                    | `taskTextLength`、`TASK_TITLE_MAX`、`TASK_DESCRIPTION_MAX`                                    | `packages/shared/src/index.ts`                                          |
+| タスクの状態の言葉                                         | `recruitmentLabel`、`myStatusLabel`、`conflictMessage`、`isSubdued` など                      | `apps/web/src/taskDisplay.ts`                                           |
+| 押すと消えるボタンのあとのフォーカス                       | `focusPageTitle`（いまのページの h1 へ移す）                                                  | `apps/web/src/components/PageTitle.tsx`                                 |
+| ボタン・リンク                                             | `Button`、`ButtonLink`、`ButtonAnchor`、`TextLink`、`focusRing`                               | `apps/web/src/components/Button.tsx`、`TextLink.tsx`                    |
+| 枠・結果表示・見出し                                       | `Card`、`Notice`、`PageTitle`、`Badge`                                                        | `apps/web/src/components/`                                              |
+| ユーザーの表示                                             | `UserLink`（アイコン + ページへのリンク）、`Avatar`                                           | `apps/web/src/components/`                                              |
+| ログイン中の人                                             | `useMe`（ログイン必須のページ）、`useAuth`                                                    | `apps/web/src/auth.tsx`                                                 |
+| 画面と API で共有する型・zod スキーマ・ラベル              | `createTaskSchema`、`TASK_TYPE_LABELS` など                                                   | `packages/shared/src/index.ts`                                          |
 
 部品が足りないときは、README の「見た目の作り方」の色・形の決まりに沿って `apps/web/src/components/` に足す。使えない理由があって既存のものを使わないときは、その理由をユーザーに伝える。
 

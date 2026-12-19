@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import type { LoadFailure } from "../api";
 import { useAuth } from "../auth";
 import { Button, focusRing } from "./Button";
@@ -131,6 +131,8 @@ export function LoadMore({
   // 続きを読もうとして 401 になったときも「もっと見る」が消えるので、同じくログインし直す案内へ移す
   const unauthorized = !finished && hasMore && error === "unauthorized";
   const expired = useRef<HTMLDivElement>(null);
+  const expiredTitleId = useId();
+  const expiredBodyId = useId();
   useEffect(() => {
     const active = document.activeElement;
     if (unauthorized && (active === null || active === document.body)) expired.current?.focus();
@@ -147,8 +149,16 @@ export function LoadMore({
   // ログインし直すまで続きは読めないので、「もっと見る」の代わりに案内を出す
   if (error === "unauthorized") {
     return (
-      <div ref={expired} tabIndex={-1} className={`w-full rounded-2xl ${focusRing}`}>
-        <SessionExpired />
+      // フォーカスを移す囲みなので、操作の結果（ActionResult）と同じく、名前と説明で読ませて live region は重ねない
+      <div
+        ref={expired}
+        tabIndex={-1}
+        role="group"
+        aria-labelledby={expiredTitleId}
+        aria-describedby={expiredBodyId}
+        className={`w-full rounded-2xl ${focusRing}`}
+      >
+        <SessionExpired live={false} titleId={expiredTitleId} bodyId={expiredBodyId} />
       </div>
     );
   }

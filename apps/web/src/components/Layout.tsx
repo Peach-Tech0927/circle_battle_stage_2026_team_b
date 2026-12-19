@@ -1,5 +1,5 @@
 import { APP_NAME } from "@app/shared";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, Outlet, useLocation, useMatch, useNavigate } from "react-router";
 import { useAuth } from "../auth";
 import { displayName } from "../format";
@@ -57,6 +57,11 @@ export function Layout() {
    */
   const [logoutFailedAt, setLogoutFailedAt] = useState<string | null>(null);
   if (logoutFailedAt !== null && logoutFailedAt !== location.key) setLogoutFailedAt(null);
+  // 応答を待つあいだに別のページへ移っていても、失敗が返った時点の場所に出せるよう、いまの場所を控えておく
+  const currentKey = useRef(location.key);
+  useEffect(() => {
+    currentKey.current = location.key;
+  }, [location.key]);
   const logoutFailed = logoutFailedAt === location.key;
   // ページの出し分け（App.tsx）と同じ決まりで判定する
   const inAdmin = useMatch("/admin/*") !== null;
@@ -82,7 +87,7 @@ export function Layout() {
     } catch (e) {
       // 利用者には決まった文だけを見せ、詳しい原因は開発者ツールに残す
       console.error("ログアウトに失敗しました", e);
-      setLogoutFailedAt(location.key);
+      setLogoutFailedAt(currentKey.current);
     }
   }
 

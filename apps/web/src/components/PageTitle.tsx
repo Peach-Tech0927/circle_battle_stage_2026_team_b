@@ -14,10 +14,11 @@ let currentHeading: HTMLHeadingElement | null = null;
  * いまのページの見出し（h1）へフォーカスを移す。見出しがなければ何もしない。
  * 「もう一度読み込む」のように、押したボタンが読み込み中の表示に替わって消える操作の前に呼ぶ
  * （そのままではフォーカスが body に落ちるため）。読み込み中と結果のあいだも同じ h1 が残る画面で使う。
- * ページを移ったときの決まり（lastPathname・focusedPathname）には触らない
+ * ページを移ったときの決まり（lastPathname・focusedPathname）には触らない。
+ * 画面は動かさない（preventScroll）。ページの下のほうの一覧をやり直したときに、表示が先頭へ飛ばないようにするため
  */
 export function focusPageTitle() {
-  currentHeading?.focus();
+  currentHeading?.focus({ preventScroll: true });
 }
 
 /** テスト用。アプリを開き直した状態（直前のページがない状態）に戻す */

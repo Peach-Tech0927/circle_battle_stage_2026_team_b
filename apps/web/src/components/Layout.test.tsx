@@ -1,7 +1,7 @@
 import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
-import { me, mockApi, renderApp } from "../../test/fake-api";
+import { deferred, me, mockApi, renderApp } from "../../test/fake-api";
 
 // 全ページ共通の枠（ヘッダーのナビなど）
 
@@ -136,4 +136,22 @@ test("ログアウトに失敗したら決まった文だけを出し（内部�
   await act(() => back());
   await screen.findByRole("heading", { level: 1, name: "ランキング" });
   expect(screen.queryByText("ログアウトできませんでした")).toBeNull();
+});
+
+test("ログアウトの応答を待つあいだに別のページへ移っていても、失敗は移った先で出す", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const response = deferred<Response>();
+  mockApi({
+    ...rankingRoutes,
+    "POST /api/auth/logout": () => response.promise,
+  });
+  const { navigate } = renderApp("/ranking");
+  await screen.findByRole("heading", { level: 1, name: "ランキング" });
+
+  await userEvent.click(screen.getByRole("button", { name: "ログアウト" }));
+  await act(() => navigate("/no-such-page"));
+  await screen.findByRole("heading", { level: 1, name: "ページが見つかりません" });
+
+  await act(async () => response.resolve(new Response(null, { status: 500 })));
+  expect((await screen.findByRole("alert")).textContent).toContain("ログアウトできませんでした");
 });
