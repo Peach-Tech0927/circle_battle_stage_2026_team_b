@@ -1,6 +1,6 @@
 import { APP_NAME } from "@app/shared";
-import { useState } from "react";
-import { Link, Outlet, useMatch, useNavigate } from "react-router";
+import { useRef, useState } from "react";
+import { Link, Outlet, useLocation, useMatch, useNavigate } from "react-router";
 import { useAuth } from "../auth";
 import { displayName } from "../format";
 import { Avatar } from "./Avatar";
@@ -9,6 +9,7 @@ import { Button, focusRing } from "./Button";
 import { Notice } from "./Notice";
 
 // 全ページ共通の枠。上にヘッダー（ロゴ、ページへのリンク、ログイン中の人、画面の切り替え、ログアウト）を置く。
+// いちばん先頭には、キーボードの利用者がヘッダーを飛ばして本文へ移れるリンク（スキップリンク）を置く。
 
 /** 主なページへのリンク 1 つ（メンバー画面・運営画面のナビ）。いまのページはピンクで塗り、aria-current でも伝える */
 function NavLink({ to, current, children }: { to: string; current: boolean; children: string }) {
@@ -32,7 +33,14 @@ function NavLink({ to, current, children }: { to: string; current: boolean; chil
 export function Layout() {
   const { me, logout } = useAuth();
   const navigate = useNavigate();
-  const [logoutError, setLogoutError] = useState<string | null>(null);
+  const location = useLocation();
+  const main = useRef<HTMLElement>(null);
+  /**
+   * ログアウトに失敗したときの場所（location.key）。別のページへ移ったら、エラーは出さない。
+   * 場所ごとに変わる key と比べて出し分け、移ったときに消すための effect を書かずに済ませる
+   */
+  const [logoutFailedAt, setLogoutFailedAt] = useState<string | null>(null);
+  const logoutFailed = logoutFailedAt === location.key;
   // ページの出し分け（App.tsx）と同じ決まりで判定する
   const inAdmin = useMatch("/admin/*") !== null;
   const onTasks = useMatch("/tasks/*") !== null;
@@ -50,17 +58,31 @@ export function Layout() {
   const wide = onHome || onTaskList || onRanking;
 
   async function onLogout() {
-    setLogoutError(null);
+    setLogoutFailedAt(null);
     try {
       await logout();
       navigate("/login");
     } catch (e) {
-      setLogoutError(e instanceof Error ? e.message : String(e));
+      // 利用者には決まった文だけを見せ、詳しい原因は開発者ツールに残す
+      console.error("ログアウトに失敗しました", e);
+      setLogoutFailedAt(location.key);
     }
   }
 
   return (
     <div className="min-h-screen">
+      {/* ふだんは隠し、フォーカスが来たときだけ左上に出す。押したら本文（main）へフォーカスを移す。
+          URL に #main を付けないよう、移動はさせない（ログイン後の戻り先 next に #main が載るのを避ける） */}
+      <a
+        href="#main"
+        onClick={(e) => {
+          e.preventDefault();
+          main.current?.focus();
+        }}
+        className={`sr-only rounded-full bg-pink-300 font-bold text-pink-900 focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-5 focus:py-2.5 ${focusRing}`}
+      >
+        本文へ移動
+      </a>
       <header className="mx-auto max-w-6xl px-4 pt-4 sm:px-8 sm:pt-5">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
           <div className="flex items-center gap-2">
@@ -149,14 +171,18 @@ export function Layout() {
         </div>
       </header>
 
+      {/* スキップリンクからプログラムでフォーカスするだけの要素なので、枠は出さない */}
       <main
-        className={`mx-auto flex flex-col gap-6 px-4 pt-6 pb-16 sm:px-8 sm:pt-8 ${
+        id="main"
+        ref={main}
+        tabIndex={-1}
+        className={`mx-auto flex flex-col gap-6 px-4 pt-6 pb-16 outline-none sm:px-8 sm:pt-8 ${
           wide ? "max-w-6xl" : "max-w-3xl"
         }`}
       >
-        {logoutError && (
+        {logoutFailed && (
           <Notice kind="error" title="ログアウトできませんでした">
-            まだログインしたままです。もう一度お試しください。（{logoutError}）
+            まだログインしたままです。もう一度お試しください。
           </Notice>
         )}
         <Outlet />

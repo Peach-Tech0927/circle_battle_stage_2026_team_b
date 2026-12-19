@@ -165,13 +165,20 @@ function BackToTasks() {
   );
 }
 
+/** 見つからないときの見出し */
+function notFoundTitle() {
+  return (
+    <PageTitle title="タスクが見つかりません">
+      削除されたか、URL が間違っている可能性があります。
+    </PageTitle>
+  );
+}
+
 function TaskNotFound() {
   return (
     <>
       <BackToTasks />
-      <PageTitle title="タスクが見つかりません">
-        削除されたか、URL が間違っている可能性があります。
-      </PageTitle>
+      {notFoundTitle()}
     </>
   );
 }
@@ -300,19 +307,31 @@ function TaskDetail({ taskId }: { taskId: string }) {
 
   const back = <BackToTasks />;
 
+  // どの表示でも、見出し（PageTitle）を戻るボタンのすぐ後ろの同じ位置に置く。
+  // 位置がそろっていると、読み込み中 → 表示・失敗 → やり直しのあいだも同じ h1 のまま中身だけが変わり、
+  // h1 にあるフォーカスが外れない（作り直されると、フォーカスが body に落ちる）
   if (load.state === "loading") {
     return (
       <>
         {back}
+        <PageTitle title="タスク" />
         <Loading />
       </>
     );
   }
-  if (load.state === "not_found") return <TaskNotFound />;
+  if (load.state === "not_found") {
+    return (
+      <>
+        {back}
+        {notFoundTitle()}
+      </>
+    );
+  }
   if (load.state === "error") {
     return (
       <>
         {back}
+        <PageTitle title="タスク" />
         <LoadError
           title="タスクを読み込めませんでした"
           reason={load.state === "error" ? load.reason : "failed"}

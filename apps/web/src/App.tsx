@@ -5,6 +5,7 @@ import { Button } from "./components/Button";
 import { Layout } from "./components/Layout";
 import { Loading } from "./components/LoadState";
 import { Notice } from "./components/Notice";
+import { PageTitle } from "./components/PageTitle";
 import { AdminHomePage } from "./pages/AdminHomePage";
 import { AdminMembersPage } from "./pages/AdminMembersPage";
 import { AdminParticipantsPage } from "./pages/AdminParticipantsPage";
@@ -34,6 +35,8 @@ function WaitForAuth() {
   if (status.state === "error") {
     return (
       <>
+        {/* 見た目は下の Notice の見出しと重なるので、h1 は読み上げとタブの名前にだけ使う */}
+        <PageTitle title="ログインを確認できませんでした" hidden />
         <Notice kind="error" title="ログイン状態を確認できませんでした">
           通信の状態か、サーバーに問題がある可能性があります。少し待ってから、もう一度お試しください。
         </Notice>

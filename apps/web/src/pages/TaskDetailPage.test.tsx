@@ -88,6 +88,27 @@ describe("表示", () => {
     expect((await screen.findByRole("alert")).textContent).toContain(
       "タスクを読み込めませんでした",
     );
+    // 失敗の画面にも h1 を置く
+    expect(screen.getByRole("heading", { level: 1, name: "タスク" })).toBeTruthy();
+  });
+
+  test("読み込み中にも h1 を置き、読み込みが済んで見出しがタスク名に変わっても、フォーカスは動かさない", async () => {
+    const detail = deferred<Response>();
+    mockApiInOrder({ [`GET /api/tasks/${T1}`]: [() => detail.promise] });
+    // 別のページから詳細へ移る（移ったときは h1 にフォーカスが移る）
+    const { navigate } = renderApp("/no-such-page");
+    await screen.findByRole("heading", { level: 1, name: "ページが見つかりません" });
+    await act(() => navigate(`/tasks/${T1}`));
+    const heading = await screen.findByRole("heading", { level: 1, name: "タスク" });
+    expect(screen.getByText("読み込み中…")).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+
+    // 読み込み中に別の場所へフォーカスを移しておく。読み込みが済んでも、そこから動かさない
+    const back = screen.getByRole("link", { name: "タスク一覧へ戻る" });
+    back.focus();
+    await act(async () => detail.resolve(Response.json(memberTask())));
+    expect(await screen.findByRole("heading", { level: 1, name: "部室の掃除" })).toBe(heading);
+    expect(document.activeElement).toBe(back);
   });
 
   test("ログインの期限が切れていたら（401）、ログインし直す案内を出す", async () => {

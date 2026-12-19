@@ -1,5 +1,6 @@
-import { screen, within } from "@testing-library/react";
-import { expect, test } from "vitest";
+import { act, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { expect, test, vi } from "vitest";
 import { me, mockApi, renderApp } from "../../test/fake-api";
 
 // 全ページ共通の枠（ヘッダーのナビなど）
@@ -89,4 +90,45 @@ test("メンバー画面では、メンバー用のナビを出し、運営の�
   renderApp("/ranking");
   expect(await screen.findByRole("navigation", { name: "メイン" })).toBeTruthy();
   expect(screen.queryByRole("navigation", { name: "運営" })).toBeNull();
+});
+
+test("スキップリンクを押すと本文（main）へフォーカスが移り、次の Tab で本文の最初の操作へ進む。URL は変えない", async () => {
+  mockApi(rankingRoutes);
+  const { location } = renderApp("/ranking");
+  await screen.findByRole("heading", { level: 1, name: "ランキング" });
+
+  // ページの先頭から Tab を押すと、最初にスキップリンクに来る
+  await userEvent.tab();
+  const skip = screen.getByRole("link", { name: "本文へ移動" });
+  expect(document.activeElement).toBe(skip);
+
+  await userEvent.keyboard("{Enter}");
+  const main = screen.getByRole("main");
+  expect(document.activeElement).toBe(main);
+  // ログイン後の戻り先に #main が載らないよう、URL は変えない
+  expect(location()).toBe("/ranking");
+
+  await userEvent.tab();
+  // ヘッダーの操作を飛ばして、本文の最初のリンク（ランキングの期間）へ進む
+  expect(document.activeElement).toBe(within(main).getByRole("link", { name: "今週" }));
+});
+
+test("ログアウトに失敗したら決まった文だけを出し（内部のエラーは出さない）、別のページへ移ると消す", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  mockApi({
+    ...rankingRoutes,
+    "POST /api/auth/logout": () => new Response(null, { status: 500 }),
+  });
+  const { navigate } = renderApp("/ranking");
+  await screen.findByRole("heading", { level: 1, name: "ランキング" });
+
+  await userEvent.click(screen.getByRole("button", { name: "ログアウト" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toBe(
+    "ログアウトできませんでしたまだログインしたままです。もう一度お試しください。",
+  );
+
+  await act(() => navigate("/no-such-page"));
+  await screen.findByRole("heading", { level: 1, name: "ページが見つかりません" });
+  expect(screen.queryByText("ログアウトできませんでした")).toBeNull();
 });
