@@ -76,8 +76,8 @@ export async function startSession(c: Context<AppEnv>, userId: string): Promise<
   const db = drizzle(c.env.DB);
   const now = nowSeconds();
   await db.batch([
-    // ついでに、期限の切れたセッションを掃除する（ログインから 60 日を過ぎたものは期限より前に切れるが、
-    // 期限は 60 日を超えて延ばさないので、遅くとも期限には消える）
+    // ついでに、期限の切れたセッションを掃除する。
+    // 期限は login + 60 日を超えないので、expires_at < now の掃除だけで足りる
     db.delete(sessions).where(lt(sessions.expiresAt, now)),
     db.delete(sessions).where(eq(sessions.id, oldToken ? await sha256Hex(oldToken) : "")),
     db.insert(sessions).values({
@@ -143,13 +143,18 @@ export const loadUser = createMiddleware<AppEnv>(async (c, next) => {
       c.set("user", row.user);
       const newExpiresAt = slidingExpiry(now, createdAt);
       if (newExpiresAt - row.expiresAt >= SESSION_EXTEND_STEP_SECONDS) {
-        const updated = await db
-          .update(sessions)
-          .set({ expiresAt: newExpiresAt })
-          .where(and(eq(sessions.id, id), eq(sessions.expiresAt, row.expiresAt)))
-          .returning({ id: sessions.id });
-        // 0 行なら、ほかのリクエストが先に延ばしたか、ログアウトで消えた。Cookie は付け直さない
-        if (updated.length > 0) extended = { token, expiresAt: newExpiresAt };
+        // 延長は付け足しの処理なので、失敗してもリクエストは続ける（今の期限のまま使える）。Cookie は付け直さない
+        try {
+          const updated = await db
+            .update(sessions)
+            .set({ expiresAt: newExpiresAt })
+            .where(and(eq(sessions.id, id), eq(sessions.expiresAt, row.expiresAt)))
+            .returning({ id: sessions.id });
+          // 0 行なら、ほかのリクエストが先に延ばしたか、ログアウトで消えた。Cookie は付け直さない
+          if (updated.length > 0) extended = { token, expiresAt: newExpiresAt };
+        } catch (e) {
+          console.error("セッションの延長に失敗しました:", e instanceof Error ? e.name : "unknown");
+        }
       }
     }
   }

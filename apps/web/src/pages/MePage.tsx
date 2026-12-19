@@ -180,7 +180,7 @@ function MyHistoryRow({ item }: { item: MyHistoryItem }) {
 /**
  * すべての端末からのログアウト。この端末もログアウトするので、確認を挟んでから送る。
  * 成功するとログイン状態が「ログアウトした」になり、ログイン必須のページの決まり（App.tsx の RequireUser）で
- * 戻り先（next）を付けずにログイン画面へ移る。失敗したら、ログインしたまま結果の表示（ActionResult）で知らせる
+ * 戻り先（next）を付けずにログイン画面へ移る。失敗したら、結果の表示（ActionResult）で知らせる
  */
 function LogoutAllSection() {
   const { logoutAll } = useAuth();
@@ -206,8 +206,9 @@ function LogoutAllSection() {
           ? { kind: "unauthorized" }
           : {
               kind: "error",
-              title: "ログアウトできませんでした",
-              message: "まだログインしたままです。もう一度お試しください。",
+              // 応答だけが失われ、サーバーでは消えていることもあるので、「ログインしたまま」とは言い切らない
+              title: "ログアウトできたか確認できませんでした",
+              message: "もう一度お試しください。",
             },
       );
     } finally {

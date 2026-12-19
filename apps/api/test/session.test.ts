@@ -1,9 +1,9 @@
 import { env } from "cloudflare:workers";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { randomToken, sha256Hex } from "../src/auth/crypto";
-import { sessions } from "../src/db/schema";
+import { sessions, users } from "../src/db/schema";
 import { app } from "../src/index";
 import { login, loginAsMember, request } from "./helpers";
 
@@ -142,6 +142,60 @@ describe("期限の延長", () => {
     // 期限が残っていても、ログインから 60 日を過ぎていれば使えない
     const old = await insertSession(user.id, { expiresIn: 5 * DAY, createdAgo: 60 * DAY + 60 });
     expect((await me(`session=${old.token}`)).userId).toBeNull();
+  });
+});
+
+describe("延長の同時実行と失敗", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  test("延長できるセッションで 2 本同時に送っても、延長の Set-Cookie は合計 1 つ以下で、期限は いま + 14 日", async () => {
+    const { user } = await loginAsMember();
+    const s = await insertSession(user.id, { expiresIn: 3600, createdAgo: DAY });
+
+    const before = nowSec();
+    const results = await Promise.all([me(`session=${s.token}`), me(`session=${s.token}`)]);
+    for (const r of results) expect(r.userId).toBe(user.id);
+    const cookies = results.flatMap((r) => setCookiesOf(r.res, "session"));
+    expect(cookies.length).toBeLessThanOrEqual(1);
+
+    const stored = (await storedExpiresAt(s.token)) ?? 0;
+    expect(stored).toBeGreaterThanOrEqual(before + 14 * DAY);
+    expect(stored).toBeLessThanOrEqual(nowSec() + 14 * DAY);
+    if (cookies[0]) {
+      expect(Math.abs((maxAgeOf(cookies[0]) ?? 0) - (stored - nowSec()))).toBeLessThanOrEqual(2);
+    }
+  });
+
+  test("延長の書き込みが失敗しても、リクエストは 500 にせず続け、Cookie は付け直さない", async () => {
+    const { user } = await loginAsMember();
+    const s = await insertSession(user.id, { expiresIn: 3600, createdAgo: DAY });
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    // UPDATE の文だけを失敗させる D1
+    const failingDb = new Proxy(env.DB, {
+      get(target, prop) {
+        if (prop === "prepare") {
+          return (sql: string) => {
+            if (/^\s*update/i.test(sql)) throw new Error("UPDATE に失敗した（テスト）");
+            return target.prepare(sql);
+          };
+        }
+        const value = Reflect.get(target, prop) as unknown;
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+
+    const res = await app.request(
+      "/api/auth/me",
+      { headers: { Cookie: `session=${s.token}` } },
+      { ...env, DB: failingDb },
+    );
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { user: { id: string } | null }).user?.id).toBe(user.id);
+    expect(setCookiesOf(res, "session")).toEqual([]);
+    expect(await storedExpiresAt(s.token)).toBe(s.expiresAt);
+    expect(errorLog).toHaveBeenCalled();
   });
 });
 
@@ -307,6 +361,20 @@ describe("POST /api/auth/logout-all", () => {
     expect(res.status).toBe(401);
     expect(await res.json()).toEqual({ ok: false, error: "unauthorized" });
     expect(await sessionCount(someone.user.id)).toBe(1);
+  });
+
+  test("無効にされた人は 401", async () => {
+    const { user, cookie } = await loginAsMember();
+    await drizzle(env.DB)
+      .update(users)
+      .set({ disabledAt: new Date().toISOString() })
+      .where(eq(users.id, user.id));
+    const res = await request("/api/auth/logout-all", {
+      method: "POST",
+      headers: { Cookie: cookie },
+    });
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ ok: false, error: "unauthorized" });
   });
 
   test("ほかのサイトからの POST は 403 で、セッションは残る", async () => {

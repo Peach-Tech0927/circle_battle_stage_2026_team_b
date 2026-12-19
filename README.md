@@ -201,7 +201,7 @@ URL は `https://discord.com/api/webhooks/（ID）/（トークン）` の形で
 ログインすると、セッションの Cookie を発行し、DB の `sessions` にその値の SHA-256 を入れます（`apps/api/src/auth/session.ts`）。
 
 - 使わなければ 14 日で切れます。使えば延びますが、最長でもログインから 60 日です（`sessions.created_at` から数えます）。60 日を過ぎたら、もう一度ログインします。
-- 延長は `loadUser` で行います。新しい期限（いま + 14 日と、ログイン + 60 日の早いほう）が今の期限より 1 日以上長いときだけ書き込むので、書き込みは 1 日 1 回までです。今の期限を `WHERE` に入れて書き込むので、同時に来たリクエストのうち延ばすのは 1 つだけです。延ばしたら、Cookie の `Max-Age` も残りの秒数で付け直します。
+- 延長は `loadUser` で行います。新しい期限（いま + 14 日と、ログイン + 60 日の早いほう）が今の期限より 1 日以上長いときだけ書き込むので、書き込みは 1 日 1 回までです。今の期限を `WHERE` に入れて書き込むので、同時に来たリクエストのうち延ばすのは 1 つだけです。延ばしたら、Cookie の `Max-Age` も残りの秒数で付け直します。延長は 1 日以上延びるときだけなので、実際の期限は 14 日・60 日より最大 1 日ほど早く切れることがあります。
 - Cookie の名前は、https では `__Host-session`（`Secure`・`Path=/`・`Domain` なし）、http の手元では `session` です（http では `Secure` を付けられず、`__Host-` の名前が使えないため）。読むのも、その環境の名前だけです。どちらも `HttpOnly`・`SameSite=Lax` です。発行・延長・削除は `session.ts` の 1 か所で行い、同じ属性を使います。
 - ログアウトやログインの応答で Cookie を発行・削除したときは、延長の Cookie を付けません（1 つの応答に同じ名前の `Set-Cookie` を 2 つ載せない）。
 
@@ -494,6 +494,7 @@ SELECT * FROM users;
 - 本番の D1 にマイグレーションを適用する（ローカル用の `pnpm db:migrate:local` では本番には反映されない）
 - 本番用の OAuth App を作り、`GITHUB_CLIENT_ID`・`GITHUB_CLIENT_SECRET`・`ADMIN_GITHUB_IDS` を Cloudflare に登録する
 - Discord 通知を使うなら、`DISCORD_MEMBER_WEBHOOK_URL`・`DISCORD_ADMIN_WEBHOOK_URL` を `wrangler secret put` で登録する（「Discord 通知の設定」）
+- 独自ドメインで出すなら、Cloudflare の Always Use HTTPS を有効にする（http で届いたリクエストでは、セッションの Cookie が `__Host-` の名前にならず、その保護が効かないため）。ドメインが決まったら HSTS も付ける（`apps/api/src/index.ts` と `apps/web/public/_headers`）
 
 ## 名前を変えるとき
 

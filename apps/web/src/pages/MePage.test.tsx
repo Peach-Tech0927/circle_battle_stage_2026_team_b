@@ -1,7 +1,7 @@
 import type { MyHistoryItem, MySummaryResponse } from "@app/shared";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { callsTo, deferred, me, mockApi, renderApp } from "../../test/fake-api";
 
 function entry(id: string, fields: Partial<MyHistoryItem> = {}): MyHistoryItem {
@@ -207,7 +207,7 @@ describe("すべての端末からログアウト", () => {
     expect(callsTo(fetchMock, "/api/auth/logout-all")).toHaveLength(1);
   });
 
-  test("失敗したら、ログインしたまま結果を出してフォーカスを移す", async () => {
+  test("失敗したら、確認できなかったことを出してフォーカスを移す", async () => {
     mockApi({
       "GET /api/me/summary": () => Response.json(summary()),
       "POST /api/auth/logout-all": () =>
@@ -218,9 +218,11 @@ describe("すべての端末からログアウト", () => {
     await userEvent.click(await screen.findByRole("button", { name: openerName }));
     await userEvent.click(screen.getByRole("button", { name: confirmName }));
 
-    expect(await screen.findByText("ログアウトできませんでした")).toBeTruthy();
+    expect(await screen.findByText("ログアウトできたか確認できませんでした")).toBeTruthy();
     await waitFor(() =>
-      expect(document.activeElement?.textContent).toContain("ログアウトできませんでした"),
+      expect(document.activeElement?.textContent).toContain(
+        "ログアウトできたか確認できませんでした",
+      ),
     );
     // 確認は閉じ、マイページに残る
     expect(screen.queryByText(question)).toBeNull();
@@ -228,6 +230,23 @@ describe("すべての端末からログアウト", () => {
     expect(screen.getByRole("button", { name: openerName }).getAttribute("aria-disabled")).toBe(
       "false",
     );
+  });
+
+  test("通信が切れたときも、ログアウトできたか確認できなかったことを出す", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mockApi({
+      "GET /api/me/summary": () => Response.json(summary()),
+      "POST /api/auth/logout-all": () => {
+        throw new TypeError("Failed to fetch");
+      },
+    });
+    const { location } = renderApp("/me");
+
+    await userEvent.click(await screen.findByRole("button", { name: openerName }));
+    await userEvent.click(screen.getByRole("button", { name: confirmName }));
+    expect(await screen.findByText("ログアウトできたか確認できませんでした")).toBeTruthy();
+    expect(screen.getByText("もう一度お試しください。")).toBeTruthy();
+    expect(location()).toBe("/me");
   });
 
   test("401 なら、ログインし直す案内を出す", async () => {
