@@ -17,6 +17,7 @@ import { Card } from "../components/Card";
 import { LoadError, Loading } from "../components/LoadState";
 import { PageTitle } from "../components/PageTitle";
 import { Points } from "../components/Points";
+import { TextLink } from "../components/TextLink";
 import { UserLink } from "../components/UserLink";
 import { displayName, formatDateTime } from "../format";
 import { isId } from "../ids";
@@ -32,6 +33,7 @@ import { NotFoundPage } from "./NotFoundPage";
 
 // タスクごとの参加者の画面（/admin/tasks/:taskId/participants）。
 // 参加中・承認待ち・完了の人を並べ、承認・非承認と、完了した人の承認の取り消しができる。
+// サイトで提出するタスク（#75）では、承認待ち・完了の行に提出物の詳細の画面へのリンクを出し、承認はそちらで行う。
 // タスクそのものの編集への入口と、募集の終了・再開、削除もここに置く（#78）。
 
 const statusLabels: Record<AdminParticipant["status"], string> = {
@@ -126,6 +128,8 @@ function Participants({ taskId }: { taskId: string }) {
                     participant={participant}
                     taskTitle={data.task.title}
                     rewardPoints={data.task.rewardPoints}
+                    site={data.task.submissionMethod === "site"}
+                    quiz={data.task.submissionMethod === "quiz"}
                     mine={participant.user.id === me.id}
                     actions={actions}
                   />
@@ -250,12 +254,18 @@ function ParticipantRow({
   participant,
   taskTitle,
   rewardPoints,
+  site,
+  quiz,
   mine,
   actions,
 }: {
   participant: AdminParticipant;
   taskTitle: string;
   rewardPoints: number;
+  /** サイトで提出するタスクか。承認待ちの承認は、内容を読める提出物の詳細の画面で行う */
+  site: boolean;
+  /** クイズのタスクか（#75）。回答した回数を出し、承認の取り消しでは参加中に戻ることを伝える */
+  quiz: boolean;
   mine: boolean;
   actions: RowActions;
 }) {
@@ -280,6 +290,12 @@ function ParticipantRow({
             </dd>
           </>
         )}
+        {quiz && (
+          <>
+            <dt className="font-bold text-ink-muted">回答</dt>
+            <dd>{participant.quizAttemptCount} 回</dd>
+          </>
+        )}
         {grant && (
           <>
             <dt className="font-bold text-ink-muted">付けたポイント</dt>
@@ -289,6 +305,16 @@ function ParticipantRow({
           </>
         )}
       </dl>
+      {/* 取り下げて参加中に戻った内容は運営に見せないので、承認待ちと完了のときだけ出す */}
+      {participant.hasSubmission &&
+        (participant.status === "submitted" || participant.status === "completed") && (
+          <p>
+            <TextLink to={`/admin/submissions/${encodeURIComponent(participant.progressId)}`}>
+              提出物を見る
+              <span className="sr-only">（{label}）</span>
+            </TextLink>
+          </p>
+        )}
       {mine ? (
         <p className="text-sm text-ink-muted">
           自分の分は操作できません。ほかの運営に依頼してください。
@@ -296,7 +322,7 @@ function ParticipantRow({
       ) : (
         <>
           <div className="flex flex-wrap gap-4">
-            {participant.status === "submitted" && (
+            {participant.status === "submitted" && !site && (
               <ActionButton
                 variant="outline"
                 actions={actions}
@@ -342,7 +368,7 @@ function ParticipantRow({
               <ActionButton
                 variant="text"
                 actions={actions}
-                target={{ kind: "reverse", id: grant.entryId, label, points: grant.points }}
+                target={{ kind: "reverse", id: grant.entryId, label, points: grant.points, quiz }}
               >
                 承認を取り消す
               </ActionButton>

@@ -2,6 +2,7 @@ import {
   ENCOUNTER_POINTS,
   RELEASED_NOTE_MAX,
   adminApproveResponseSchema,
+  adminReverseResponseSchema,
   adminEncounterCancelResponseSchema,
   adminEncounterGrantResponseSchema,
   adminRejectBodySchema,
@@ -100,6 +101,18 @@ export type ActionTarget = {
   points?: number;
   count?: number;
   wording?: "remove";
+  /**
+   * 承認で送る、運営が見ていた提出物の版（#75。サイトで提出するタスクの詳細の画面から承認するとき）。
+   * ほかの承認では省き、本文を空（{}）で送る
+   */
+  submissionRevision?: number;
+  /**
+   * 承認の取り消しの対象がクイズ（#75）の付与か。クイズは取り消すと参加中に戻る（承認待ちではない）ので、確認の文を変える。
+   * 分からないとき（最近の承認の一覧）は省き、結果の文は応答の戻し先（status）で決める
+   */
+  quiz?: boolean;
+  /** 承認の取り消しの結果で、進捗を戻した先（応答の status）。結果の文に使う */
+  revertedTo?: "submitted" | "in_progress";
 };
 
 /** 出会いの付与は 1 件ずつの操作ではないので、行の ID の代わりにこの値を使う（確認を出す場所を見分けるため） */
@@ -162,6 +175,9 @@ function successMessage(target: ActionTarget): string | undefined {
   }
   if (target.kind === "enable")
     return `${target.label}を有効に戻しました。次からログインできます。`;
+  if (target.revertedTo === "in_progress") {
+    return `${target.label}の承認を取り消し、参加中に戻しました。`;
+  }
   if (target.kind === "closeTask") {
     return `${target.label}の募集を終了しました。参加している人は、続けて判定をお願いできます。`;
   }
@@ -209,6 +225,8 @@ function failureMessage(status: number, error: string | undefined): string {
       return "ほかの運営が先に無効にしています。最新の一覧を読み込み直しました。";
     case "not_disabled":
       return "ほかの運営が先に有効に戻しています。最新の一覧を読み込み直しました。";
+    case "submission_changed":
+      return "メンバーが提出した内容を直しました。最新の内容を読み込み直したので、確かめてから承認してください。";
     case "has_point_entries":
       return "ポイントの記録があるため削除できません。代わりに、募集を終了してください。";
     case "edit_conflict":
@@ -225,11 +243,18 @@ function failureMessage(status: number, error: string | undefined): string {
   return "処理に失敗しました。もう一度お試しください。";
 }
 
-/** 操作の API を呼ぶ。reason は差し戻し・非承認でメンバーに伝える理由（整えたあとの値。非承認では、なければ null） */
-function callApi(kind: ActionKind, id: string, reason: string | null) {
+/**
+ * 操作の API を呼ぶ。reason は差し戻し・非承認でメンバーに伝える理由（整えたあとの値。非承認では、なければ null）。
+ * 承認の本文は任意だが、RPC（hc）の型の上では json が要るので、版がなければ {} を送る（API は本文なしと同じに扱う）
+ */
+function callApi(target: ActionTarget, reason: string | null) {
+  const { kind, id, submissionRevision } = target;
   switch (kind) {
     case "approve":
-      return client.api.admin.progress[":progressId"].approve.$post({ param: { progressId: id } });
+      return client.api.admin.progress[":progressId"].approve.$post({
+        param: { progressId: id },
+        json: submissionRevision === undefined ? {} : { submissionRevision },
+      });
     case "sendBack":
       return client.api.admin.progress[":progressId"].return.$post({
         param: { progressId: id },
@@ -349,8 +374,11 @@ function confirmTexts(target: ActionTarget) {
     const points = target.points === undefined ? "" : `${formatPoints(target.points)} を差し引き、`;
     return {
       question: `${target.label}の承認を取り消しますか？`,
-      // 取り消すと承認待ちに戻るので、もう一度承認できる（そのときの配点で付け直す）
-      detail: `${points}承認待ちに戻します。もう一度承認すれば、ポイントを付け直せます。`,
+      // 取り消すと承認待ちに戻るので、もう一度承認できる（そのときの配点で付け直す）。
+      // クイズ（#75）は参加中に戻り、メンバーがもう一度全問正解すると付き直す
+      detail: target.quiz
+        ? `${points}参加中に戻します。メンバーがもう一度全問正解すれば、ポイントが付き直します。`
+        : `${points}承認待ちに戻します。もう一度承認すれば、ポイントを付け直せます。`,
       confirmLabel: "取り消しを確定する",
       danger: true,
     };
@@ -394,7 +422,7 @@ export function useAdminAction(
       setConfirming(null);
     };
     try {
-      const res = await callApi(target.kind, target.id, reason);
+      const res = await callApi(target, reason);
       if (res.ok) {
         const body: unknown = await res.json().catch(() => null);
         // 承認で付いた点数は、一覧を読んだ時点ではなく承認した時点の配点なので、応答の値を出す。
@@ -412,7 +440,10 @@ export function useAdminAction(
           target.kind === "grantEncounters"
             ? adminEncounterGrantResponseSchema.parse(body).grantedCount
             : target.count;
-        const done = { ...target, points, count };
+        // 承認の取り消しは、方式によって戻し先が違う（クイズは参加中）ので、応答の戻し先で文を決める
+        const revertedTo =
+          target.kind === "reverse" ? adminReverseResponseSchema.parse(body).status : undefined;
+        const done = { ...target, points, count, revertedTo };
         finish({ kind: "success", title: successTitle(done), message: successMessage(done) });
         refreshPendingSubmissions();
         await onDone(target, true, body);

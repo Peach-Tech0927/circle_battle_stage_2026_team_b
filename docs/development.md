@@ -169,9 +169,11 @@ URL は `https://discord.com/api/webhooks/（ID）/（トークン）` の形で
 | `/notifications/:id`                | 運営が書いたお知らせの詳細（運営には編集・削除）               | ログインした人（運営も含む）                             |
 | `/admin`                            | 運営画面のホーム                                               | 運営の人                                                 |
 | `/admin/submissions`                | 承認待ちの一覧と最近の承認（承認・差し戻し・非承認・取り消し） | 運営の人                                                 |
+| `/admin/submissions/:progressId`    | サイトで提出された内容（承認・非承認）                         | 運営の人                                                 |
 | `/admin/tasks`                      | 運営用のタスク一覧（参加者の画面と編集への入口。募集中が先）   | 運営の人                                                 |
 | `/admin/tasks/:taskId/participants` | 参加者の承認など、募集の終了・再開、タスクの削除               | 運営の人                                                 |
 | `/admin/tasks/:taskId/edit`         | タスクの編集                                                   | 運営の人                                                 |
+| `/admin/tasks/:taskId/quiz`         | クイズの問題の編集                                             | 運営の人                                                 |
 | `/admin/tasks/new`                  | タスクの作成                                                   | 運営の人                                                 |
 | `/admin/members`                    | メンバーの一覧と、無効化・解除                                 | 運営の人                                                 |
 | `/admin/notifications/new`          | お知らせの作成                                                 | 運営の人                                                 |
@@ -331,13 +333,15 @@ Workers の Rate Limiting バインディングで、短いあいだに同じ人
 
 ## 運営のタスク API
 
-運営がタスクを作成・編集・削除するための API です。URL は `/api/admin/` 以下で、運営以外は断られます（未ログインは 401、メンバーは 403）。入力の形は `packages/shared/src/index.ts` の `createTaskSchema`・`updateTaskSchema`、応答の形は `taskSchema` にあり、ルートは `apps/api/src/tasks/admin-routes.ts`、編集の書き込みは `apps/api/src/tasks/task-edit.ts` にあります。
+運営がタスクを作成・編集・削除するための API です。URL は `/api/admin/` 以下で、運営以外は断られます（未ログインは 401、メンバーは 403）。入力の形は `packages/shared/src/index.ts` の `createTaskSchema`・`updateTaskSchema`、応答の形は `taskSchema` にあり、ルートは `apps/api/src/tasks/admin-routes.ts`、編集の書き込みは `apps/api/src/tasks/task-edit.ts`、クイズの問題の編集（#75）は `apps/api/src/tasks/admin-quiz-routes.ts` と `quiz-edit.ts` にあります。
 
-| URL                               | すること                                                                                                                                                 |
-| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST /api/admin/tasks`           | 作成。全項目と種類（`type`）が必要。締め切りはいまより後だけ。201 で作ったタスク。募集中（`open`）で作ると、全員向けの「新しいタスクの公開」の通知を作る |
-| `PATCH /api/admin/tasks/:taskId`  | 編集（部分更新）。送った項目だけを変え、省いた項目は変えない。200 で編集後のタスク                                                                       |
-| `DELETE /api/admin/tasks/:taskId` | 削除。台帳に 1 行でも記録があれば消さない（409 `has_point_entries`）。204                                                                                |
+| URL                                 | すること                                                                                                                                                                                                                                                                                                                                                                       |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `POST /api/admin/tasks`             | 作成。全項目と種類（`type`）が必要。締め切りはいまより後だけ。201 で作ったタスク。募集中（`open`）で作ると、全員向けの「新しいタスクの公開」の通知を作る                                                                                                                                                                                                                       |
+| `PATCH /api/admin/tasks/:taskId`    | 編集（部分更新）。送った項目だけを変え、省いた項目は変えない。200 で編集後のタスク                                                                                                                                                                                                                                                                                             |
+| `DELETE /api/admin/tasks/:taskId`   | 削除。台帳に 1 行でも記録があれば消さない（409 `has_point_entries`）。204                                                                                                                                                                                                                                                                                                      |
+| `GET /api/admin/tasks/:taskId/quiz` | クイズの問題を正解つきで読む。200 で `{ revision, questions, updatedAt }`。タスクがない・提出のしかたがクイズでないときは 404                                                                                                                                                                                                                                                  |
+| `PUT /api/admin/tasks/:taskId/quiz` | クイズの問題を置き換える。本文は `{ revision, questions }`（`questions` の決まりは作成と同じ）。`revision` が読んだときの版のままなら全体を置き換えて版を 1 進め、200 で新しい `{ revision, questions, updatedAt }`。版が違えば 409 `edit_conflict`（ほかの運営が先に編集した）。合格した人の進捗・台帳・回答の記録は変えない。挑戦中の人の古い版での回答は 409 `quiz_changed` |
 
 - 編集では、定員（`capacity`）と締め切り（`closesAt`）に `null` を送ると「なし」に戻ります。何も送らない `{}`、知らない項目、種類（`type`。作成後は変えられない）は 400 `invalid_input` です。
 - 成長タスクは定員・締め切りを持てません。編集では、送った値と DB の今の値を合わせた結果で確かめます（成長タスクに定員だけを送ると 400）。
@@ -356,12 +360,13 @@ Workers の Rate Limiting バインディングで、短いあいだに同じ人
 | `GET /api/admin/submissions/count`               | 承認待ちの件数 `{ count }`。上限で切らない。運営のナビとホームに出す                                                                          |
 | `GET /api/admin/recent-grants`                   | 最近の承認（取り消されていない付与）を新しい順に 20 件。取り消しに使う付与の行の ID を含む                                                    |
 | `GET /api/admin/tasks/:taskId/participants`      | タスクの参加者（参加中・承認待ち・完了）を参加した順に 200 人までと、タスクの説明、募集の状態の理由、外れた記録。完了には付与の行の ID と点数 |
-| `POST /api/admin/progress/:progressId/approve`   | 承認。承認待ちだけを完了にし、台帳にその時点の配点で付与の行を足す                                                                            |
-| `POST /api/admin/progress/:progressId/return`    | 差し戻し。承認待ちを参加中に戻す（参加の枠は空かない）。本文 `{ reason }` は必須                                                              |
+| `GET /api/admin/progress/:progressId/submission` | 提出物の詳細（進捗・提出した人・タスク・提出物と画像・付与）。提出物は承認待ち・完了のときだけ返す                                            |
+| `POST /api/admin/progress/:progressId/approve`   | 承認。承認待ちだけを完了にし、台帳にその時点の配点で付与の行を足す。サイトで提出するタスクは本文 `{ submissionRevision }` で読んだ版を送る    |
+| `POST /api/admin/progress/:progressId/return`    | 差し戻し。承認待ちを参加中に戻す（参加の枠は空かない。サイトで提出した内容は残る）。本文 `{ reason }` は必須                                  |
 | `POST /api/admin/progress/:progressId/reject`    | 非承認。参加中・承認待ちを外れ（`released`、理由は `admin`）にする。台帳には触らない。本文 `{ reason }` は任意                                |
-| `POST /api/admin/point-entries/:entryId/reverse` | 承認の取り消し。指定した付与の行の符号を反転した行を足し、進捗を承認待ちに戻す                                                                |
+| `POST /api/admin/point-entries/:entryId/reverse` | 承認の取り消し。指定した付与の行の符号を反転した行を足し、進捗を承認待ち（クイズは参加中）に戻す。応答の `status` が戻し先                    |
 
-- 断るときは `{ ok: false, error }` を返します。`error` は、対象がない `not_found`（404）、自分の分の `own_progress`（403）、状態が変わっていた `invalid_state`（409）、同じ人・同じタスクに有効な付与がある `already_granted`（409）、取り消し済みの `already_reversed`（409）、付与ではない行を指定した `not_reversible`（409）です。
+- 断るときは `{ ok: false, error }` を返します。`error` は、対象がない `not_found`（404）、自分の分の `own_progress`（403）、状態が変わっていた `invalid_state`（409）、同じ人・同じタスクに有効な付与がある `already_granted`（409）、取り消し済みの `already_reversed`（409）、付与ではない行を指定した `not_reversible`（409）、承認のときに提出物の版が送った版と違う `submission_changed`（409）です。
 - 運営は、自分の分を承認・差し戻し・非承認・取り消しできません。
 - 非承認の本文 `{ "reason"?: string | null }` は、外されたメンバーに見せる理由です（#65。`adminRejectBodySchema`）。本文なし・`{}`・空や空白だけは理由なしとして通ります。前後の空白を除いて 200 文字まで、改行は使えます。200 文字を超える・使えない文字がある・`reason` が文字列でも `null` でもない・オブジェクトでない本文は 400 `invalid_input`、JSON として読めない本文は 400 `invalid_json`、JSON でない Content-Type で本文を送ると 415 です。理由は状態と同じ 1 つの条件付き UPDATE で `progress.released_note` に書くので、承認や辞退に先を越されて 409 になったときは残りません。あとから変えられません。
 - 承認と取り消しは、「条件付きで台帳に行を足す → 足せたときだけ進捗を変える」を 1 回の `batch()` で行います。2 人が同時に押しても、台帳に入るのは 1 行だけで、もう 1 人には 409 が返ります。
@@ -412,19 +417,26 @@ Workers の Rate Limiting バインディングで、短いあいだに同じ人
 | 詳細                   | `GET /api/tasks/:taskId`                             | —                                  | タスク 1 件と、運営に外された知らせ `adminRelease`    |
 | やります / 挑戦する    | `POST /api/tasks/:taskId/participation`              | 未参加（外れたあとも可）で、募集中 | 201。自分の進捗（`in_progress`）                      |
 | 判定をお願いする       | `POST /api/tasks/:taskId/participation/submission`   | 参加中                             | 自分の進捗（`submitted`）                             |
+| 提出した内容を直す     | `PUT /api/tasks/:taskId/participation/submission`    | 承認待ち（サイトで提出するタスク） | 提出物（`revision` が 1 増える）                      |
 | 判定の依頼を取り下げる | `DELETE /api/tasks/:taskId/participation/submission` | 承認待ち                           | 自分の進捗（`in_progress`）                           |
 | 辞退する               | `DELETE /api/tasks/:taskId/participation`            | 参加中・承認待ち                   | 自分の進捗（`released`・本人）                        |
+| クイズに答える         | `POST /api/tasks/:taskId/participation/quiz-answers` | 参加中（クイズのタスク）           | 採点の結果と自分の進捗。全問正解なら完了              |
+| 提出物の画像を読む     | `GET /api/submission-images/:imageId`                | —                                  | 画像そのもの（本人と運営だけ。ほかは 404）            |
 
 - 一覧・詳細は `packages/shared` の `memberTaskSchema` の形で返します。タスクの項目に加えて、参加人数 `participantCount`（参加中・承認待ち・完了の合計）、募集の状態 `recruitmentStatus`（`open` / `closed`）とその理由 `closedReasons`（`manual` 手動で終了 / `deadline_passed` 締め切りを過ぎた / `capacity_reached` 満員）、自分の外れていない進捗 `myProgress`（参加の API が返すのと同じ形。外れたあと・未参加なら `null`）が入ります。
 - 詳細だけは `memberTaskDetailSchema` の形で、`adminRelease`（`{ releasedAt, note }` か `null`）を足して返します。自分のそのタスクでの直近の参加が運営に外されたもの（非承認・参加から外す・メンバーの無効化）で、外されてから 720 時間（30 日）以内のときだけ入ります。参加し直すと消え、そのあと自分で辞退しても戻りません。`note` は運営が書いた理由（なければ `null`）で、メンバーの中では本人だけに返します（一覧・`/api/users/:userId` には出しません）。運営は、参加者の API の `released` で見られます（#78）。
 - タスクを作るのは運営だけなので、一覧・詳細は作成者（`createdBy`）を返しません。返すと誰が運営か分かってしまうためです（#28 の 6 節）。作成者は運営向けの作成・編集 API（`taskSchema`）だけが返します。
 - 参加などの操作の応答は自分の進捗（`myProgressSchema`）だけです。画面は、成功したら詳細を読み直して参加人数や募集の状態を更新します。
+- 成長タスクの提出のしかた `submissionMethod` は `discord`（既定）か `site`（作成後は変えない）。`site` の判定依頼は本文 `{ body }`（Markdown、3000 文字まで）が必須で、`discord` では本文を送れません（400）。提出物は辞退・非承認・メンバーの無効化・タスクの削除で消え、取り下げ・差し戻し・承認の取り消しでは残ります。詳細の `submission` は自分の外れていない進捗の提出物（なければ `null`）で、添付した画像 `images`（`{ id, contentType, byteSize }` の配列）を含みます。
+- `site` の判定依頼と修正は、`multipart/form-data` で画像も送れます（欄は `body`、`images`（0〜3 個）、`keepImageIds`（残す画像の ID。送らなければ残さない）、修正だけ `revision`（直し始めたときに読んだ版。違えば 409 `edit_conflict`））。画像は JPEG・PNG・WebP だけで、1 枚 5MB まで。種類はファイルの先頭のバイトで見分けます（申告された Content-Type と拡張子は見ません）。この 2 つのルートの multipart の本文の上限は 16MB です（JSON は 64KB のまま）。JSON での呼び出しも使え、そのときは添付してある画像を変えません。画像を変えたときも `revision` が進みます。
+- 画像は R2（バインディング `SUBMISSION_IMAGES`）に置き、`GET /api/submission-images/:imageId` で読みます。読めるのは、本人（外れていない進捗）と、運営（本人以外では、承認待ちか完了の進捗だけ）です。提出物が消えるとき（辞退・非承認・メンバーの無効化・タスクの削除）は、画像の行も消し、R2 のオブジェクトは応答のあとに消します（Worker が途中で止まったときなどは、行のないオブジェクトが R2 に残ることがあります）。
+- クイズ（`submissionMethod` が `quiz`、#75）は、作成の本文に `quiz: { questions: [{ prompt, choices, answerIndex }] }`（1〜10 問、選択肢 2〜4 個）を足して作ります。詳細の `quiz`（`{ revision, questions: [{ prompt, choices }] }`）は本人が参加中のときだけ入り、正解は返しません。`ownQuiz` は本人が作ったクイズか（作った本人は挑戦できず、参加は 403 `own_quiz`）。回答の本文は `{ revision, answers }` で、全問正解なら台帳に付与（`created_by` は NULL）が入って完了になり、承認と同じ通知を送ります。不合格なら正解の数だけを返し、何度でも答え直せます。問題が更新されていたら 409 `quiz_changed`、答えの数・番号の誤りは 400、クイズでないタスクへの回答とクイズのタスクでの判定依頼は 409 `invalid_method` です。
 - 募集中かどうかは、一覧・詳細も参加の API も、運営の参加者の API（`closedReasons`）も `closedReasonsOf`（`apps/api/src/tasks/recruitment.ts`）で決めます。参加の SQL の条件（`participation.ts`）と食い違わないことは `apps/api/test/member-tasks.test.ts` で確かめています。片方を変えたら、もう片方も合わせます。
 - 募集終了・締め切り・満員で止まるのは新しい参加だけです。参加済みの人の判定依頼・取り下げ・辞退は続けられます。
 - 詳細には `adminReturn`（`{ returnedAt, note }` か `null`）も足して返します。自分が参加中で、その参加が差し戻されたことがあるときだけ入ります（#78）。依頼し直して承認待ちになると `null` になり、取り下げるとまた入ります。メンバーの中では本人だけに返し、運営は参加者の API の `lastReturn` で見られます。
 - 詳細には `approvalReversedAt`（日時か `null`）も足して返します。自分の承認待ちが、運営の承認の取り消しで戻ったもののあいだだけ、取り消された日時が入ります（#78）。取り下げて依頼し直すか、もう一度承認されると `null` になります。
 - 判定依頼が成功すると（取り下げてから依頼し直したときも）、運営向けの Discord チャンネルに通知を送ります（「Discord 通知の設定」）。ただし同じ人・同じタスクでは 10 分に 1 回までです（運営が差し戻した・非承認にした・承認を取り消したあとの出し直しは、10 分以内でも送ります）。409 で状態が変わらなかったときは送りません。
-- 断るときは `{ "ok": false, "error": "…" }` を返します。404 は `not_found`。409 は `already_participating`（参加中・承認待ち。`status` つき）、`already_completed`（完了済み）、`not_recruiting`（募集していない。`closedReasons` つき）、`not_participating`（参加していない）、`invalid_transition`（いまの状態ではできない操作。`status` つき）です。
+- 断るときは `{ "ok": false, "error": "…" }` を返します。404 は `not_found`。409 は `already_participating`（参加中・承認待ち。`status` つき）、`already_completed`（完了済み）、`not_recruiting`（募集していない。`closedReasons` つき）、`not_participating`（参加していない）、`invalid_transition`（いまの状態ではできない操作。`status` つき）、`edit_conflict`（画像つきの提出・修正で、読んだあとに提出物が変わっていた）です。
 
 ## コマンド
 
@@ -627,6 +639,7 @@ WHERE closes_at IS NOT NULL
 - 行の入った本番の D1（`--remote`）に、表を作り直すマイグレーション（0004・0007・0011・0012・0013 など）を初めて当てる前は、`wrangler d1 export` で控えを取り、その写しの DB で試してから当てる。リモートへの適用の経路（SQL の全文を 1 回で送る）で、途中で失敗したときに全体が取り消されるかは未検証（テストで確かめたのは、テスト用の仕組みが 1 回の batch で流す場合だけ）
 - 本番用の OAuth App を作り、`GITHUB_CLIENT_ID`・`GITHUB_CLIENT_SECRET`・`ADMIN_GITHUB_IDS` を Cloudflare に登録する
 - `apps/web/wrangler.jsonc` の `ratelimits` の `namespace_id` が、本番のアカウントのほかの Worker の値と重なっていないか確かめる（「レート制限」）
+- 提出物の画像を置く R2 のバケットを作る。`apps/web` で `pnpm exec wrangler r2 bucket create momopo-submission-images` を実行する（名前は `wrangler.jsonc` の `r2_buckets` の `bucket_name` と同じ）。バケットは公開しない（画像は Worker の `GET /api/submission-images/:imageId` を通して読む）。手元の `pnpm dev` では作らなくてよい（Miniflare が `apps/web/.wrangler` の中に置く）
 - Discord 通知を使うなら、`DISCORD_MEMBER_WEBHOOK_URL`・`DISCORD_ADMIN_WEBHOOK_URL` を `wrangler secret put` で登録する（「Discord 通知の設定」）
 - 独自ドメインで出すなら、Cloudflare の Always Use HTTPS を有効にする（http で届いたリクエストでは、セッションの Cookie が `__Host-` の名前にならず、その保護が効かないため）。ドメインが決まったら HSTS も付ける（`apps/api/src/index.ts` と `apps/web/public/_headers`）
 

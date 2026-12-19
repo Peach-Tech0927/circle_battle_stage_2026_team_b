@@ -1,8 +1,7 @@
-import { z } from "zod";
-
-// zod は、速く検証するために new Function が使えるかを試す。画面の CSP（apps/web/public/_headers）は
-// eval を許していないので、試すたびにブラウザが CSP 違反として報告する。試さずに eval なしで検証させる
-z.config({ jitless: true });
+// z.config({ jitless: true }) は zod.ts で済ませてある。スキーマを作る前に効かせるため、zod はそこから読む
+import { z } from "./zod";
+import { normalizeNewlines, taskText, taskTextProblem } from "./text";
+import { memberQuizSchema, quizInputSchema, quizResultSchema } from "./quiz";
 
 /**
  * 画面に出すアプリ名。変えるときはここだけ直す。
@@ -59,6 +58,30 @@ export const TASK_TYPE_LABELS: Record<TaskType, string> = {
   growth: "成長タスク",
   contribution: "貢献タスク",
   real: "リアルタスク",
+};
+
+/**
+ * 提出と判定の方式（#75）。discord は Discord で提出して運営が判定、site はサイトで本文を出して運営が判定、
+ * quiz はクイズに答えてサーバーが判定する。成長タスクだけが discord 以外を持てる（DB の CHECK tasks_submission_method_growth）。
+ * 作成後は変えない（type と同じ扱い）。増やすときはここを変更し、pnpm db:generate を実行する
+ */
+export const SUBMISSION_METHODS = ["discord", "site", "quiz"] as const;
+export const submissionMethodSchema = z.enum(SUBMISSION_METHODS);
+export type SubmissionMethod = z.infer<typeof submissionMethodSchema>;
+
+/** 作成画面・作成 API で選べる方式。quiz を選んだときは、同じ本文で問題（quiz）も送る */
+export const CREATABLE_SUBMISSION_METHODS = ["discord", "site", "quiz"] as const;
+export const creatableSubmissionMethodSchema = z.enum(
+  CREATABLE_SUBMISSION_METHODS,
+  "提出のしかたは「Discord で提出」「サイトで提出」「クイズ」のどれかを選んでください",
+);
+export type CreatableSubmissionMethod = z.infer<typeof creatableSubmissionMethodSchema>;
+
+/** 画面に出す方式の名前 */
+export const SUBMISSION_METHOD_LABELS: Record<SubmissionMethod, string> = {
+  discord: "Discord で提出",
+  site: "サイトで提出",
+  quiz: "クイズ",
 };
 
 /** 成長タスクに定員・締め切りを入れようとしたときの、項目ごとのエラー（zod の issue と同じ形） */
@@ -158,6 +181,8 @@ const taskBaseSchema = z.object({
   capacity: z.number().int().nullable(),
   closesAt: z.string().nullable(),
   type: taskTypeSchema,
+  /** 提出と判定の方式（#75）。成長タスクのほかは、いつも discord */
+  submissionMethod: submissionMethodSchema,
 });
 
 export const taskSchema = taskBaseSchema.extend({
@@ -215,6 +240,71 @@ export const adminReleaseSchema = z.object({
 export type AdminRelease = z.infer<typeof adminReleaseSchema>;
 
 /**
+ * 提出物に添付できる画像の決まり（#75 の PR 2）。画面（選んだときの確認）と API（受け取ったときの確認）、DB の CHECK で同じ値を使う。
+ * 種類は、申告された Content-Type や拡張子ではなく、ファイルの先頭のバイトで見分ける（detectSubmissionImageType）。縮小・変換はしない
+ */
+export const SUBMISSION_IMAGES_MAX = 3;
+/** 1 枚の大きさの上限（バイト）。5MB */
+export const SUBMISSION_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+export const SUBMISSION_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
+export const submissionImageTypeSchema = z.enum(SUBMISSION_IMAGE_TYPES);
+export type SubmissionImageType = z.infer<typeof submissionImageTypeSchema>;
+
+/** 画面に出す画像の種類の名前 */
+export const SUBMISSION_IMAGE_TYPE_LABELS: Record<SubmissionImageType, string> = {
+  "image/jpeg": "JPEG",
+  "image/png": "PNG",
+  "image/webp": "WebP",
+};
+
+/** detectSubmissionImageType に渡す、ファイルの先頭のバイト数。WebP は 12 バイト目までを見る */
+export const SUBMISSION_IMAGE_SIGNATURE_BYTES = 12;
+
+/**
+ * ファイルの先頭のバイトから、画像の種類を見分ける。JPEG・PNG・WebP のどれでもなければ null。
+ * JPEG は FF D8 FF、PNG は 89 50 4E 47 0D 0A 1A 0A、WebP は "RIFF" + 4 バイト + "WEBP" で始まる
+ */
+export function detectSubmissionImageType(head: Uint8Array): SubmissionImageType | null {
+  const startsWith = (bytes: readonly number[], offset = 0) =>
+    head.length >= offset + bytes.length && bytes.every((byte, i) => head[offset + i] === byte);
+  if (startsWith([0xff, 0xd8, 0xff])) return "image/jpeg";
+  if (startsWith([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return "image/png";
+  if (startsWith([0x52, 0x49, 0x46, 0x46]) && startsWith([0x57, 0x45, 0x42, 0x50], 8)) {
+    return "image/webp";
+  }
+  return null;
+}
+
+/**
+ * 提出物に添付した画像 1 枚。中身は GET /api/submission-images/:id で読む（URL は ID から画面で組み立てる）。
+ * contentType は、受け取ったときに先頭のバイトで見分けた種類
+ */
+export const submissionImageSchema = z.object({
+  id: z.string(),
+  contentType: submissionImageTypeSchema,
+  byteSize: z.number().int().min(1),
+});
+export type SubmissionImage = z.infer<typeof submissionImageSchema>;
+
+/**
+ * サイトで提出した内容（#75）。本人と運営にだけ返す。
+ * revision は内容を書くたびに 1 増える版で、運営の承認は「見ていた版」と比べる（日時ではなく整数なのは、同じミリ秒の 2 回の書き込みも見分けるため）。
+ * 画像を変えたときも版は進む（運営が見ていない画像に差し替えられたまま承認しないため）
+ */
+export const submissionSchema = z.object({
+  /** Markdown のテキスト */
+  body: z.string(),
+  /** 添付した画像。並びの順（position の順） */
+  images: z.array(submissionImageSchema),
+  revision: z.number().int().min(1),
+  /** 最初に出した日時（ISO 8601, UTC、ミリ秒付き） */
+  createdAt: z.string(),
+  /** 最後に内容を書いた日時 */
+  updatedAt: z.string(),
+});
+export type Submission = z.infer<typeof submissionSchema>;
+
+/**
  * 判定の依頼が差し戻されたことの知らせ（タスクの詳細の adminReturn、#78）。差し戻された本人にだけ返す。
  * 差し戻した運営の名前は含めない
  */
@@ -227,17 +317,27 @@ export const adminReturnSchema = z.object({
 export type AdminReturn = z.infer<typeof adminReturnSchema>;
 
 /**
- * メンバー向けのタスクの詳細（GET /api/tasks/:taskId）の応答。一覧と共通の memberTaskSchema に adminRelease と adminReturn を足したもの。
+ * メンバー向けのタスクの詳細（GET /api/tasks/:taskId）の応答。一覧と共通の memberTaskSchema に、知らせ（adminRelease・adminReturn・approvalReversedAt）と
+ * 本人の提出物（submission）、クイズ（quiz・ownQuiz）を足したもの。
  * adminRelease は「その人のそのタスクでの直近の参加が運営に外されたもので、外されてから 30 日以内」のときだけ入り、ほかは null。
  * adminReturn は「本人が参加中で、その参加が差し戻されたことがある」ときだけ、最後の差し戻しの内容が入る。承認待ち・完了のあいだは null。
  * approvalReversedAt は「本人の承認待ちが、運営の承認の取り消しで戻ったもの」のときだけ、取り消された日時が入る（#78）。
  * 取り下げて依頼し直すと null に戻る。
- * 一覧（GET /api/tasks）には足さない（理由を返す場所を詳細だけにするため）
+ * submission は、ログイン中の本人の外れていない進捗の提出物（#75）。取り下げ・差し戻しで参加中に戻っていても返す（入力欄の初期値に使う）。
+ * どれも一覧（GET /api/tasks）には足さない（返す場所を詳細だけにするため）
  */
 export const memberTaskDetailSchema = memberTaskSchema.extend({
   adminRelease: adminReleaseSchema.nullable(),
   adminReturn: adminReturnSchema.nullable(),
   approvalReversedAt: z.string().nullable(),
+  submission: submissionSchema.nullable(),
+  /** クイズ（#75）。方式が quiz で、本人が参加中のときだけ入る。正解は含めない */
+  quiz: memberQuizSchema.nullable(),
+  /**
+   * 本人が作ったクイズか（#75。作った本人は挑戦できない）。方式が quiz でなければ false。
+   * 誰が作ったかは返さない（作成者を返すと誰が運営か分かるため。真偽値だけなら、本人のことしか分からない）
+   */
+  ownQuiz: z.boolean(),
 });
 export type MemberTaskDetail = z.infer<typeof memberTaskDetailSchema>;
 
@@ -267,106 +367,8 @@ export const TASK_TITLE_MAX = 50;
 /** 説明の上限（文字数）。DB の CHECK（length() between 1 and 3000）と同じ */
 export const TASK_DESCRIPTION_MAX = 3000;
 
-/** 単独サロゲート。u フラグ付きなら、ペアになったサロゲート（絵文字など）には当たらない */
-const LONE_SURROGATE = /[\uD800-\uDFFF]/u;
-
-/**
- * 1 行の項目（タイトル）に使えない文字。C0・DEL・C1 の制御文字（改行・タブも含む）、
- * 双方向制御文字（表示の向きを変えて、ほかの部分を偽って見せられる）、行区切り・段落区切り。
- * \p{Cf} を丸ごと断らないのは、絵文字に使う ZWJ（U+200D）が Cf だから
- */
-const FORBIDDEN_SINGLE_LINE =
-  // oxlint-disable-next-line no-control-regex -- 制御文字を断るのが目的
-  /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029]/u;
-
-/** 複数行の項目（説明）に使えない文字。FORBIDDEN_SINGLE_LINE から改行（\n）とタブ（\t）を除いたもの */
-const FORBIDDEN_MULTI_LINE =
-  // oxlint-disable-next-line no-control-regex -- 制御文字を断るのが目的
-  /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029]/u;
-
-/**
- * 見えない文字だけの値（空も含む）。空白、書式文字（\p{Cf}: ゼロ幅スペース U+200B・ZWJ・BOM など）、
- * 表示しなくてよい文字（\p{Default_Ignorable_Code_Point}: 異体字セレクタ、U+034F、ハングルの空白文字など）、
- * 点字の空白（U+2800）だけでできていれば当たる。
- * trim() は U+200B を取らないので、trim のあとにこれで確かめる
- */
-const INVISIBLE_ONLY = /^[\s\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]*$/u;
-
-/** 見えない文字だけの値（空も含む）か。タイトル・説明の検証と、画面の表示名（displayName）で使う */
-export function isInvisibleOnly(value: string): boolean {
-  return INVISIBLE_ONLY.test(value);
-}
-
-/** 表示名から取り除く文字。タイトルに使えない文字（FORBIDDEN_SINGLE_LINE）と同じ集まりで、全部を置き換えるため g を付ける */
-const PROFILE_NAME_STRIP = new RegExp(FORBIDDEN_SINGLE_LINE.source, "gu");
-/** 単独サロゲート（LONE_SURROGATE）をすべて取り除くため、g を付けたもの。u があるので、ペアになった絵文字には当たらない */
-const LONE_SURROGATES = new RegExp(LONE_SURROGATE.source, "gu");
-
-/**
- * GitHub の表示名（Name 欄）を、保存・表示してよい形に整える。整えた結果がなければ null。
- * 制御文字（改行・タブも含む）と双方向制御文字（隣に並ぶ文の見え方まで入れ替えられる）、
- * 単独サロゲート（D1 に入れると U+FFFD に化ける）を取り除き、前後の空白を取る。
- * 空や見えない文字だけ（isInvisibleOnly）になったら null にする（画面ではユーザー名を出す）。
- * ログインで保存するとき（apps/api/src/auth/routes.ts）と、画面の displayName（整える前に保存された名前のため）で使う
- */
-export function sanitizeProfileName(name: string | null | undefined): string | null {
-  if (typeof name !== "string") return null;
-  const cleaned = name.replace(PROFILE_NAME_STRIP, "").replace(LONE_SURROGATES, "").trim();
-  return isInvisibleOnly(cleaned) ? null : cleaned;
-}
-
-/** 説明の改行を \n にそろえる（Windows の \r\n、古い Mac の \r） */
-const normalizeNewlines = (value: string) => value.replace(/\r\n?/g, "\n");
-
-/**
- * タイトル・説明を、保存するときと同じ形に整えてから数えた文字数（コードポイント数）。
- * 画面の「残り◯文字」に使い、スキーマの上限と同じ数を出す（maxLength や .length は UTF-16 で数えるので使わない）
- */
-export function taskTextLength(value: string): number {
-  return [...normalizeNewlines(value).trim().normalize("NFC")].length;
-}
-
-/**
- * タイトル・説明の値（整えたあと）の問題を 1 つ返す。問題がなければ undefined。
- * 確かめる順番は 単独サロゲート → 改行（タイトルだけ） → 使えない文字 → 見えない文字だけ → 文字数 で、最初に見つかったものだけを返す。
- * invisibleMessage は見えない文字だけのときの文。任意の項目（非承認の理由）では「入力してください」がそぐわないので差し替える
- */
-function taskTextProblem(
-  value: string,
-  label: string,
-  max: number,
-  multiLine: boolean,
-  invisibleMessage = `${label}を入力してください`,
-) {
-  if (LONE_SURROGATE.test(value)) return `${label}に使えない文字が含まれています`;
-  if (!multiLine && /[\r\n]/.test(value)) return `${label}に改行は使えません`;
-  if ((multiLine ? FORBIDDEN_MULTI_LINE : FORBIDDEN_SINGLE_LINE).test(value)) {
-    return `${label}に使えない文字が含まれています`;
-  }
-  if (isInvisibleOnly(value)) return invisibleMessage;
-  // コードポイントで数える（DB の length() と同じ）
-  if ([...value].length > max) return `${label}は${max}文字以内にしてください`;
-  return undefined;
-}
-
-/**
- * タイトル・説明の文字列のスキーマ。（説明だけ）改行をそろえる → 前後の空白を取る → NFC の順に整えてから、taskTextProblem で確かめる。
- * 単独サロゲートは trim・NFC で変わらないので、整えたあとに確かめても結果は同じ。
- * NFC は互換漢字（U+F900 台の「神」U+FA19 など）を標準の字（U+795E）に変えて保存する。
- * 異体字セレクタ付きの字はそのまま残る。人名など字形を変えてはいけない欄に使い回すときは考え直す。
- * 1 項目にエラーが 2 件出ないよう、確かめるのは 1 か所にまとめている
- * （refine の abort で止めると、createTaskSchema の superRefine（成長タスクの定員・締め切り）まで止まるため）
- */
-function taskText(label: string, max: number, multiLine: boolean) {
-  const base = z.string(`${label}を入力してください`);
-  return (multiLine ? base.overwrite(normalizeNewlines) : base)
-    .trim()
-    .normalize("NFC")
-    .superRefine((value, ctx) => {
-      const message = taskTextProblem(value, label, max, multiLine);
-      if (message) ctx.addIssue({ code: "custom", message });
-    });
-}
+// 文字列の決まり（taskText など）は text.ts にある。quiz.ts からも使うため、index.ts の外に分けている
+export { isInvisibleOnly, sanitizeProfileName, taskTextLength } from "./text";
 
 /** 締め切りに指定できる年の下限。上限の 9999 年は、日時の形式（年は 4 桁）で決まる */
 const CLOSES_AT_MIN_YEAR = "2000";
@@ -436,11 +438,42 @@ const taskFieldsSchema = z.strictObject({
     .nullable(),
 });
 
-/** タスク作成APIで受け取るデータ。種類は作成時にだけ決める */
+/**
+ * タスク作成APIで受け取るデータ。種類と提出のしかた（submissionMethod）は作成時にだけ決める。
+ * 提出のしかたは省くと discord。成長タスクのほかで discord 以外を送ったら断る（DB の CHECK tasks_submission_method_growth と同じ決まり）。
+ * quiz（クイズの問題、#75）は、提出のしかたがクイズのときは必須、ほかの方式では送れない
+ */
 export const createTaskSchema = taskFieldsSchema
-  .extend({ type: creatableTaskTypeSchema })
+  .extend({
+    type: creatableTaskTypeSchema,
+    submissionMethod: creatableSubmissionMethodSchema.default("discord"),
+    quiz: quizInputSchema.optional(),
+  })
   .superRefine((value, ctx) => {
-    if (value.type !== "growth") return;
+    if (value.submissionMethod === "quiz" && value.quiz === undefined) {
+      ctx.addIssue({ code: "custom", path: ["quiz"], message: "クイズの問題を入力してください" });
+    } else if (value.submissionMethod !== "quiz" && value.quiz !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["quiz"],
+        message: "問題を送れるのは、提出のしかたがクイズのときだけです",
+      });
+    }
+    if (value.type !== "growth") {
+      // 選べない値（enum のエラーがすでに出ている）には、同じ項目へエラーを重ねない
+      const method: string = value.submissionMethod;
+      if (
+        method !== "discord" &&
+        (CREATABLE_SUBMISSION_METHODS as readonly string[]).includes(method)
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["submissionMethod"],
+          message: "提出のしかたを選べるのは成長タスクだけです",
+        });
+      }
+      return;
+    }
     for (const issue of growthLimitIssues(value)) ctx.addIssue(issue);
   });
 
@@ -457,6 +490,125 @@ export const updateTaskSchema = taskFieldsSchema
 /** スキーマからTypeScriptの型も作る */
 export type CreateTaskInput = z.infer<typeof createTaskSchema>;
 export type UpdateTaskInput = z.infer<typeof updateTaskSchema>;
+
+// ---- サイトで提出する内容（#75） ----
+
+/** 提出する内容の上限（文字数）。DB の CHECK submissions_body_length（length() between 1 and 3000）と同じ */
+export const SUBMISSION_BODY_MAX = 3000;
+
+/**
+ * 提出する内容（Markdown のテキスト）。文字数の数え方と、空白だけ・見えない文字だけ・使えない文字を断る決まりは、
+ * タスクの説明と同じ（taskText。改行とタブは使える）。画面の「残り◯文字」は taskTextLength で数える
+ */
+export const submissionBodySchema = taskText("提出する内容", SUBMISSION_BODY_MAX, true);
+
+/**
+ * POST /api/tasks/:taskId/participation/submission（判定をお願いする）の本文（任意）。
+ * Discord で提出するタスクは本文なし（か {}）、サイトで提出するタスクは body が必須。どちらかは API がタスクの方式を見て決める
+ */
+export const submitBodySchema = z.strictObject(
+  { body: submissionBodySchema.optional() },
+  "本文は { body } の形で指定してください",
+);
+
+/** PUT /api/tasks/:taskId/participation/submission（承認待ちのあいだに内容を直す）の本文 */
+export const editSubmissionBodySchema = z.strictObject(
+  { body: submissionBodySchema },
+  "本文は { body } の形で指定してください",
+);
+
+// 画像つきの提出（#75 の PR 2）は、同じ 2 つのルートに multipart/form-data で送る。
+// フォームの値は API がまとめ直してから検証する（同じ名前の欄が複数あれば配列、images・keepImageIds は 1 つでも配列）。
+//   body          提出する内容（Markdown のテキスト）
+//   images        新しく添付する画像（0〜3 個）
+//   keepImageIds  すでに添付してある画像のうち、残すものの ID（送らなければ 1 枚も残さない）
+//   revision      修正（PUT）だけ。直し始めたときに読んだ提出物の版。違えば 409 edit_conflict
+// JSON の呼び出し（画像なし）は、いままでどおり使える。そのときは添付してある画像を変えない。
+// 種類（先頭のバイト）は、ファイルの中身を読む必要があるので、ここではなく API が確かめる
+
+/** 新しく添付する画像のファイル。大きさと枚数は、まとめて数えるため superRefine で見る */
+const imageFilesSchema = z.array(z.file("画像はファイルとして送ってください")).default([]);
+
+/** 残す画像の ID。ID の形は、本人の画像の行に含まれるかを API が確かめる */
+const keepImageIdsSchema = z
+  .array(z.string("残す画像の ID は文字列で指定してください").max(64, "残す画像の ID が長すぎます"))
+  .default([]);
+
+/** 画像の枚数（残すものと新しいものの合計）・1 枚の大きさ・残す ID の重なりを確かめる */
+function submissionImageIssues(
+  // File の型は環境（DOM・Workers）で違うので、ここで使う大きさだけを見る
+  value: { images: readonly { size: number }[]; keepImageIds: string[] },
+  ctx: z.RefinementCtx,
+) {
+  if (value.images.length + value.keepImageIds.length > SUBMISSION_IMAGES_MAX) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["images"],
+      message: `画像は${SUBMISSION_IMAGES_MAX}枚まで添付できます`,
+    });
+  }
+  value.images.forEach((file, i) => {
+    if (file.size === 0) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["images", i],
+        message: "空のファイルは添付できません",
+      });
+    } else if (file.size > SUBMISSION_IMAGE_MAX_BYTES) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["images", i],
+        message: `画像は1枚${SUBMISSION_IMAGE_MAX_BYTES / 1024 / 1024}MBまでです`,
+      });
+    }
+  });
+  if (new Set(value.keepImageIds).size !== value.keepImageIds.length) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["keepImageIds"],
+      message: "残す画像が重なっています",
+    });
+  }
+}
+
+/** POST（判定をお願いする）の multipart の本文。body が要るかは、JSON と同じく API がタスクの方式を見て決める */
+export const submitFormSchema = z
+  .strictObject(
+    {
+      body: submissionBodySchema.optional(),
+      images: imageFilesSchema,
+      keepImageIds: keepImageIdsSchema,
+    },
+    "送れる欄は body・images・keepImageIds です",
+  )
+  .superRefine(submissionImageIssues);
+export type SubmitForm = z.infer<typeof submitFormSchema>;
+
+/** PUT（承認待ちのあいだに内容を直す）の multipart の本文 */
+export const editSubmissionFormSchema = z
+  .strictObject(
+    {
+      body: submissionBodySchema,
+      images: imageFilesSchema,
+      keepImageIds: keepImageIdsSchema,
+      // フォームの値は文字列なので、数字だけの文字列を整数に直す（"1e3" や " 1" を通さない）
+      revision: z
+        .string("読んだときの版を指定してください")
+        .regex(/^[1-9][0-9]{0,8}$/, "版は1以上の整数で指定してください")
+        .transform(Number),
+    },
+    "送れる欄は body・images・keepImageIds・revision です",
+  )
+  .superRefine(submissionImageIssues);
+export type EditSubmissionForm = z.infer<typeof editSubmissionFormSchema>;
+// ---- クイズ（#75） ----
+
+// 問題・回答のスキーマと上限は quiz.ts にある
+export * from "./quiz";
+
+/** POST /api/tasks/:taskId/participation/quiz-answers の応答。採点の結果と、回答したあとの本人の進捗（合格なら completed） */
+export const quizAnswerResponseSchema = quizResultSchema.extend({ progress: myProgressSchema });
+export type QuizAnswerResponse = z.infer<typeof quizAnswerResponseSchema>;
 
 // ---- ポイントの台帳を読む API（ランキング・急上昇・タイムライン・マイページ・ユーザーのページ） ----
 
@@ -665,6 +817,8 @@ const adminTaskSummarySchema = z.object({
   type: taskTypeSchema,
   /** いまの配点。承認するとこの点数が付く */
   rewardPoints: z.number().int(),
+  /** 提出と判定の方式（#75）。site なら、承認は提出物の詳細の画面から行う */
+  submissionMethod: submissionMethodSchema,
 });
 
 /** 承認待ち（submitted）の参加 1 件 */
@@ -716,6 +870,10 @@ export const adminParticipantSchema = z.object({
   updatedAt: z.string(),
   /** completed のときだけ、有効な付与の行。ほかの状態では null */
   grant: adminGrantSchema.nullable(),
+  /** サイトで提出した内容（#75）の行があるか。取り下げて参加中に戻った進捗でも、内容が残っていれば true */
+  hasSubmission: z.boolean(),
+  /** クイズ（#75）に回答した回数（合格・不合格の両方）。クイズでないタスクでは 0 */
+  quizAttemptCount: z.number().int().nonnegative(),
   /** この参加の最後の差し戻し（日時と、運営が書いた直してほしい点）。差し戻したことがなければ null。状態によらず返す */
   lastReturn: adminReturnSchema.nullable(),
 });
@@ -760,6 +918,8 @@ export const adminRecentGrantSchema = adminGrantSchema.extend({
   taskId: z.string(),
   /** 付与した時点のタスク名 */
   taskTitle: z.string(),
+  /** タスクの提出のしかた（#75）。クイズは取り消すと参加中に戻るので、確認の文を変えるのに使う */
+  submissionMethod: submissionMethodSchema,
   user: publicUserSchema,
 });
 
@@ -779,6 +939,41 @@ const adminPointEntrySchema = z.object({
   taskTitle: z.string(),
   createdAt: z.string(),
 });
+
+/**
+ * POST /api/admin/progress/:progressId/approve の本文（任意。#75）。
+ * submissionRevision は、運営が見ていた提出物の版（submission.revision）。サイトで提出するタスクでは、いまの版と同じでなければ承認しない。
+ * Discord で提出するタスクでは見ないので、本文なし（いままでの呼び出し）で通る
+ */
+export const adminApproveBodySchema = z.strictObject(
+  {
+    submissionRevision: z
+      .number("版は整数で指定してください")
+      .int("版は整数で指定してください")
+      .min(1, "版は1以上で指定してください")
+      .optional(),
+  },
+  "本文は { submissionRevision } の形で指定してください",
+);
+
+/**
+ * GET /api/admin/progress/:progressId/submission の応答（#75）。運営が提出物を確かめて承認・非承認する画面で使う。
+ * submission は、状態が承認待ちか完了のときだけ入る（本人が取り下げて参加中に戻した内容は、運営に見せない）。
+ * grant は、完了のときの有効な付与
+ */
+export const adminSubmissionDetailSchema = z.object({
+  progressId: z.string(),
+  status: progressStatusSchema,
+  /** 参加した日時（progress.created_at） */
+  joinedAt: z.string(),
+  /** 判定を依頼した日時（progress.updated_at。adminSubmissionSchema の submittedAt と同じ値） */
+  submittedAt: z.string(),
+  user: publicUserSchema,
+  task: adminTaskSummarySchema,
+  submission: submissionSchema.nullable(),
+  grant: adminGrantSchema.nullable(),
+});
+export type AdminSubmissionDetail = z.infer<typeof adminSubmissionDetailSchema>;
 
 /** POST /api/admin/progress/:progressId/approve の応答 */
 export const adminApproveResponseSchema = z.object({
@@ -850,11 +1045,14 @@ export const adminReturnResponseSchema = z.object({
   status: z.literal("in_progress"),
 });
 
-/** POST /api/admin/point-entries/:entryId/reverse の応答 */
+/**
+ * POST /api/admin/point-entries/:entryId/reverse の応答。
+ * status は戻した先。運営が判定するタスクは承認待ち（submitted）、クイズ（#75）は参加中（in_progress。もう一度答えられる）
+ */
 export const adminReverseResponseSchema = z.object({
   ok: z.literal(true),
   progressId: z.string(),
-  status: z.literal("submitted"),
+  status: z.enum(["submitted", "in_progress"]),
   /** 足した取り消しの行（points はマイナス） */
   entry: adminPointEntrySchema,
 });
@@ -866,6 +1064,7 @@ export const adminReverseResponseSchema = z.object({
  *   already_granted  … その人とタスクに、取り消されていない付与がすでにある（409）
  *   already_reversed … その付与はもう取り消されている（409）
  *   not_reversible   … 指定した行はタスク完了の付与ではない（409）
+ *   submission_changed … 運営が見ていたあとに、本人が提出物を直した（409。承認だけ。読み直してから承認し直す）
  */
 export const ADMIN_ACTION_ERRORS = [
   "own_progress",
@@ -873,6 +1072,7 @@ export const ADMIN_ACTION_ERRORS = [
   "already_granted",
   "already_reversed",
   "not_reversible",
+  "submission_changed",
 ] as const;
 export type AdminActionError = (typeof ADMIN_ACTION_ERRORS)[number];
 

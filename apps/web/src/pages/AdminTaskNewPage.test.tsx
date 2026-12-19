@@ -512,3 +512,94 @@ test("ログインの期限が切れていたら（401）、ログインし直�
   );
   expect(within(result).getByRole("button", { name: "ログインし直す" })).toBeTruthy();
 });
+
+describe("提出のしかた（#75）", () => {
+  test("成長タスクのときだけ、種類のすぐ下に出す。既定は「Discord で提出」で、選んだ方式の説明と「作成後は変えられません」を添える", async () => {
+    renderPage();
+    expect(group(/提出のしかた/)).toBeNull();
+    await userEvent.click(screen.getByRole("radio", { name: "貢献タスク" }));
+    expect(group(/提出のしかた/)).toBeNull();
+
+    await userEvent.click(screen.getByRole("radio", { name: "成長タスク" }));
+    const methods = group(/提出のしかた/)!;
+    expect(within(methods).getByRole("radio", { name: "Discord で提出" })).toHaveProperty(
+      "checked",
+      true,
+    );
+    expect(methods.textContent).toContain("Discord で提出し");
+    expect(methods.textContent).toContain("作成後は変えられません。");
+
+    await userEvent.click(within(methods).getByRole("radio", { name: "サイトで提出" }));
+    expect(methods.textContent).toContain("このサイトで、提出する内容");
+    // 説明は、まとまりの補足として読み上げられる
+    expect(describedText(methods)).toContain("作成後は変えられません。");
+
+    // 欄の並び: 種類 → 提出のしかた → タイトル
+    const order = [
+      screen.getByRole("group", { name: /種類/ }),
+      methods,
+      screen.getByLabelText(/タイトル/),
+    ];
+    for (let i = 1; i < order.length; i++) {
+      expect(
+        order[i - 1]!.compareDocumentPosition(order[i]!) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
+  });
+
+  test("成長タスクでサイトで提出を選ぶと site を送る", async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 500 }));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    renderPage();
+    await userEvent.click(screen.getByRole("radio", { name: "成長タスク" }));
+    await userEvent.click(screen.getByRole("radio", { name: "サイトで提出" }));
+    await userEvent.type(screen.getByLabelText(/タイトル/), "自己紹介を書く");
+    await userEvent.type(screen.getByLabelText(/ポイント/), "20");
+    await userEvent.type(screen.getByLabelText(/説明/), "自己紹介を書いて提出する");
+    await userEvent.click(screen.getByRole("button", { name: "投稿" }));
+    expect(sentBody()).toMatchObject({ type: "growth", submissionMethod: "site" });
+  });
+
+  test("サイトで提出を選んだあと貢献タスクに変えたら、discord を送る", async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 500 }));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    renderPage();
+    await userEvent.click(screen.getByRole("radio", { name: "成長タスク" }));
+    await userEvent.click(screen.getByRole("radio", { name: "サイトで提出" }));
+    await fillContribution();
+    await userEvent.click(screen.getByRole("button", { name: "投稿" }));
+    expect(sentBody()).toMatchObject({ type: "contribution", submissionMethod: "discord" });
+  });
+
+  test("API が提出のしかたを断ったら、その欄にエラーを出す", async () => {
+    fetchMock.mockResolvedValue(
+      Response.json(
+        {
+          ok: false,
+          error: "invalid_input",
+          issues: [
+            {
+              code: "custom",
+              path: ["submissionMethod"],
+              message: "提出のしかたを選べるのは成長タスクだけです",
+            },
+          ],
+        },
+        { status: 400 },
+      ),
+    );
+    renderPage();
+    await userEvent.click(screen.getByRole("radio", { name: "成長タスク" }));
+    await userEvent.click(screen.getByRole("radio", { name: "サイトで提出" }));
+    await userEvent.type(screen.getByLabelText(/タイトル/), "自己紹介を書く");
+    await userEvent.type(screen.getByLabelText(/ポイント/), "20");
+    await userEvent.type(screen.getByLabelText(/説明/), "自己紹介を書いて提出する");
+    await userEvent.click(screen.getByRole("button", { name: "投稿" }));
+    expect(await screen.findByText("＊提出のしかたを選べるのは成長タスクだけです")).toBeTruthy();
+    expect(
+      within(group(/提出のしかた/)!)
+        .getByRole("radio", { name: "Discord で提出" })
+        .getAttribute("aria-invalid"),
+    ).toBe("true");
+  });
+});

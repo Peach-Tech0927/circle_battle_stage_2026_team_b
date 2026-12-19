@@ -20,6 +20,7 @@ export function memberTask(overrides: Partial<MemberTask> = {}): MemberTask {
     capacity: null,
     closesAt: null,
     type: "contribution",
+    submissionMethod: "discord",
     participantCount: 0,
     recruitmentStatus: "open",
     closedReasons: [],
@@ -29,12 +30,28 @@ export function memberTask(overrides: Partial<MemberTask> = {}): MemberTask {
 }
 
 /**
- * タスクの詳細（GET /api/tasks/:taskId）の応答。一覧の 1 件に、運営に外された参加の知らせ（adminRelease）と差し戻しの知らせ（adminReturn）、承認の取り消しの日時（approvalReversedAt）を足したもの。
- * 知らせは既定でなし（null）
+ * タスクの詳細（GET /api/tasks/:taskId）の応答。一覧の 1 件に、運営に外された参加の知らせ（adminRelease）と差し戻しの知らせ（adminReturn）、
+ * 承認の取り消しの日時（approvalReversedAt）、本人の提出物（submission、#75）、クイズ（quiz・ownQuiz、#75）を足したもの。既定はどれもなし（null・false）
  */
 export function taskDetail(overrides: Partial<MemberTaskDetail> = {}): MemberTaskDetail {
-  const { adminRelease = null, adminReturn = null, approvalReversedAt = null, ...task } = overrides;
-  return { ...memberTask(task), adminRelease, adminReturn, approvalReversedAt };
+  const {
+    adminRelease = null,
+    adminReturn = null,
+    approvalReversedAt = null,
+    submission = null,
+    quiz = null,
+    ownQuiz = false,
+    ...task
+  } = overrides;
+  return {
+    ...memberTask(task),
+    adminRelease,
+    adminReturn,
+    approvalReversedAt,
+    submission,
+    quiz,
+    ownQuiz,
+  };
 }
 
 /** 自分の進捗。参加・判定依頼などの API の応答と、一覧・詳細の myProgress に使う */

@@ -1,4 +1,4 @@
-import type { MemberTaskDetail } from "@app/shared";
+import type { MemberTaskDetail, SubmissionImage } from "@app/shared";
 import { cleanup, act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
@@ -613,6 +613,448 @@ describe("運営に取り消された参加の知らせ（#65）", () => {
     await openWith(taskDetail({ myProgress: inProgress, adminRelease: release }));
     expect(screen.queryByText("運営がこの参加を取り消しました")).toBeNull();
   });
+});
+
+describe("サイトで提出するタスク（#75）", () => {
+  const siteTask = (overrides: Partial<MemberTaskDetail> = {}) =>
+    taskDetail({ type: "growth", submissionMethod: "site", ...overrides });
+  const saved = (body: string, revision = 1, images: SubmissionImage[] = []) => ({
+    body,
+    images,
+    revision,
+    createdAt: "2026-12-03T00:00:00.000Z",
+    updatedAt: "2026-12-03T00:00:00.000Z",
+  });
+  const field = () => screen.getByRole("textbox", { name: /提出する内容/ });
+  /**
+   * 送った本文。送った順に。サイトで提出するタスクは画像も送るため multipart（FormData）で送るので、
+   * 欄ごとの値にまとめ直す（images はファイルの名前、keepImageIds は ID の配列）
+   */
+  const bodiesOf = (fetchMock: ReturnType<typeof mockApiInOrder>, method: string) =>
+    fetchMock.mock.calls
+      .filter(
+        ([input, init]) =>
+          String(input).endsWith("/participation/submission") && init?.method === method,
+      )
+      .map(([, init]) => {
+        const data = init?.body;
+        if (!(data instanceof FormData)) return JSON.parse(String(data));
+        const value: Record<string, unknown> = {};
+        for (const [key, field] of data.entries()) {
+          if (key === "images" || key === "keepImageIds") {
+            const list = (value[key] ?? []) as unknown[];
+            list.push(typeof field === "string" ? field : field.name);
+            value[key] = list;
+          } else {
+            value[key] = field;
+          }
+        }
+        return value;
+      });
+
+  test("タスクの情報に「提出のしかた」を出す（成長タスクだけ）", async () => {
+    await openWith(siteTask());
+    expect(document.body.textContent).toContain("提出のしかたサイトで提出");
+  });
+
+  test("Discord で提出する成長タスクは「Discord で提出」と出し、入力欄は出さない", async () => {
+    await openWith(taskDetail({ type: "growth", myProgress: inProgress }));
+    expect(document.body.textContent).toContain("提出のしかたDiscord で提出");
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  test("貢献タスクには「提出のしかた」を出さない", async () => {
+    await openWith(taskDetail());
+    expect(document.body.textContent).not.toContain("提出のしかた");
+  });
+
+  test("参加中: 入力欄・使える書式・残りの文字数を出し、残っている内容を初期値にする", async () => {
+    await openWith(siteTask({ myProgress: inProgress, submission: saved("前に書いた内容") }));
+    expect(field()).toHaveProperty("value", "前に書いた内容");
+    const described = describedText(field());
+    expect(described).toContain("使える書式");
+    expect(described).toContain(`残り${3000 - "前に書いた内容".length}文字`);
+    expect(button("判定をお願いする")).not.toBeNull();
+    expect(button("辞退する")).not.toBeNull();
+  });
+
+  test("空のまま「判定をお願いする」を押すと、送らずに入力欄にエラーを付けてフォーカスを移す。直し始めたら消す", async () => {
+    const fetchMock = await openWith(siteTask({ myProgress: inProgress }));
+    await userEvent.click(button("判定をお願いする")!);
+    expect(screen.getByText("＊提出する内容を入力してください")).toBeTruthy();
+    expect(field().getAttribute("aria-invalid")).toBe("true");
+    expect(document.activeElement).toBe(field());
+    expect(callsOf(fetchMock)).toEqual([`GET /api/tasks/${T1}`]);
+    await userEvent.type(field(), "a");
+    expect(screen.queryByText("＊提出する内容を入力してください")).toBeNull();
+  });
+
+  test("書いて「判定をお願いする」を押すと、整えた内容を送って読み直す", async () => {
+    const fetchMock = await openWith(siteTask({ myProgress: inProgress }), {
+      [`POST /api/tasks/${T1}/participation/submission`]: [
+        () => Response.json(myProgress("submitted")),
+      ],
+      [`GET /api/tasks/${T1}`]: [
+        ok(siteTask({ myProgress: myProgress("submitted"), submission: saved("# 成果") })),
+      ],
+    });
+    await userEvent.type(field(), "  # 成果  ");
+    await userEvent.click(button("判定をお願いする")!);
+    await findResult("判定をお願いしました");
+    expect(bodiesOf(fetchMock, "POST")).toEqual([{ body: "# 成果" }]);
+    expect(await screen.findByRole("heading", { level: 3, name: "成果" })).toBeTruthy();
+  });
+
+  test("承認待ち: 提出した内容を Markdown で出し、「内容を直す」「判定の依頼を取り下げる」「辞退する」を出す", async () => {
+    await openWith(
+      siteTask({ myProgress: myProgress("submitted"), submission: saved("- **やった**") }),
+    );
+    const card = myCard();
+    expect(card.textContent).toContain("運営の確認を待っています。");
+    expect(within(card).getByRole("heading", { level: 3, name: "提出した内容" })).toBeTruthy();
+    expect((await within(card).findByText("やった")).tagName).toBe("STRONG");
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(button("内容を直す")).not.toBeNull();
+    expect(button("判定の依頼を取り下げる")).not.toBeNull();
+    expect(button("辞退する")).not.toBeNull();
+  });
+
+  test("「内容を直す」で入力欄に今の内容を出してフォーカスを移し、「やめる」で戻ると「内容を直す」にフォーカスを戻す", async () => {
+    await openWith(siteTask({ myProgress: myProgress("submitted"), submission: saved("最初") }));
+    await userEvent.click(button("内容を直す")!);
+    expect(field()).toHaveProperty("value", "最初");
+    expect(document.activeElement).toBe(field());
+    expect(button("直した内容を保存する")).not.toBeNull();
+    expect(button("判定の依頼を取り下げる")).toBeNull();
+    expect(button("辞退する")).toBeNull();
+
+    await userEvent.type(field(), "（書きかけ）");
+    await userEvent.click(button("やめる")!);
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(document.activeElement).toBe(button("内容を直す"));
+    // やめたら書きかけは捨て、もう一度開くと今の内容から始める
+    await userEvent.click(button("内容を直す")!);
+    expect(field()).toHaveProperty("value", "最初");
+  });
+
+  test("直した内容を保存すると PUT で送り、結果を出して読み直す", async () => {
+    const fetchMock = await openWith(
+      siteTask({ myProgress: myProgress("submitted"), submission: saved("最初") }),
+      {
+        [`PUT /api/tasks/${T1}/participation/submission`]: [
+          () => Response.json(saved("直した", 2)),
+        ],
+        [`GET /api/tasks/${T1}`]: [
+          ok(siteTask({ myProgress: myProgress("submitted"), submission: saved("直した", 2) })),
+        ],
+      },
+    );
+    await userEvent.click(button("内容を直す")!);
+    await userEvent.clear(field());
+    await userEvent.type(field(), "直した");
+    await userEvent.click(button("直した内容を保存する")!);
+    await findResult("提出した内容を直しました");
+    expect(bodiesOf(fetchMock, "PUT")).toEqual([{ body: "直した", revision: "1" }]);
+    expect(await within(myCard()).findByText("直した")).toBeTruthy();
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  test("直している途中に運営が承認していたら（409）、理由を出して最新の状態を出す", async () => {
+    await openWith(siteTask({ myProgress: myProgress("submitted"), submission: saved("最初") }), {
+      [`PUT /api/tasks/${T1}/participation/submission`]: [fail("invalid_transition", 409)],
+      [`GET /api/tasks/${T1}`]: [
+        ok(siteTask({ myProgress: myProgress("completed"), submission: saved("最初") })),
+      ],
+    });
+    await userEvent.click(button("内容を直す")!);
+    await userEvent.type(field(), "追記");
+    await userEvent.click(button("直した内容を保存する")!);
+    await findResult("提出した内容を直せませんでした");
+    expect(
+      await within(myCard()).findByText("運営に承認されました。お疲れさまでした。"),
+    ).toBeTruthy();
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  test("完了: 承認されたことと、提出した内容を出す", async () => {
+    await openWith(siteTask({ myProgress: myProgress("completed"), submission: saved("成果") }));
+    const card = myCard();
+    expect(card.textContent).toContain("運営に承認されました。お疲れさまでした。");
+    expect(await within(card).findByText("成果")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /内容を直す|辞退する/ })).toBeNull();
+  });
+
+  test("辞退の確認に「提出した内容は消えます」を添える（提出物があるとき）", async () => {
+    await openWith(siteTask({ myProgress: myProgress("submitted"), submission: saved("成果") }));
+    await userEvent.click(button("辞退する")!);
+    expect(screen.getByRole("group", { name: "このタスクを辞退しますか？" }).textContent).toContain(
+      "提出した内容は消えます。",
+    );
+  });
+
+  test("提出物がない参加中の辞退の確認には、消える旨を出さない", async () => {
+    await openWith(siteTask({ myProgress: inProgress }));
+    await userEvent.click(button("辞退する")!);
+    expect(
+      screen.getByRole("group", { name: "このタスクを辞退しますか？" }).textContent,
+    ).not.toContain("提出した内容は消えます。");
+  });
+
+  test("参加したら、サイトで書いて出すことを案内する", async () => {
+    await openWith(siteTask(), {
+      [`POST /api/tasks/${T1}/participation`]: [() => Response.json(inProgress, { status: 201 })],
+      [`GET /api/tasks/${T1}`]: [ok(siteTask({ myProgress: inProgress }))],
+    });
+    await userEvent.click(button("挑戦する")!);
+    const result = await findResult("挑戦を始めました");
+    expect(describedText(result)).toBe(
+      "取り組んだ成果を書いたら、「判定をお願いする」を押してください。",
+    );
+  });
+
+  describe("画像の添付（#75 の PR 2）", () => {
+    const image = (id: string, contentType: SubmissionImage["contentType"] = "image/png") => ({
+      id,
+      contentType,
+      byteSize: 2048,
+    });
+    const picker = () => screen.getByLabelText(/画像を選ぶ/) as HTMLInputElement;
+    const pngFile = (name: string, size = 10) =>
+      new File([new Uint8Array(size)], name, { type: "image/png" });
+    const chosen = () => screen.queryByRole("list", { name: "添付する画像" });
+    /** 読み上げ用の status の文 */
+    const announced = () =>
+      screen
+        .getAllByRole("status")
+        .map((el) => el.textContent)
+        .join(" ");
+
+    test("参加中: 「画像を選ぶ」に種類・枚数・大きさと、位置情報が残ることの説明を付ける", async () => {
+      await openWith(siteTask({ myProgress: inProgress }));
+      expect(picker().getAttribute("type")).toBe("file");
+      expect(picker().getAttribute("accept")).toBe("image/jpeg,image/png,image/webp");
+      expect(picker().multiple).toBe(true);
+      const described = describedText(picker());
+      expect(described).toContain("JPEG・PNG・WebP の画像を3枚まで（1枚5MBまで）");
+      expect(described).toContain("画像に埋め込まれた位置情報などはそのまま残ります。");
+    });
+
+    test("選んだ画像を一覧に出して取り消せ、判定の依頼で本文と一緒に送る", async () => {
+      const fetchMock = await openWith(siteTask({ myProgress: inProgress }), {
+        [`POST /api/tasks/${T1}/participation/submission`]: [
+          () => Response.json(myProgress("submitted")),
+        ],
+        [`GET /api/tasks/${T1}`]: [
+          ok(
+            siteTask({
+              myProgress: myProgress("submitted"),
+              submission: saved("成果", 1, [image("img-1")]),
+            }),
+          ),
+        ],
+      });
+      await userEvent.upload(picker(), [pngFile("a.png"), pngFile("b.png"), pngFile("c.png")]);
+      const list = chosen()!;
+      // フォーカスは欄に残るので、足したことは常に置いてある status の文で伝える
+      expect(announced()).toContain("画像を3枚追加しました。");
+      expect(list.textContent).toContain("a.png");
+      expect(list.textContent).toContain("c.png");
+      await userEvent.click(within(list).getByRole("button", { name: "取り消す（b.png）" }));
+      expect(chosen()!.textContent).not.toContain("b.png");
+      expect(announced()).toContain("b.pngを取り消しました。");
+      // 押したボタンが消えるので、画像を選ぶ欄へフォーカスを移す
+      expect(document.activeElement).toBe(picker());
+
+      await userEvent.type(field(), "成果");
+      await userEvent.click(button("判定をお願いする")!);
+      await findResult("判定をお願いしました");
+      expect(bodiesOf(fetchMock, "POST")).toEqual([{ body: "成果", images: ["a.png", "c.png"] }]);
+      // 読み直すと、提出した内容の下に画像を並べる
+      const shown = await screen.findByRole("list", { name: "提出した画像" });
+      const img = within(shown).getByRole("img", { name: "提出した画像 1枚目（全1枚）" });
+      expect(img.getAttribute("src")).toBe("/api/submission-images/img-1");
+      expect(img.getAttribute("loading")).toBe("lazy");
+      expect(img.closest("a")?.getAttribute("target")).toBe("_blank");
+    });
+
+    test("JPEG・PNG・WebP でないもの、5MB を超えるもの、4 枚目は一覧に足さず、欄にエラーを付ける", async () => {
+      await openWith(siteTask({ myProgress: inProgress }));
+      const gif = new File([new Uint8Array(10)], "anim.gif", { type: "image/gif" });
+      const big = pngFile("big.png", 5 * 1024 * 1024 + 1);
+      // accept に合わないファイルも選べたものとして渡す（ブラウザの選び方によっては選べるため）
+      await userEvent.upload(picker(), [gif, big], { applyAccept: false });
+      expect(chosen()).toBeNull();
+      expect(picker().getAttribute("aria-invalid")).toBe("true");
+      const described = describedText(picker());
+      expect(described).toContain(
+        "「anim.gif」は JPEG・PNG・WebP の画像ではないため、追加しませんでした。",
+      );
+      expect(described).toContain("「big.png」は 5MB を超えているため、追加しませんでした。");
+
+      await userEvent.upload(picker(), [
+        pngFile("1.png"),
+        pngFile("2.png"),
+        pngFile("3.png"),
+        pngFile("4.png"),
+      ]);
+      expect(within(chosen()!).getAllByRole("listitem")).toHaveLength(3);
+      expect(describedText(picker())).toContain(
+        "画像は3枚まで添付できます。1枚は追加しませんでした。",
+      );
+    });
+
+    test("API が画像を断ったら（中身の種類が違う など）、画像を選ぶ欄に結び付けてフォーカスを移す", async () => {
+      await openWith(siteTask({ myProgress: inProgress }), {
+        [`POST /api/tasks/${T1}/participation/submission`]: [
+          () =>
+            Response.json(
+              {
+                ok: false,
+                error: "invalid_input",
+                issues: [
+                  {
+                    code: "custom",
+                    path: ["images", 0],
+                    message: "添付できる画像は JPEG・PNG・WebP だけです",
+                  },
+                ],
+              },
+              { status: 400 },
+            ),
+        ],
+      });
+      await userEvent.upload(picker(), [pngFile("fake.png")]);
+      await userEvent.type(field(), "成果");
+      await userEvent.click(button("判定をお願いする")!);
+      await waitFor(() =>
+        expect(describedText(picker())).toContain("添付できる画像は JPEG・PNG・WebP だけです"),
+      );
+      expect(document.activeElement).toBe(picker());
+      expect(field().getAttribute("aria-invalid")).toBeNull();
+    });
+
+    test("承認待ちで直すとき、添付済みの画像を残すか選べ、新しい画像と、読んだ版を一緒に送る", async () => {
+      const fetchMock = await openWith(
+        siteTask({
+          myProgress: myProgress("submitted"),
+          submission: saved("最初", 3, [image("img-1"), image("img-2", "image/jpeg")]),
+        }),
+        {
+          [`PUT /api/tasks/${T1}/participation/submission`]: [
+            () => Response.json(saved("最初", 4, [image("img-2"), image("img-3")])),
+          ],
+          [`GET /api/tasks/${T1}`]: [
+            ok(
+              siteTask({
+                myProgress: myProgress("submitted"),
+                submission: saved("最初", 4, [image("img-2"), image("img-3")]),
+              }),
+            ),
+          ],
+        },
+      );
+      // 直す前は、提出した画像として並べる
+      expect(await screen.findByRole("list", { name: "提出した画像" })).toBeTruthy();
+      await userEvent.click(button("内容を直す")!);
+      const list = chosen()!;
+      expect(list.textContent).toContain("添付済みの画像 1（PNG・2KB）");
+      expect(list.textContent).toContain("添付済みの画像 2（JPEG・2KB）");
+      await userEvent.click(
+        within(list).getByRole("button", { name: "取り消す（添付済みの画像 1）" }),
+      );
+      await userEvent.upload(picker(), [pngFile("new.png")]);
+      await userEvent.click(button("直した内容を保存する")!);
+      await findResult("提出した内容を直しました");
+      expect(bodiesOf(fetchMock, "PUT")).toEqual([
+        { body: "最初", images: ["new.png"], keepImageIds: ["img-2"], revision: "3" },
+      ]);
+    });
+
+    test("「やめる」で、選び直した画像も捨てる", async () => {
+      await openWith(
+        siteTask({
+          myProgress: myProgress("submitted"),
+          submission: saved("最初", 1, [image("img-1")]),
+        }),
+      );
+      await userEvent.click(button("内容を直す")!);
+      await userEvent.click(
+        within(chosen()!).getByRole("button", { name: "取り消す（添付済みの画像 1）" }),
+      );
+      await userEvent.click(button("やめる")!);
+      await userEvent.click(button("内容を直す")!);
+      expect(chosen()!.textContent).toContain("添付済みの画像 1");
+    });
+
+    test("取り下げたあとは、前に添付した画像を残したまま出し直せる", async () => {
+      const fetchMock = await openWith(
+        siteTask({ myProgress: inProgress, submission: saved("前の内容", 2, [image("img-1")]) }),
+        {
+          [`POST /api/tasks/${T1}/participation/submission`]: [
+            () => Response.json(myProgress("submitted")),
+          ],
+          [`GET /api/tasks/${T1}`]: [
+            ok(
+              siteTask({
+                myProgress: myProgress("submitted"),
+                submission: saved("前の内容", 3, [image("img-1")]),
+              }),
+            ),
+          ],
+        },
+      );
+      expect(chosen()!.textContent).toContain("添付済みの画像 1");
+      await userEvent.click(button("判定をお願いする")!);
+      await findResult("判定をお願いしました");
+      expect(bodiesOf(fetchMock, "POST")).toEqual([{ body: "前の内容", keepImageIds: ["img-1"] }]);
+    });
+
+    test("直している途中にほかの画面で直されていたら（409 edit_conflict）、入力中の内容を残し、最新の内容を出して送り直せる", async () => {
+      const fetchMock = await openWith(
+        siteTask({ myProgress: myProgress("submitted"), submission: saved("最初", 1) }),
+        {
+          [`PUT /api/tasks/${T1}/participation/submission`]: [
+            fail("edit_conflict", 409),
+            () => Response.json(myProgress("submitted")),
+          ],
+          [`GET /api/tasks/${T1}`]: [
+            ok(siteTask({ myProgress: myProgress("submitted"), submission: saved("別の画面", 2) })),
+            ok(siteTask({ myProgress: myProgress("submitted"), submission: saved("書きかけ", 3) })),
+          ],
+        },
+      );
+      await userEvent.click(button("内容を直す")!);
+      const field = within(myCard()).getByRole("textbox") as HTMLTextAreaElement;
+      await userEvent.clear(field);
+      await userEvent.type(field, "書きかけ");
+      await userEvent.click(button("直した内容を保存する")!);
+      const result = await findResult("提出した内容を直せませんでした");
+      expect(describedText(result)).toContain("ほかの画面で、提出した内容が変わっていました。");
+      expect(describedText(result)).toContain("入力中の内容と選んだ画像は残しています");
+      // いま保存されている内容を出し、入力欄は書きかけのまま
+      expect(await within(myCard()).findByText("別の画面")).toBeTruthy();
+      expect((within(myCard()).getByRole("textbox") as HTMLTextAreaElement).value).toBe("書きかけ");
+      // 送り直すと、読み直した版（2）で送る
+      await userEvent.click(button("直した内容を保存する")!);
+      await findResult("提出した内容を直しました");
+      expect(bodiesOf(fetchMock, "PUT").at(-1)).toMatchObject({ body: "書きかけ", revision: "2" });
+    });
+  });
+});
+
+test("Discord で提出するタスクの判定の依頼は、本文 {} で送る", async () => {
+  const fetchMock = await openWith(taskDetail({ myProgress: inProgress }), {
+    [`POST /api/tasks/${T1}/participation/submission`]: [
+      () => Response.json(myProgress("submitted")),
+    ],
+    [`GET /api/tasks/${T1}`]: [ok(taskDetail({ myProgress: myProgress("submitted") }))],
+  });
+  await userEvent.click(button("判定をお願いする")!);
+  await findResult("判定をお願いしました");
+  const [, init] = fetchMock.mock.calls.find(([input]) =>
+    String(input).endsWith("/participation/submission"),
+  )!;
+  expect(JSON.parse(String(init?.body))).toEqual({});
 });
 
 describe("差し戻しの知らせ（#78）", () => {

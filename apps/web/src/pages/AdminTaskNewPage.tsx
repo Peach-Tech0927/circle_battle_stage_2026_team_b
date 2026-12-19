@@ -1,7 +1,10 @@
 import {
+  CREATABLE_SUBMISSION_METHODS,
   CREATABLE_TASK_TYPES,
+  type CreatableSubmissionMethod,
   type CreatableTaskType,
   type CreateTaskInput,
+  SUBMISSION_METHOD_LABELS,
   type MemberTaskDetail,
   TASK_DESCRIPTION_MAX,
   TASK_TITLE_MAX,
@@ -30,6 +33,15 @@ import {
 } from "../components/FormField";
 import { LoadError, Loading } from "../components/LoadState";
 import { PageTitle } from "../components/PageTitle";
+import {
+  type QuizErrors,
+  type QuizQuestionDraft,
+  QuizQuestionsField,
+  emptyQuestion,
+  firstQuizErrorId,
+  toQuizErrors,
+  toQuizInput,
+} from "../components/QuizQuestionsField";
 import { RemainingCount } from "../components/RemainingCount";
 import { type Submit, SubmitResult } from "../components/SubmitResult";
 import { TextLink } from "../components/TextLink";
@@ -52,6 +64,10 @@ const fieldNames = new Set<string>(
 type FormValues = {
   /** 種類。空から始め、選ばずに投稿すると必須のエラーを出す */
   type: CreatableTaskType | "";
+  /** 提出のしかた（#75）。成長タスクのときだけ欄を出す。ほかの種類では、選んでいた値に関係なく discord を送る */
+  submissionMethod: CreatableSubmissionMethod;
+  /** クイズの問題（#75）。提出のしかたがクイズのときだけ欄を出して送る。ほかの方式に変えても、入力は隠すだけで消さない */
+  quizQuestions: QuizQuestionDraft[];
   title: string;
   description: string;
   rewardPoints: string;
@@ -66,6 +82,8 @@ type FormValues = {
 
 const emptyValues: FormValues = {
   type: "",
+  submissionMethod: "discord",
+  quizQuestions: [emptyQuestion()],
   title: "",
   description: "",
   rewardPoints: "",
@@ -81,13 +99,15 @@ type FieldErrors = Partial<Record<FieldName, string>>;
 function fieldOf(name: keyof FormValues): FieldName {
   if (name === "hasCapacity") return "capacity";
   if (name === "hasClosesAt") return "closesAt";
+  if (name === "quizQuestions") return "quiz";
   return name;
 }
 
 /** 一緒に扱う入力欄のまとまり。「あり / なし」とその入力欄は、片方だけを空に戻さない */
 const fieldGroups: (keyof FormValues)[][] = [
-  // 種類が変わっても定員・締め切りの入力は隠すだけで消さないので、別のまとまりにする
-  ["type"],
+  // 種類が変わっても定員・締め切りの入力は隠すだけで消さないので、別のまとまりにする。
+  // 提出のしかたとクイズの問題は種類と一緒に空に戻す（種類が空に戻ったあとに、隠れた方式や問題だけが残らないように）
+  ["type", "submissionMethod", "quizQuestions"],
   ["title"],
   ["description"],
   ["rewardPoints"],
@@ -120,6 +140,8 @@ type TaskSubmit = Submit<FieldName, { title: string; taskId: string }>;
 /** 画面での項目の並び順。エラーの要約もこの順に並べる */
 const fieldOrder: FieldName[] = [
   "type",
+  "submissionMethod",
+  "quiz",
   "title",
   "rewardPoints",
   "closesAt",
@@ -180,6 +202,10 @@ function valuesOf(
     capacity: task.capacity === null ? "" : String(task.capacity),
     hasClosesAt: task.closesAt !== null,
     closesAt: task.closesAt === null ? "" : utcIsoToJst(task.closesAt),
+    // 提出のしかたは編集できず、送りもしない（表示は読み込んだタスクの値を出す）。クイズの問題は、別の画面（/admin/tasks/:taskId/quiz）で編集する。
+    // 入力の確認（作成と同じスキーマ）で引っかからないよう、ここでは既定の値にしておく
+    submissionMethod: "discord",
+    quizQuestions: [emptyQuestion()],
   };
 }
 
@@ -208,9 +234,13 @@ function changedInput(
 function toInput(values: FormValues): Record<keyof CreateTaskInput, unknown> {
   // 成長タスクは常時解放なので、隠れた定員・締め切りの入力が残っていても送らない
   const limited = values.type !== "growth";
+  // クイズの問題は、成長タスクでクイズを選んでいるときだけ送る（隠れた問題の入力は送らない）
+  const quiz = values.type === "growth" && values.submissionMethod === "quiz";
   return {
     // 未選択は undefined にして、スキーマの必須のエラーにする
     type: values.type === "" ? undefined : values.type,
+    // 種類を成長タスクから変えたときに、隠れた方式の選択が残っていても送らない
+    submissionMethod: values.type === "growth" ? values.submissionMethod : "discord",
     title: values.title,
     description: values.description,
     rewardPoints: toInteger(values.rewardPoints),
@@ -218,6 +248,7 @@ function toInput(values: FormValues): Record<keyof CreateTaskInput, unknown> {
     status: "open",
     capacity: limited && values.hasCapacity ? toInteger(values.capacity) : null,
     closesAt: limited && values.hasClosesAt ? jstToUtcIso(values.closesAt) : null,
+    quiz: quiz ? toQuizInput(values.quizQuestions) : undefined,
   };
 }
 
@@ -305,6 +336,59 @@ function TypeField({
           成長タスクは常時解放なので、定員と締め切りはありません
         </p>
       )}
+      {error && (
+        <p id={`${id}-error`} className="text-sm font-bold text-red-700">
+          ＊{error}
+        </p>
+      )}
+    </fieldset>
+  );
+}
+
+const submissionMethodOptions = CREATABLE_SUBMISSION_METHODS.map((value) => ({
+  value,
+  label: SUBMISSION_METHOD_LABELS[value],
+}));
+
+/** 選んだ提出のしかたの説明 */
+const submissionMethodHints: Record<CreatableSubmissionMethod, string> = {
+  discord: "メンバーは成果を Discord で提出し、「判定をお願いする」を押します。",
+  site: "メンバーはこのサイトで、提出する内容（Markdown のテキスト）を書いて送ります。",
+  quiz: "メンバーは選択式の問題に答え、全問正解すると自動で完了になります。",
+};
+
+/** 提出のしかたを選ぶ枠（#75）。成長タスクのときだけ出す。作成後は変えられないことを添える */
+function SubmissionMethodField({
+  id,
+  value,
+  error,
+  onSelect,
+}: {
+  id: string;
+  value: CreatableSubmissionMethod;
+  error?: string;
+  onSelect: (value: CreatableSubmissionMethod) => void;
+}) {
+  return (
+    <fieldset
+      className="flex w-full flex-col gap-2"
+      aria-describedby={describedBy(id, true, error)["aria-describedby"]}
+    >
+      <legend className="font-bold text-ink">
+        提出のしかた
+        <RequirementMark required />
+      </legend>
+      <RadioOptions
+        name={`${id}-method`}
+        firstId={id}
+        options={submissionMethodOptions}
+        selected={value}
+        onSelect={onSelect}
+        invalid={Boolean(error)}
+      />
+      <p id={`${id}-hint`} className="text-sm text-ink-muted">
+        {submissionMethodHints[value]}作成後は変えられません。
+      </p>
       {error && (
         <p id={`${id}-error`} className="text-sm font-bold text-red-700">
           ＊{error}
@@ -445,6 +529,8 @@ function TaskForm({ mode }: { mode: Mode }) {
   );
   const [values, setValues] = useState<FormValues>(baseline);
   const [errors, setErrors] = useState<FieldErrors>({});
+  /** クイズの問題（#75）の、項目ごとのエラー。errors.quiz は要約に出す 1 件で、入力欄の下にはこちらを出す */
+  const [quizErrors, setQuizErrors] = useState<QuizErrors>({});
   const [submit, setSubmit] = useState<TaskSubmit>({ status: "idle" });
   /** 送信中か。state は次の描画まで変わらないので、同じ描画のうちに 2 回押されても止められるよう ref で持つ */
   const submittingRef = useRef(false);
@@ -459,14 +545,36 @@ function TaskForm({ mode }: { mode: Mode }) {
 
   function update<K extends keyof FormValues>(name: K, value: FormValues[K]) {
     setValues((prev) => ({ ...prev, [name]: value }));
-    // 直しはじめた項目のエラーは消す
-    setErrors((prev) => ({ ...prev, [fieldOf(name)]: undefined }));
+    // 直しはじめた項目のエラーは消す。問題の入力は項目ごとに消す（clearQuizErrors）ので、要約の 1 件は残す
+    if (name !== "quizQuestions") setErrors((prev) => ({ ...prev, [fieldOf(name)]: undefined }));
   }
 
   function selectType(type: CreatableTaskType) {
     update("type", type);
-    // 隠れる・現れる定員と締め切りの欄に、前のエラーを残さない
-    setErrors((prev) => ({ ...prev, capacity: undefined, closesAt: undefined }));
+    // 隠れる・現れる定員と締め切り・提出のしかた・問題の欄に、前のエラーを残さない
+    setErrors((prev) => ({
+      ...prev,
+      capacity: undefined,
+      closesAt: undefined,
+      submissionMethod: undefined,
+      quiz: undefined,
+    }));
+    setQuizErrors({});
+  }
+
+  function selectMethod(method: CreatableSubmissionMethod) {
+    update("submissionMethod", method);
+    // 隠れる・現れる問題の欄に、前のエラーを残さない
+    setErrors((prev) => ({ ...prev, quiz: undefined }));
+    setQuizErrors({});
+  }
+
+  /** 問題の入力で直し始めた項目のエラーを消す。null なら全部（追加・削除で位置がずれたとき）。全部消えたら要約からも外す */
+  function clearQuizErrors(keys: string[] | null) {
+    const next = { ...quizErrors };
+    for (const key of keys ?? Object.keys(next)) delete next[key];
+    setQuizErrors(next);
+    if (Object.keys(next).length === 0) setErrors((prev) => ({ ...prev, quiz: undefined }));
   }
 
   function leave() {
@@ -478,14 +586,27 @@ function TaskForm({ mode }: { mode: Mode }) {
 
   /** エラーの要約のリンクから、その項目の入力欄（種類は最初の選択肢）へフォーカスを移す */
   function jumpTo(name: FieldName) {
-    const target = document.getElementById(f(name));
+    // 問題は、エラーのある最初の入力欄へ移る
+    const target = document.getElementById(
+      name === "quiz"
+        ? (firstQuizErrorId(f("quiz"), values.quizQuestions, quizErrors) ?? f(name))
+        : f(name),
+    );
     target?.focus();
     target?.scrollIntoView?.({ block: "center", behavior: scrollBehavior() });
   }
 
-  /** 失敗の表示を出す。項目ごとのエラーは、画面の並び順で要約にも並べる */
-  function showErrors(fieldErrors: FieldErrors, message: string) {
+  /**
+   * 失敗の表示を出す。項目ごとのエラーは、画面の並び順で要約にも並べる。
+   * 問題（quiz）のエラーは入力欄ごとに分けて出し、要約には最初の 1 件だけを並べる
+   */
+  function showErrors(
+    fieldErrors: FieldErrors,
+    message: string,
+    issues: readonly { path: readonly unknown[]; message: string }[] = [],
+  ) {
     setErrors(fieldErrors);
+    setQuizErrors(toQuizErrors(issues, ["quiz", "questions"]));
     const items = fieldOrder.flatMap((name) => {
       const error = fieldErrors[name];
       return error ? [{ name, message: error }] : [];
@@ -523,7 +644,11 @@ function TaskForm({ mode }: { mode: Mode }) {
       if (limited && values.hasClosesAt && values.closesAt === "") {
         fieldErrors.closesAt = "締め切りの日付と時刻を入力してください";
       }
-      showErrors(fieldErrors, hasOther ? FAILED_MESSAGE : INVALID_INPUT_MESSAGE);
+      showErrors(
+        fieldErrors,
+        hasOther ? FAILED_MESSAGE : INVALID_INPUT_MESSAGE,
+        parsed.success ? [] : parsed.error.issues,
+      );
       return;
     }
 
@@ -531,6 +656,7 @@ function TaskForm({ mode }: { mode: Mode }) {
     const sent = values;
     const changes = changedInput(values, baseline, parsed.data);
     setErrors({});
+    setQuizErrors({});
     // 何も変えていなければ送らない（API も空の本文を断る）
     if (editing && Object.keys(changes).length === 0) {
       setSubmit({ status: "error", message: "変更した項目がありません" });
@@ -566,7 +692,7 @@ function TaskForm({ mode }: { mode: Mode }) {
         if (!("issues" in body)) throw new Error("API が 400 を返しました（issues なし）");
         const { errors: fieldErrors, hasOther } = toFieldErrors<FieldName>(body.issues, fieldNames);
         if (hasOther) console.error("入力欄に結び付かないエラーが返りました", body.issues);
-        showErrors(fieldErrors, hasOther ? FAILED_MESSAGE : INVALID_INPUT_MESSAGE);
+        showErrors(fieldErrors, hasOther ? FAILED_MESSAGE : INVALID_INPUT_MESSAGE, body.issues);
         return;
       }
       // 権限チェック（requireAdmin）が返す 403 は、ルートの型に出てこないので、number に広げて見る
@@ -669,6 +795,45 @@ function TaskForm({ mode }: { mode: Mode }) {
           </div>
         ) : (
           <TypeField id={f("type")} value={values.type} error={errors.type} onSelect={selectType} />
+        )}
+
+        {mode.kind === "edit" && mode.task.type === "growth" && (
+          <div className="flex w-full flex-col gap-2">
+            <p className="font-bold text-ink">提出のしかた</p>
+            <p>{SUBMISSION_METHOD_LABELS[mode.task.submissionMethod]}</p>
+            <p className="text-sm text-ink-muted">
+              提出のしかたは、作ったあとから変えられません
+              {mode.task.submissionMethod === "quiz" && (
+                <>
+                  。クイズの問題は、
+                  <TextLink to={`/admin/tasks/${encodeURIComponent(mode.task.id)}/quiz`}>
+                    問題を編集
+                  </TextLink>
+                  から変えられます
+                </>
+              )}
+            </p>
+          </div>
+        )}
+        {mode.kind === "new" && values.type === "growth" && (
+          <SubmissionMethodField
+            id={f("submissionMethod")}
+            value={values.submissionMethod}
+            error={errors.submissionMethod}
+            onSelect={selectMethod}
+          />
+        )}
+
+        {/* クイズを選んだら、すぐ下に問題の入力を出す（#75） */}
+        {values.type === "growth" && values.submissionMethod === "quiz" && (
+          <QuizQuestionsField
+            id={f("quiz")}
+            questions={values.quizQuestions}
+            errors={quizErrors}
+            readOnly={submit.status === "loading"}
+            onChange={(questions) => update("quizQuestions", questions)}
+            clearErrors={clearQuizErrors}
+          />
         )}
 
         <Field

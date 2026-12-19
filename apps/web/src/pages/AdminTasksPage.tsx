@@ -101,6 +101,16 @@ function TaskRow({ task }: { task: MemberTask }) {
         >
           編集<span className="sr-only">（{task.title}）</span>
         </ButtonLink>
+        {/* クイズ（#75）の行だけ、問題の編集の画面への入口を出す */}
+        {task.submissionMethod === "quiz" && (
+          <ButtonLink
+            to={`/admin/tasks/${encodeURIComponent(task.id)}/quiz`}
+            variant="outline"
+            size="sm"
+          >
+            問題を編集<span className="sr-only">（{task.title}）</span>
+          </ButtonLink>
+        )}
       </div>
     </li>
   );

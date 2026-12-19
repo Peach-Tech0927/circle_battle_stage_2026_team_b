@@ -155,6 +155,7 @@ describe("memberTaskDetailSchema", () => {
     capacity: null,
     closesAt: null,
     type: "contribution",
+    submissionMethod: "discord",
     participantCount: 0,
     recruitmentStatus: "open",
     closedReasons: [],
@@ -162,7 +163,14 @@ describe("memberTaskDetailSchema", () => {
   } as const;
 
   test("adminRelease は必須で、null か { releasedAt, note } を受け取る", () => {
-    const base = { ...task, adminReturn: null, approvalReversedAt: null };
+    const base = {
+      ...task,
+      adminReturn: null,
+      approvalReversedAt: null,
+      submission: null,
+      quiz: null,
+      ownQuiz: false,
+    };
     expect(memberTaskDetailSchema.safeParse(base).success).toBe(false);
     expect(memberTaskDetailSchema.parse({ ...base, adminRelease: null }).adminRelease).toBeNull();
     const release = { releasedAt: "2026-12-19T00:00:00.000Z", note: "理由" };
@@ -172,7 +180,14 @@ describe("memberTaskDetailSchema", () => {
   });
 
   test("adminReturn は必須で、null か { returnedAt, note } を受け取る。理由のない差し戻しは断る", () => {
-    const base = { ...task, adminRelease: null, approvalReversedAt: null };
+    const base = {
+      ...task,
+      adminRelease: null,
+      approvalReversedAt: null,
+      submission: null,
+      quiz: null,
+      ownQuiz: false,
+    };
     expect(memberTaskDetailSchema.safeParse(base).success).toBe(false);
     expect(memberTaskDetailSchema.parse({ ...base, adminReturn: null }).adminReturn).toBeNull();
     const returned = { returnedAt: "2026-12-19T00:00:00.000Z", note: "日時を大きく" };
@@ -186,7 +201,14 @@ describe("memberTaskDetailSchema", () => {
   });
 
   test("approvalReversedAt は必須で、null か日時を受け取る", () => {
-    const base = { ...task, adminRelease: null, adminReturn: null };
+    const base = {
+      ...task,
+      adminRelease: null,
+      adminReturn: null,
+      submission: null,
+      quiz: null,
+      ownQuiz: false,
+    };
     expect(memberTaskDetailSchema.safeParse(base).success).toBe(false);
     for (const approvalReversedAt of [null, "2026-12-19T00:00:00.000Z"]) {
       expect(memberTaskDetailSchema.safeParse({ ...base, approvalReversedAt }).success).toBe(true);

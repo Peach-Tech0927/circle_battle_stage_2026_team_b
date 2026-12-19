@@ -29,7 +29,13 @@ const user = (id: string, name: string | null) => ({
 const submission = (id: string, name: string, title: string): AdminSubmission => ({
   progressId: id,
   user: user(`user-${id}`, name),
-  task: { id: `task-${id}`, title, type: "contribution", rewardPoints: 30 },
+  task: {
+    id: `task-${id}`,
+    title,
+    type: "contribution",
+    rewardPoints: 30,
+    submissionMethod: "discord",
+  },
   joinedAt: "2026-12-01T00:00:00.000Z",
   // 日本時間では 2026年12月10日 09:00
   submittedAt: "2026-12-10T00:00:00.000Z",
@@ -42,6 +48,7 @@ const recentGrant = (id: string, name: string, title: string): AdminRecentGrant 
   progressId: `progress-${id}`,
   taskId: `task-${id}`,
   taskTitle: title,
+  submissionMethod: "discord",
   user: user(`user-${id}`, name),
 });
 
@@ -799,6 +806,91 @@ test("日本語の変換中の Esc では確認を閉じない（変換の取り
   expect(field).toHaveProperty("value", "書きかけ");
   fireEvent.keyDown(field, { key: "Escape" });
   expect(screen.queryByRole("group", { name: QUESTION })).toBeNull();
+});
+
+test("サイトで提出するタスクの行は、承認・非承認のボタンの代わりに提出物の詳細へのリンクを出す（#75）", async () => {
+  const site = submission("p1", "桃 花子", "自己紹介を書く");
+  server.submissions = [
+    { ...site, task: { ...site.task, type: "growth", submissionMethod: "site" } },
+    submission("p2", "梅 次郎", "写真を撮る"),
+  ];
+  await renderPage();
+
+  const row = rowOf("桃 花子");
+  const link = within(row).getByRole("link", {
+    name: "提出物を見る（桃 花子 さんの「自己紹介を書く」）",
+  });
+  expect(link.getAttribute("href")).toBe("/admin/submissions/p1");
+  expect(within(row).queryByRole("button")).toBeNull();
+  // Discord で提出するタスクの行は、いままでどおりボタンを出す
+  expect(within(rowOf("梅 次郎")).getByRole("button", { name: /承認する/ })).toBeTruthy();
+  expect(within(rowOf("梅 次郎")).queryByRole("link", { name: /提出物を見る/ })).toBeNull();
+});
+
+test("承認は本文 {} で送る（Discord で提出するタスクは版を送らない）", async () => {
+  server.submissions = [submission("p1", "桃 花子", "写真を撮る")];
+  handler = (path, method) => {
+    if (method === "POST" && path === "/api/admin/progress/p1/approve") {
+      server.submissions = [];
+      return Response.json({
+        ok: true,
+        progressId: "p1",
+        status: "completed",
+        entry: {
+          id: "e1",
+          userId: "user-p1",
+          points: 30,
+          taskTitle: "写真を撮る",
+          createdAt: "2026-12-12T00:00:00.000Z",
+        },
+      });
+    }
+    return defaultHandler(path, method);
+  };
+  await renderPage();
+  await userEvent.click(within(rowOf("桃 花子")).getByRole("button", { name: /承認する/ }));
+  await findResult("承認しました");
+  expect(postBodies).toEqual([{}]);
+});
+
+test("最近の承認がクイズ（#75）の付与なら、取り消すと参加中に戻ることを伝える", async () => {
+  server.recent = [{ ...recentGrant("e1", "桃 花子", "ももポのクイズ"), submissionMethod: "quiz" }];
+  handler = (path, method) => {
+    if (method === "POST" && path === "/api/admin/point-entries/e1/reverse") {
+      server.recent = [];
+      return Response.json({
+        ok: true,
+        progressId: "progress-e1",
+        status: "in_progress",
+        entry: {
+          id: "r1",
+          userId: "user-e1",
+          points: -20,
+          taskTitle: "ももポのクイズ",
+          createdAt: "2026-12-12T00:00:00.000Z",
+        },
+      });
+    }
+    return defaultHandler(path, method);
+  };
+  await renderPage();
+
+  await userEvent.click(
+    within(recentRowOf("桃 花子")).getByRole("button", {
+      name: "承認を取り消す（桃 花子 さんの「ももポのクイズ」）",
+    }),
+  );
+  expect(
+    within(recentRowOf("桃 花子")).getByText(
+      "20pt を差し引き、参加中に戻します。メンバーがもう一度全問正解すれば、ポイントが付き直します。",
+    ),
+  ).toBeTruthy();
+  await userEvent.click(
+    within(recentRowOf("桃 花子")).getByRole("button", { name: "取り消しを確定する" }),
+  );
+  expect(describedText(await findResult("承認を取り消しました"))).toBe(
+    "桃 花子 さんの「ももポのクイズ」の承認を取り消し、参加中に戻しました。",
+  );
 });
 
 // 差し戻し（#78）

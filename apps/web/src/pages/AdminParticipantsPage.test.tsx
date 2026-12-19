@@ -39,6 +39,8 @@ const participant = (
     status === "completed"
       ? { entryId: `entry-${id}`, points: 25, createdAt: "2026-12-03T00:00:00.000Z" }
       : null,
+  hasSubmission: false,
+  quizAttemptCount: 0,
 });
 
 let server: AdminParticipantsResponse | null;
@@ -64,6 +66,7 @@ beforeEach(() => {
       description: "200 文字で書く。\n写真を 1 枚付ける。",
       type: "contribution",
       rewardPoints: 25,
+      submissionMethod: "discord",
       status: "open",
       closedReasons: [],
     },
@@ -326,6 +329,82 @@ test("一覧の読み込みで 401 なら、ログインし直す案内を出す
   expect((await screen.findByRole("alert")).textContent).toContain("ログインの期限が切れました");
   expect(screen.getByRole("button", { name: "ログインし直す" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "もう一度読み込む" })).toBeNull();
+});
+
+test("サイトで提出するタスクは、承認待ち・完了で提出物があれば詳細へのリンクを出し、承認待ちの承認のボタンは出さない（#75）", async () => {
+  server = {
+    ...server!,
+    task: { ...server!.task, type: "growth", submissionMethod: "site" },
+    participants: [
+      // 取り下げて参加中に戻った人。内容は残っているが、運営には見せない
+      { ...participant("p1", "桃 花子", "in_progress"), hasSubmission: true },
+      { ...participant("p2", "梅 次郎", "submitted"), hasSubmission: true },
+      { ...participant("p3", "桜 三郎", "completed"), hasSubmission: true },
+    ],
+  };
+  renderPage();
+  await screen.findByRole("heading", { name: "参加者: 紹介文を書く" });
+
+  const link = (name: string) => within(rowOf(name)).queryByRole("link", { name: /^提出物を見る/ });
+  expect(link("桃 花子")).toBeNull();
+  expect(link("梅 次郎")?.getAttribute("href")).toBe("/admin/submissions/p2");
+  expect(link("桜 三郎")?.getAttribute("href")).toBe("/admin/submissions/p3");
+  // 承認は内容を読める詳細の画面で行う。非承認と、完了の取り消しはここからもできる
+  // 承認だけは、提出物を読んでから詳細の画面で行う。差し戻しと非承認は、ここからもできる
+  expect(buttonNames("梅 次郎")).toEqual(["差し戻す", "非承認にする"]);
+  expect(buttonNames("桜 三郎")).toEqual(["承認を取り消す"]);
+});
+
+test("クイズ（#75）のタスクでは回答の回数を出し、承認の取り消しは参加中に戻すことを伝える", async () => {
+  server!.task = { ...server!.task, type: "growth", submissionMethod: "quiz" };
+  server!.participants = [
+    { ...participant("p1", "桃 花子", "in_progress"), quizAttemptCount: 2 },
+    { ...participant("p3", "桜 三郎", "completed"), quizAttemptCount: 1 },
+  ];
+  handler = (path, method) => {
+    if (method === "POST" && path === "/api/admin/point-entries/entry-p3/reverse") {
+      server!.participants[1] = {
+        ...participant("p3", "桜 三郎", "in_progress"),
+        quizAttemptCount: 1,
+      };
+      return Response.json({
+        ok: true,
+        progressId: "p3",
+        status: "in_progress",
+        entry: {
+          id: "r1",
+          userId: "user-p3",
+          points: -25,
+          taskTitle: "紹介文を書く",
+          createdAt: "2026-12-12T00:00:00.000Z",
+        },
+      });
+    }
+    return defaultHandler(path, method);
+  };
+  renderPage();
+  await screen.findByRole("heading", { name: "参加者: 紹介文を書く" });
+  expect(rowOf("桃 花子").textContent).toContain("回答2 回");
+  expect(rowOf("桜 三郎").textContent).toContain("回答1 回");
+
+  await userEvent.click(
+    within(rowOf("桜 三郎")).getByRole("button", {
+      name: "承認を取り消す（桜 三郎 さんの「紹介文を書く」）",
+    }),
+  );
+  expect(rowOf("桜 三郎").textContent).toContain("参加中に戻します");
+  await userEvent.click(
+    within(rowOf("桜 三郎")).getByRole("button", { name: "取り消しを確定する" }),
+  );
+  expect(describedText(await findResult("承認を取り消しました"))).toBe(
+    "桜 三郎 さんの「紹介文を書く」の承認を取り消し、参加中に戻しました。",
+  );
+});
+
+test("クイズでないタスクでは、回答の回数を出さない", async () => {
+  renderPage();
+  await screen.findByRole("heading", { name: "参加者: 紹介文を書く" });
+  expect(rowOf("桃 花子").textContent).not.toContain("回答");
 });
 
 // タスクそのものの操作（#78）

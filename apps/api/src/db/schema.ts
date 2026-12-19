@@ -16,6 +16,10 @@ import {
   POINT_ENTRY_REASONS,
   PROGRESS_RELEASED_REASONS,
   PROGRESS_STATUSES,
+  SUBMISSION_IMAGE_MAX_BYTES,
+  SUBMISSION_IMAGE_TYPES,
+  SUBMISSION_IMAGES_MAX,
+  SUBMISSION_METHODS,
   TASK_STATUSES,
   TASK_TYPES,
 } from "@app/shared";
@@ -92,6 +96,13 @@ export const tasks = sqliteTable(
      * 既定値の contribution は、種類を足す前からある行のため。作成 API は必ず type を指定する
      */
     type: text("type", { enum: TASK_TYPES }).notNull().default("contribution"),
+    /**
+     * 提出と判定の方式（#75）。作成後は変えない。成長タスクだけが discord 以外を持てる。
+     * 既定値の discord は、方式を足す前からある行のため。ADD COLUMN で足した（0012）ので、最後の列に置く
+     */
+    submissionMethod: text("submission_method", { enum: SUBMISSION_METHODS })
+      .notNull()
+      .default("discord"),
   },
   (table) => [
     check("tasks_title_length", sql`length(${table.title}) between 1 and 50`),
@@ -106,6 +117,15 @@ export const tasks = sqliteTable(
       sql`${table.capacity} is null or (typeof(${table.capacity}) = 'integer' and ${table.capacity} between 1 and 500)`,
     ),
     check("tasks_type_values", sql`${table.type} in (${sqlStringList(TASK_TYPES)})`),
+    // quiz は作成 API がまだ受け付けないが、CHECK には先に入れておく（あとから CHECK を変えると tasks の作り直しになるため）
+    check(
+      "tasks_submission_method_values",
+      sql`${table.submissionMethod} in (${sqlStringList(SUBMISSION_METHODS)})`,
+    ),
+    check(
+      "tasks_submission_method_growth",
+      sql`${table.type} = 'growth' or ${table.submissionMethod} = 'discord'`,
+    ),
     // 成長タスクは常時解放なので、定員と締め切りを持たせない
     check(
       "tasks_growth_unlimited",
@@ -197,6 +217,74 @@ export const progress = sqliteTable(
     check(
       "progress_released_reason",
       sql`(${table.status} = 'released' and ${table.releasedReason} is not null and ${table.releasedReason} in (${sqlStringList(PROGRESS_RELEASED_REASONS)})) or (${table.status} != 'released' and ${table.releasedReason} is null)`,
+    ),
+  ],
+);
+
+/**
+ * サイトで提出した内容（#75）。参加（progress）1 行につき多くても 1 つ。
+ * 本人の取り下げ・承認・承認の取り消しでは残し、辞退・非承認・無効化で外すときは同じ batch で消す。
+ * タスクの削除で進捗が消えたら、一緒に消える（cascade）
+ */
+export const submissions = sqliteTable(
+  "submissions",
+  {
+    progressId: text("progress_id")
+      .primaryKey()
+      .references(() => progress.id, { onDelete: "cascade" }),
+    /** Markdown のテキスト。上限の 3000 は @app/shared の SUBMISSION_BODY_MAX と同じ */
+    body: text("body").notNull(),
+    /** 内容を書くたびに 1 増やす版。運営の承認で「見ていた版」と比べる */
+    revision: integer("revision").notNull().default(1),
+    /** 最初に出した日時（ISO 8601, UTC、ミリ秒付き）。出し直しでも変えない */
+    createdAt: text("created_at").notNull(),
+    /** 最後に内容を書いた日時 */
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    check("submissions_body_length", sql`length(${table.body}) between 1 and 3000`),
+    check(
+      "submissions_revision_positive",
+      sql`typeof(${table.revision}) = 'integer' and ${table.revision} >= 1`,
+    ),
+  ],
+);
+
+/**
+ * 提出物に添付した画像（#75 の PR 2）。中身は R2（SUBMISSION_IMAGES）の submissions/<progress_id>/<id> に置き、ここには見出しだけを持つ。
+ * 外部キーは submissions ではなく progress に向ける。判定の依頼では、画像の行を本文（submissions の行）より先に書くため
+ * （同じ batch で、状態を変えたあとに本文を書く順にしている。src/tasks/submission-images.ts）。
+ * 進捗の削除（タスクの削除）では一緒に消えるが、R2 のオブジェクトを消すために、削除の前に DELETE … RETURNING で読んでから消す
+ */
+export const submissionImages = sqliteTable(
+  "submission_images",
+  {
+    /** UUID。サーバーが作る。R2 のキーにも使う */
+    id: text("id").primaryKey(),
+    progressId: text("progress_id")
+      .notNull()
+      .references(() => progress.id, { onDelete: "cascade" }),
+    /** 並びの順（0 から）。上限の 3 枚は @app/shared の SUBMISSION_IMAGES_MAX と同じ */
+    position: integer("position").notNull(),
+    /** 先頭のバイトで見分けた種類。読み出しの応答の Content-Type にする */
+    contentType: text("content_type", { enum: SUBMISSION_IMAGE_TYPES }).notNull(),
+    byteSize: integer("byte_size").notNull(),
+    /** ISO 8601, UTC（ミリ秒付き） */
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    uniqueIndex("submission_images_progress_position_unique").on(table.progressId, table.position),
+    check(
+      "submission_images_position_range",
+      sql`typeof(${table.position}) = 'integer' and ${table.position} between 0 and ${sql.raw(String(SUBMISSION_IMAGES_MAX - 1))}`,
+    ),
+    check(
+      "submission_images_content_type_values",
+      sql`${table.contentType} in (${sqlStringList(SUBMISSION_IMAGE_TYPES)})`,
+    ),
+    check(
+      "submission_images_byte_size_range",
+      sql`typeof(${table.byteSize}) = 'integer' and ${table.byteSize} between 1 and ${sql.raw(String(SUBMISSION_IMAGE_MAX_BYTES))}`,
     ),
   ],
 );
@@ -311,6 +399,76 @@ export const encounters = sqliteTable(
     ),
   ],
 );
+
+/**
+ * クイズの問題（#75）。提出のしかたがクイズのタスク 1 つにつき 1 行で、タスクと同じ batch で作る。
+ * 問題は 1 つの JSON にまとめる（問題ごとに問い合わせる場面がなく、編集は全体の置き換えになるため）。
+ * 中身の形（1〜10 問、選択肢 2〜4 個、正解の番号）は、書くときと読むときに @app/shared の quizQuestionsSchema で確かめる。
+ * タスクを消すと一緒に消える（cascade）
+ */
+export const quizzes = sqliteTable(
+  "quizzes",
+  {
+    taskId: text("task_id")
+      .primaryKey()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    /** [{ prompt, choices: string[], answerIndex }] の JSON。正解を含むので、メンバー向けの応答にそのまま出さない */
+    questions: text("questions").notNull(),
+    /** 問題を書くたびに 1 増やす版。回答は採点に使った版と同じときだけ記録する（編集と競ったときに古い問題で合格させない） */
+    revision: integer("revision").notNull().default(1),
+    /** 最後に問題を書いた日時（ISO 8601, UTC、ミリ秒付き） */
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    // 上限の 10 は @app/shared の QUIZ_QUESTIONS_MAX と同じ（sql に数値を埋めると ? になるので、数字で書く）
+    check(
+      "quizzes_questions_json",
+      sql`json_valid(${table.questions}) and json_type(${table.questions}) = 'array' and json_array_length(${table.questions}) between 1 and 10`,
+    ),
+    check(
+      "quizzes_revision_positive",
+      sql`typeof(${table.revision}) = 'integer' and ${table.revision} >= 1`,
+    ),
+  ],
+);
+export type QuizRow = typeof quizzes.$inferSelect;
+
+/**
+ * クイズの回答の記録（#75）。回答 1 回につき 1 行で、合格・不合格の両方を残す（再挑戦に制限はない）。
+ * 選んだ答えそのものは残さない。進捗が消えたら一緒に消える（cascade）。外す・辞退では消さない
+ */
+export const quizAttempts = sqliteTable(
+  "quiz_attempts",
+  {
+    /** UUID。回答の要求ごとにサーバーが作り、同じ batch の付与の条件（この要求の記録があるか）に使う */
+    id: text("id").primaryKey(),
+    progressId: text("progress_id")
+      .notNull()
+      .references(() => progress.id, { onDelete: "cascade" }),
+    /** 採点に使った問題の版（quizzes.revision） */
+    quizRevision: integer("quiz_revision").notNull(),
+    questionCount: integer("question_count").notNull(),
+    correctCount: integer("correct_count").notNull(),
+    /** 全問正解か */
+    passed: integer("passed", { mode: "boolean" }).notNull(),
+    /** 回答した日時（ISO 8601, UTC、ミリ秒付き） */
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    // 運営の参加者の画面で、進捗ごとの回答の回数を数えるのに使う
+    index("quiz_attempts_progress_id_idx").on(table.progressId),
+    check(
+      "quiz_attempts_counts",
+      sql`typeof(${table.questionCount}) = 'integer' and typeof(${table.correctCount}) = 'integer' and ${table.questionCount} between 1 and 10 and ${table.correctCount} between 0 and ${table.questionCount}`,
+    ),
+    // 合格は全問正解のときだけ
+    check(
+      "quiz_attempts_passed",
+      sql`${table.passed} = (${table.correctCount} = ${table.questionCount})`,
+    ),
+  ],
+);
+export type QuizAttemptRow = typeof quizAttempts.$inferSelect;
 
 /**
  * ポイントの台帳。合計・獲得履歴・ランキング・タイムラインはすべてここから毎回集計する。
@@ -472,6 +630,8 @@ export const notificationReads = sqliteTable(
 export type UserRow = typeof users.$inferSelect;
 export type TaskRow = typeof tasks.$inferSelect;
 export type ProgressRow = typeof progress.$inferSelect;
+export type SubmissionRow = typeof submissions.$inferSelect;
+export type SubmissionImageRow = typeof submissionImages.$inferSelect;
 export type PointEntryRow = typeof pointEntries.$inferSelect;
 export type DeviceRow = typeof devices.$inferSelect;
 export type EncounterRow = typeof encounters.$inferSelect;

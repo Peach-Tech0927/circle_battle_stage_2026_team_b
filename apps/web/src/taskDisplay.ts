@@ -125,6 +125,15 @@ export function conflictMessage(body: ConflictBody): string {
       return body.status
         ? `いまの状態（${progressStatusLabels[body.status]}）では、この操作はできません。`
         : "いまの状態では、この操作はできません。";
+    // クイズ（#75）
+    case "own_quiz":
+      return "自分で作ったクイズには挑戦できません。";
+    case "invalid_method":
+      return "このタスクの提出のしかたでは、この操作はできません。";
+    case "quiz_changed":
+      return "問題が更新されました。読み直してください。";
+    case "edit_conflict":
+      return "ほかの画面で、提出した内容が変わっていました。";
     default:
       return "ほかの操作で状態が変わったため、操作できませんでした。";
   }

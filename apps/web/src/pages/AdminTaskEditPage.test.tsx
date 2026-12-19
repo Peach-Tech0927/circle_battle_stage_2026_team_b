@@ -28,6 +28,7 @@ function saved(overrides: Partial<Task> = {}): Task {
     capacity: 5,
     closesAt: "2026-12-31T09:00:00.000Z",
     type: "contribution",
+    submissionMethod: "discord",
     createdBy: "admin-1",
     ...overrides,
   };

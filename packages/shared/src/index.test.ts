@@ -345,6 +345,7 @@ describe("memberTaskSchema", () => {
     capacity: 5,
     closesAt: null,
     type: "contribution",
+    submissionMethod: "discord",
     participantCount: 3,
     recruitmentStatus: "open",
     closedReasons: [],

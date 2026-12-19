@@ -62,6 +62,7 @@ test("同じページのまま差し戻しても、ナビの件数を取り直�
                   id: "00000000-0000-4000-8000-0000000000a1",
                   title: "紹介文を書く",
                   type: "contribution",
+                  submissionMethod: "discord",
                   rewardPoints: 25,
                 },
                 joinedAt: "2026-12-01T00:00:00.000Z",

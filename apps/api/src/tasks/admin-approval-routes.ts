@@ -1,6 +1,7 @@
 import {
   ADMIN_RECENT_GRANTS_LIMIT,
   type AdminActionError,
+  adminApproveBodySchema,
   adminApproveResponseSchema,
   adminParticipantsResponseSchema,
   adminRecentGrantsResponseSchema,
@@ -10,14 +11,23 @@ import {
   adminReturnResponseSchema,
   adminReverseResponseSchema,
   adminSubmissionCountResponseSchema,
+  adminSubmissionDetailSchema,
   adminSubmissionsResponseSchema,
 } from "@app/shared";
-import { and, asc, count, desc, eq, exists, inArray, ne, notExists, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, exists, inArray, ne, notExists, or, sql } from "drizzle-orm";
 import { type DrizzleD1Database, drizzle } from "drizzle-orm/d1";
 import { alias } from "drizzle-orm/sqlite-core";
 import { Hono } from "hono";
 import { jsonBodyLimit } from "../body-limit";
-import { pointEntries, progress, tasks, users } from "../db/schema";
+import {
+  pointEntries,
+  progress,
+  quizAttempts,
+  submissionImages,
+  submissions,
+  tasks,
+  users,
+} from "../db/schema";
 import { displayName, notifyMemberApproved, runAfterResponse } from "../discord/notify";
 import type { AppEnv } from "../env";
 import { optionalJson } from "../json-body";
@@ -30,15 +40,20 @@ import {
   returnableProgress,
   returnedNotification,
   reversedNotification,
+  reversedProgressStatus,
 } from "../notifications/statements";
 import { participantCountSql } from "./member-tasks";
 import { closedReasonsOf } from "./recruitment";
 import { resetReviewNotification } from "./review-notify";
+import { deleteImageObjectsAfterResponse } from "./submission-images";
 
 // 運営の承認・差し戻し・非承認・承認の取り消しと、運営が見る一覧（#11、#28 の 3・4 節）。
 // どの書き込みも「いまの状態がこれなら変える」という条件付きにし、1 件も変わらなかったら成功にしない。
 // 承認と取り消しは「条件付きで台帳に行を足す → 足せたときだけ progress を変える」の順に 1 回の batch で流す。
 // 逆の順にすると、状態を先に変えたせいで「承認待ちのときだけ」の条件で台帳に 1 行も入らなくなるため。
+// サイトで提出するタスク（#75）の承認は、運営が見ていた提出物の版（submissionRevision）がいまの版と同じときだけ通す。
+// 非承認（と、メンバーの無効化）で外すときは、同じ batch で、外す UPDATE の直前に同じ条件で提出物を消す。
+// 添付した画像（PR 2）の行も、提出物より前に同じ条件で DELETE … RETURNING で消し、外せたら返ってきた行の分だけ応答のあとに R2 から消す。
 
 type Db = DrizzleD1Database;
 
@@ -67,6 +82,28 @@ export function isUniqueError(error: unknown): boolean {
   return false;
 }
 
+/**
+ * 承認の条件に足す、提出物の版の確認（#75）。「タスクの方式が site でない、または、その進捗の提出物の版が submissionRevision と等しい」。
+ * site のタスクで submissionRevision を送らなかったときは、等しくならないので承認しない
+ */
+const submissionRevisionMatches = (db: Db, submissionRevision: number | undefined) =>
+  submissionRevision === undefined
+    ? ne(tasks.submissionMethod, "site")
+    : or(
+        ne(tasks.submissionMethod, "site"),
+        exists(
+          db
+            .select({ one: sql`1` })
+            .from(submissions)
+            .where(
+              and(
+                eq(submissions.progressId, progress.id),
+                eq(submissions.revision, submissionRevision),
+              ),
+            ),
+        ),
+      );
+
 /** その付与の行（grants）が取り消されていないか */
 const notReversed = (db: Db, grant: typeof grants | typeof pointEntries) =>
   notExists(
@@ -77,23 +114,57 @@ const notReversed = (db: Db, grant: typeof grants | typeof pointEntries) =>
   );
 
 /**
+ * 「同じ人・同じタスクに、取り消されていない付与がない」（外れて参加し直した別の progress の分も含める）。
+ * 外側の問い合わせの progress の行について見る。運営の承認と、クイズの合格（quiz.ts、#75）の付与で同じ条件を使う
+ */
+export const noActiveTaskGrant = (db: Db) =>
+  notExists(
+    db
+      .select({ one: sql`1` })
+      .from(grants)
+      .innerJoin(grantProgress, eq(grantProgress.id, grants.progressId))
+      .where(
+        and(
+          eq(grantProgress.taskId, progress.taskId),
+          eq(grantProgress.userId, progress.userId),
+          eq(grants.reason, "task"),
+          notReversed(db, grants),
+        ),
+      ),
+  );
+
+/**
+ * タスクの付与の dedupe_key。n は「その progress の付与の行の数 + 1」を SQL の中で数える（外側の問い合わせの progress の行）。
+ * 同時に同じ n になっても、dedupe_key の一意で 1 行しか入らない。運営の承認とクイズの合格で同じ作り方にする
+ */
+export const grantDedupeKey = (db: Db) => {
+  const grantCount = db
+    .select({ n: sql<number>`count(*)` })
+    .from(earlierGrants)
+    .where(and(eq(earlierGrants.progressId, progress.id), eq(earlierGrants.reason, "task")));
+  return sql<string>`'grant:' || ${progress.id} || ':' || ((${grantCount}) + 1)`.as("dedupe_key");
+};
+
+/**
  * 承認の INSERT … SELECT。条件をすべて満たすときだけ、付与の行を 1 行足す。
  * - その progress が承認待ち（submitted）
  * - その progress の本人が操作者ではない
  * - 同じ人・同じタスクに、取り消されていない付与がない（外れて参加し直した別の progress の分も含める）
+ * - サイトで提出するタスクなら、提出物の版が運営の見ていた版（submissionRevision）と等しい（#75）
  * 点数とタスク名は、この時点の tasks から引く（再承認も再承認の時点の配点）。
  * dedupe_key の n は「その progress の付与の行の数 + 1」を SQL の中で数える。
  * 2 人の運営が同時に承認して同じ n になっても、dedupe_key の一意で 1 行しか入らない
  */
 export function approveStatements(
   db: Db,
-  { entryId, progressId, adminId, now }: ActionInput & { entryId: string },
+  {
+    entryId,
+    progressId,
+    adminId,
+    now,
+    submissionRevision,
+  }: ActionInput & { entryId: string; submissionRevision?: number },
 ) {
-  const grantCount = db
-    .select({ n: sql<number>`count(*)` })
-    .from(earlierGrants)
-    .where(and(eq(earlierGrants.progressId, progress.id), eq(earlierGrants.reason, "task")));
-
   const insertGrant = db
     .insert(pointEntries)
     .select(
@@ -109,9 +180,7 @@ export function approveStatements(
           encounterId: sql<null>`null`.as("encounter_id"),
           reversesEntryId: sql<null>`null`.as("reverses_entry_id"),
           taskTitle: tasks.title,
-          dedupeKey: sql<string>`'grant:' || ${progress.id} || ':' || ((${grantCount}) + 1)`.as(
-            "dedupe_key",
-          ),
+          dedupeKey: grantDedupeKey(db),
           createdBy: sql<string>`${adminId}`.as("created_by"),
           createdAt: sql<string>`${now}`.as("created_at"),
         })
@@ -122,20 +191,8 @@ export function approveStatements(
             eq(progress.id, progressId),
             eq(progress.status, "submitted"),
             ne(progress.userId, adminId),
-            notExists(
-              db
-                .select({ one: sql`1` })
-                .from(grants)
-                .innerJoin(grantProgress, eq(grantProgress.id, grants.progressId))
-                .where(
-                  and(
-                    eq(grantProgress.taskId, progress.taskId),
-                    eq(grantProgress.userId, progress.userId),
-                    eq(grants.reason, "task"),
-                    notReversed(db, grants),
-                  ),
-                ),
-            ),
+            submissionRevisionMatches(db, submissionRevision),
+            noActiveTaskGrant(db),
           ),
         ),
     )
@@ -224,10 +281,11 @@ export function reverseStatements(
       progressId: pointEntries.progressId,
     });
 
-  // この batch で足した取り消しの行があるときだけ、その行の進捗を承認待ちに戻す
-  const backToSubmitted = db
+  // この batch で足した取り消しの行があるときだけ、その行の進捗を戻す。
+  // 戻し先は方式で決める（クイズは参加中、ほかは承認待ち。#75）。応答はこの UPDATE が返した状態で決める
+  const revert = db
     .update(progress)
-    .set({ status: "submitted", updatedAt: now })
+    .set({ status: reversedProgressStatus, updatedAt: now })
     .where(
       and(
         eq(progress.status, "completed"),
@@ -240,9 +298,9 @@ export function reverseStatements(
         ),
       ),
     )
-    .returning({ id: progress.id });
+    .returning({ id: progress.id, status: progress.status });
 
-  return { insertReversal, backToSubmitted };
+  return { insertReversal, revert };
 }
 
 type ActionInput = { progressId: string; adminId: string; now: string };
@@ -285,6 +343,7 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
           title: tasks.title,
           type: tasks.type,
           rewardPoints: tasks.rewardPoints,
+          submissionMethod: tasks.submissionMethod,
         },
         joinedAt: progress.createdAt,
         submittedAt: progress.updatedAt,
@@ -318,10 +377,13 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
         progressId: progress.id,
         taskId: progress.taskId,
         taskTitle: pointEntries.taskTitle,
+        submissionMethod: tasks.submissionMethod,
         user: publicUserColumns,
       })
       .from(pointEntries)
       .innerJoin(progress, eq(progress.id, pointEntries.progressId))
+      // 進捗はタスクの削除で消える（外部キーの cascade）ので、進捗があればタスクもある
+      .innerJoin(tasks, eq(tasks.id, progress.taskId))
       .innerJoin(users, eq(users.id, pointEntries.userId))
       .where(and(eq(pointEntries.reason, "task"), notReversed(db, pointEntries)))
       .orderBy(desc(pointEntries.createdAt), desc(pointEntries.id))
@@ -344,6 +406,7 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
           description: tasks.description,
           type: tasks.type,
           rewardPoints: tasks.rewardPoints,
+          submissionMethod: tasks.submissionMethod,
           status: tasks.status,
           capacity: tasks.capacity,
           closesAt: tasks.closesAt,
@@ -379,6 +442,16 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
           grantId: sql<string | null>`${grants.id}`.as("grant_id"),
           grantPoints: sql<number | null>`${grants.points}`.as("grant_points"),
           grantCreatedAt: sql<string | null>`${grants.createdAt}`.as("grant_created_at"),
+          // サイトで提出した内容の行があるか（#75）。画面は承認待ち・完了のときだけ「提出物を見る」を出す
+          hasSubmission:
+            sql<number>`exists (select 1 from ${submissions} where ${submissions.progressId} = ${progress.id})`
+              .mapWith(Number)
+              .as("has_submission"),
+          // クイズ（#75）に回答した回数。クイズでないタスクでは 0
+          quizAttemptCount:
+            sql<number>`(select count(*) from ${quizAttempts} where ${quizAttempts.progressId} = ${progress.id})`
+              .mapWith(Number)
+              .as("quiz_attempt_count"),
         })
         .from(progress)
         .innerJoin(users, eq(users.id, progress.userId))
@@ -431,101 +504,231 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
         description: task.description,
         type: task.type,
         rewardPoints: task.rewardPoints,
+        submissionMethod: task.submissionMethod,
         status: task.status,
         closedReasons: closedReasonsOf(task, task.participantCount, now),
       },
       truncated,
       released: released.items,
       releasedTruncated: released.truncated,
-      participants: items.map(({ grantId, grantPoints, grantCreatedAt, ...row }) => ({
-        ...row,
-        lastReturn:
-          row.returnedAt !== null && row.returnedNote !== null
-            ? { returnedAt: row.returnedAt, note: row.returnedNote }
-            : null,
-        grant:
-          grantId !== null && grantPoints !== null && grantCreatedAt !== null
-            ? { entryId: grantId, points: grantPoints, createdAt: grantCreatedAt }
-            : null,
-      })),
+      participants: items.map(
+        ({ grantId, grantPoints, grantCreatedAt, hasSubmission, quizAttemptCount, ...row }) => ({
+          ...row,
+          hasSubmission: Number(hasSubmission) === 1,
+          quizAttemptCount: Number(quizAttemptCount),
+          lastReturn:
+            row.returnedAt !== null && row.returnedNote !== null
+              ? { returnedAt: row.returnedAt, note: row.returnedNote }
+              : null,
+          grant:
+            grantId !== null && grantPoints !== null && grantCreatedAt !== null
+              ? { entryId: grantId, points: grantPoints, createdAt: grantCreatedAt }
+              : null,
+        }),
+      ),
     });
     return c.json(response, 200);
   })
 
-  // 承認。承認待ちだけを完了にし、台帳に付与の行を足す
-  .post("/progress/:progressId/approve", async (c) => {
-    // requireAdmin を通っているので必ずログイン済み。型の上で null を外すために確かめる
-    const admin = c.var.user;
-    if (!admin) return c.json({ ok: false, error: "unauthorized" }, 401);
+  // 提出物の詳細（#75）。運営が内容を確かめて承認・非承認する画面で使う。進捗がなければ 404。
+  // 提出物を返すのは承認待ちか完了のときだけ（本人が取り下げて参加中に戻した内容は見せない）。自分の進捗の提出物も読める
+  .get("/progress/:progressId/submission", async (c) => {
     const progressId = c.req.param("progressId");
     const db = drizzle(c.env.DB);
-    const entryId = crypto.randomUUID();
-    const now = new Date().toISOString();
-    const { insertGrant, complete } = approveStatements(db, {
-      entryId,
-      progressId,
-      adminId: admin.id,
-      now,
-    });
-
-    try {
-      // batch は 1 つのトランザクションで順に流れるので、途中にほかの書き込みは入らない
-      const [inserted, completed, , [state]] = await db.batch([
-        insertGrant,
-        complete,
-        // 本人あての通知（#61）。今回の付与の行が入って完了になったときだけ 1 行入る
-        approvedNotification(db, {
-          notificationId: crypto.randomUUID(),
-          entryId,
-          adminId: admin.id,
-          now,
-        }),
-        // 0 件だったときの理由と、通知に出す名前を読む。users.id は選ばない（progress.user_id と同じ列名にしないため）
-        db
-          .select({
-            status: progress.status,
-            userId: progress.userId,
-            name: users.name,
+    // 提出物と画像を同じ batch（1 つのトランザクション）で読む。batch で列を取り違えないよう、同じ名前の列には別名を付ける
+    const [[row], images] = await db.batch([
+      db
+        .select({
+          progressId: sql<string>`${progress.id}`.as("progress_id"),
+          status: sql<
+            "in_progress" | "submitted" | "completed" | "released"
+          >`${progress.status}`.as("progress_status"),
+          joinedAt: sql<string>`${progress.createdAt}`.as("joined_at"),
+          submittedAt: sql<string>`${progress.updatedAt}`.as("submitted_at"),
+          user: {
+            id: sql<string>`${users.id}`.as("user_id"),
             githubUsername: users.githubUsername,
-          })
-          .from(progress)
-          .innerJoin(users, eq(users.id, progress.userId))
-          .where(eq(progress.id, progressId))
-          .limit(1),
-      ]);
-      const [entry] = inserted;
-      if (entry && completed.length > 0) {
-        // メンバー向けの Discord 通知（#28 の 7 節）。応答を返したあとに送り、失敗しても承認は取り消さない
-        if (state) {
-          runAfterResponse(
-            c,
-            notifyMemberApproved(c.env.DISCORD_MEMBER_WEBHOOK_URL, {
-              name: displayName(state.name, state.githubUsername),
-              taskTitle: entry.taskTitle,
-              points: entry.points,
-            }),
+            name: users.name,
+            avatarUrl: users.avatarUrl,
+          },
+          task: {
+            id: sql<string>`${tasks.id}`.as("task_id"),
+            title: tasks.title,
+            type: tasks.type,
+            rewardPoints: tasks.rewardPoints,
+            submissionMethod: tasks.submissionMethod,
+          },
+          body: submissions.body,
+          revision: submissions.revision,
+          submissionCreatedAt: sql<string | null>`${submissions.createdAt}`.as(
+            "submission_created_at",
+          ),
+          submissionUpdatedAt: sql<string | null>`${submissions.updatedAt}`.as(
+            "submission_updated_at",
+          ),
+          grantId: sql<string | null>`${grants.id}`.as("grant_id"),
+          grantPoints: sql<number | null>`${grants.points}`.as("grant_points"),
+          grantCreatedAt: sql<string | null>`${grants.createdAt}`.as("grant_created_at"),
+        })
+        .from(progress)
+        .innerJoin(users, eq(users.id, progress.userId))
+        .innerJoin(tasks, eq(tasks.id, progress.taskId))
+        .leftJoin(
+          submissions,
+          and(
+            eq(submissions.progressId, progress.id),
+            inArray(progress.status, ["submitted", "completed"]),
+          ),
+        )
+        // 有効な付与は 1 つの進捗に多くても 1 行なので、左結合しても行は増えない
+        .leftJoin(
+          grants,
+          and(
+            eq(grants.progressId, progress.id),
+            eq(grants.reason, "task"),
+            eq(progress.status, "completed"),
+            notReversed(db, grants),
+          ),
+        )
+        .where(eq(progress.id, progressId))
+        .limit(1),
+      // 添付した画像（#75）。並びの順に。提出物を返さない状態（取り下げ・外れた）では使わない
+      db
+        .select({
+          id: submissionImages.id,
+          contentType: submissionImages.contentType,
+          byteSize: submissionImages.byteSize,
+        })
+        .from(submissionImages)
+        .where(eq(submissionImages.progressId, progressId))
+        .orderBy(asc(submissionImages.position)),
+    ]);
+    if (!row) return c.json({ ok: false, error: "not_found" }, 404);
+    const {
+      body,
+      revision,
+      submissionCreatedAt,
+      submissionUpdatedAt,
+      grantId,
+      grantPoints,
+      grantCreatedAt,
+      ...rest
+    } = row;
+    const response = adminSubmissionDetailSchema.parse({
+      ...rest,
+      submission:
+        body !== null &&
+        revision !== null &&
+        submissionCreatedAt !== null &&
+        submissionUpdatedAt !== null
+          ? {
+              body,
+              images,
+              revision,
+              createdAt: submissionCreatedAt,
+              updatedAt: submissionUpdatedAt,
+            }
+          : null,
+      grant:
+        grantId !== null && grantPoints !== null && grantCreatedAt !== null
+          ? { entryId: grantId, points: grantPoints, createdAt: grantCreatedAt }
+          : null,
+    });
+    return c.json(response, 200);
+  })
+
+  // 承認。承認待ちだけを完了にし、台帳に付与の行を足す。
+  // 本文 { submissionRevision } は任意（#75）。サイトで提出するタスクでは、運営が見ていた提出物の版を送る。本文なしは、いままでどおり通す
+  .post(
+    "/progress/:progressId/approve",
+    jsonBodyLimit,
+    optionalJson(adminApproveBodySchema),
+    async (c) => {
+      // requireAdmin を通っているので必ずログイン済み。型の上で null を外すために確かめる
+      const admin = c.var.user;
+      if (!admin) return c.json({ ok: false, error: "unauthorized" }, 401);
+      const progressId = c.req.param("progressId");
+      const { submissionRevision } = c.req.valid("json");
+      const db = drizzle(c.env.DB);
+      const entryId = crypto.randomUUID();
+      const now = new Date().toISOString();
+      const { insertGrant, complete } = approveStatements(db, {
+        entryId,
+        progressId,
+        adminId: admin.id,
+        now,
+        submissionRevision,
+      });
+
+      try {
+        // batch は 1 つのトランザクションで順に流れるので、途中にほかの書き込みは入らない
+        const [inserted, completed, , [state]] = await db.batch([
+          insertGrant,
+          complete,
+          // 本人あての通知（#61）。今回の付与の行が入って完了になったときだけ 1 行入る
+          approvedNotification(db, {
+            notificationId: crypto.randomUUID(),
+            entryId,
+            adminId: admin.id,
+            now,
+          }),
+          // 0 件だったときの理由と、通知に出す名前を読む。users.id は選ばない（progress.user_id と同じ列名にしないため）。
+          // 理由の見分けに、タスクの方式といまの提出物の版も読む（#75）
+          db
+            .select({
+              status: progress.status,
+              userId: progress.userId,
+              name: users.name,
+              githubUsername: users.githubUsername,
+              submissionMethod: tasks.submissionMethod,
+              revision: submissions.revision,
+            })
+            .from(progress)
+            .innerJoin(users, eq(users.id, progress.userId))
+            .innerJoin(tasks, eq(tasks.id, progress.taskId))
+            .leftJoin(submissions, eq(submissions.progressId, progress.id))
+            .where(eq(progress.id, progressId))
+            .limit(1),
+        ]);
+        const [entry] = inserted;
+        if (entry && completed.length > 0) {
+          // メンバー向けの Discord 通知（#28 の 7 節）。応答を返したあとに送り、失敗しても承認は取り消さない
+          if (state) {
+            runAfterResponse(
+              c,
+              notifyMemberApproved(c.env.DISCORD_MEMBER_WEBHOOK_URL, {
+                name: displayName(state.name, state.githubUsername),
+                taskTitle: entry.taskTitle,
+                points: entry.points,
+              }),
+            );
+          }
+          return c.json(
+            adminApproveResponseSchema.parse({ ok: true, progressId, status: "completed", entry }),
+            200,
           );
         }
-        return c.json(
-          adminApproveResponseSchema.parse({ ok: true, progressId, status: "completed", entry }),
-          200,
-        );
+        if (state && state.status === "submitted" && state.userId !== admin.id) {
+          // サイトで提出するタスクで、運営が見ていた版といまの版が違う（見たあとに本人が直した、版を送っていない）。
+          // 付与がすでにあるかより先に見る（読み直してもらえば、どちらの理由でも最新の状態が分かる）
+          if (state.submissionMethod === "site" && state.revision !== submissionRevision) {
+            return c.json({ ok: false, error: "submission_changed" }, 409);
+          }
+          // 台帳に入らなかった理由。承認待ちのままなら、同じ人・同じタスクに有効な付与がすでにある
+          return c.json({ ok: false, error: "already_granted" }, 409);
+        }
+        const failure = progressFailure(state, admin.id);
+        return c.json({ ok: false, error: failure.error }, failure.status);
+      } catch (error) {
+        // 同時に承認して dedupe_key がぶつかった場合。batch ごと取り消されているので、何も変わっていない
+        if (isUniqueError(error)) {
+          return c.json({ ok: false, error: "already_granted" }, 409);
+        }
+        console.error("承認に失敗しました", error);
+        return c.json({ ok: false, error: "internal_server_error" }, 500);
       }
-      // 台帳に入らなかった理由。承認待ちのままなら、同じ人・同じタスクに有効な付与がすでにある
-      if (state && state.status === "submitted" && state.userId !== admin.id) {
-        return c.json({ ok: false, error: "already_granted" }, 409);
-      }
-      const failure = progressFailure(state, admin.id);
-      return c.json({ ok: false, error: failure.error }, failure.status);
-    } catch (error) {
-      // 同時に承認して dedupe_key がぶつかった場合。batch ごと取り消されているので、何も変わっていない
-      if (isUniqueError(error)) {
-        return c.json({ ok: false, error: "already_granted" }, 409);
-      }
-      console.error("承認に失敗しました", error);
-      return c.json({ ok: false, error: "internal_server_error" }, 500);
-    }
-  })
+    },
+  )
 
   // 非承認。参加中・承認待ちを、運営の理由で外す。台帳には触らない。
   // #28 は自分の分の非承認に触れていないが、承認・取り消しとそろえて自分の分はできないことにする。
@@ -544,7 +747,7 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
       const now = new Date().toISOString();
 
       try {
-        const [, released, [state]] = await db.batch([
+        const [, removedImages, , released, [state]] = await db.batch([
           // 本人あての通知（#61）。外したあとでは前の状態が分からないので、外す UPDATE の前に同じ条件で作る
           releasedNotification(db, {
             notificationId: crypto.randomUUID(),
@@ -552,6 +755,31 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
             adminId: admin.id,
             now,
           }),
+          // 添付した画像の行（#75）を、提出物より前に同じ条件で消す。外せない要求では消えない
+          db
+            .delete(submissionImages)
+            .where(
+              inArray(
+                submissionImages.progressId,
+                db
+                  .select({ id: progress.id })
+                  .from(progress)
+                  .where(releasableProgress(progressId, admin.id)),
+              ),
+            )
+            .returning({ id: submissionImages.id, progressId: submissionImages.progressId }),
+          // 提出物（#75）も、外す UPDATE の直前に同じ条件で消す。外せない要求（完了している・自分の分など）では消えない
+          db
+            .delete(submissions)
+            .where(
+              inArray(
+                submissions.progressId,
+                db
+                  .select({ id: progress.id })
+                  .from(progress)
+                  .where(releasableProgress(progressId, admin.id)),
+              ),
+            ),
           db
             .update(progress)
             .set({
@@ -571,6 +799,7 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
           ),
         ]);
         if (released.length > 0) {
+          deleteImageObjectsAfterResponse(c, removedImages);
           return c.json(
             adminRejectResponseSchema.parse({ ok: true, progressId, status: "released" }),
             200,
@@ -586,6 +815,7 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
   )
 
   // 差し戻し（#78）。承認待ちを参加中に戻し、直してほしい点を本人に伝える。参加は続くので、定員の枠は空かない。
+  // サイトで提出した内容（#75）は、取り下げと同じく残す（本人が直して出し直せるように）。非承認と同じく、見ていた版は確かめない。
   // 理由は状態・日時と同じ 1 つの条件付き UPDATE で書く（承認・取り下げ・辞退と競って負けたときに、理由だけが残らないように）
   .post(
     "/progress/:progressId/return",
@@ -635,7 +865,7 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
     },
   )
 
-  // 承認の取り消し。取り消す付与の行の ID を指定し、符号を反転した行を足して、進捗を承認待ちに戻す
+  // 承認の取り消し。取り消す付与の行の ID を指定し、符号を反転した行を足して、進捗を承認待ち（クイズは参加中。#75）に戻す
   .post("/point-entries/:entryId/reverse", async (c) => {
     const admin = c.var.user;
     if (!admin) return c.json({ ok: false, error: "unauthorized" }, 401);
@@ -643,7 +873,7 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
     const db = drizzle(c.env.DB);
     const reversalId = crypto.randomUUID();
     const now = new Date().toISOString();
-    const { insertReversal, backToSubmitted } = reverseStatements(db, {
+    const { insertReversal, revert } = reverseStatements(db, {
       entryId,
       reversalId,
       adminId: admin.id,
@@ -653,8 +883,8 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
     try {
       const [inserted, reverted, , [state]] = await db.batch([
         insertReversal,
-        backToSubmitted,
-        // 本人あての通知（#61）。今回の取り消しの行が入って承認待ちに戻ったときだけ 1 行入る
+        revert,
+        // 本人あての通知（#61）。今回の取り消しの行が入って進捗が戻ったときだけ 1 行入る
         reversedNotification(db, {
           notificationId: crypto.randomUUID(),
           reversalId,
@@ -687,13 +917,14 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
         ),
       ]);
       const [entry] = inserted;
-      if (entry?.progressId && reverted.length > 0) {
+      const [revertedRow] = reverted;
+      if (entry?.progressId && revertedRow) {
         const { progressId, ...rest } = entry;
         return c.json(
           adminReverseResponseSchema.parse({
             ok: true,
             progressId,
-            status: "submitted",
+            status: revertedRow.status,
             entry: rest,
           }),
           200,
