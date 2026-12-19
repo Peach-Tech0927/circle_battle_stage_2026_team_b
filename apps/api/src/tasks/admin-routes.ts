@@ -1,13 +1,14 @@
 import { closesAtPastIssues, createTaskSchema, updateTaskSchema } from "@app/shared";
-import { and, eq, notExists } from "drizzle-orm";
+import { and, eq, inArray, notExists } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { Hono } from "hono";
-import { pointEntries, progress, tasks } from "../db/schema";
+import { pointEntries, progress, submissionImages, tasks } from "../db/schema";
 import { jsonBodyLimit } from "../body-limit";
 import { notifyTaskPublished, runAfterResponse } from "../discord/notify";
 import type { AppEnv } from "../env";
 import { jsonInput } from "../json-input";
 import { taskPublishedStatements } from "../notifications/statements";
+import { deleteImageObjectsAfterResponse } from "./submission-images";
 import { insertQuiz } from "./quiz";
 import { editTask } from "./task-edit";
 
@@ -131,7 +132,8 @@ export const adminTaskRoutes = new Hono<AppEnv>()
   })
 
   // タスクの削除。台帳に 1 行でも記録があれば消さない（取り消し済みで合計 0 点でも同じ）。
-  // 提出物（#75）は、進捗の削除で一緒に消える（submissions.progress_id の ON DELETE CASCADE）
+  // 提出物（#75）は、進捗の削除で一緒に消える（submissions.progress_id の ON DELETE CASCADE）。
+  // 添付した画像の行も CASCADE で消えるが、R2 から消す分を知るため、進捗の削除の前に同じ条件で DELETE … RETURNING で消す
   .delete("/:taskId", async (c) => {
     const taskId = c.req.param("taskId");
     const db = drizzle(c.env.DB);
@@ -146,8 +148,21 @@ export const adminTaskRoutes = new Hono<AppEnv>()
     );
 
     try {
-      // batch は 1 つのトランザクションで順に流れるので、3 文のあいだにほかの書き込みは入らない
-      const [, deletedTasks, remainingTasks] = await db.batch([
+      // batch は 1 つのトランザクションで順に流れるので、文のあいだにほかの書き込みは入らない
+      const [removedImages, , deletedTasks, remainingTasks] = await db.batch([
+        // 0. 記録がなければ、添付した画像の行を消す（進捗より先に消さないと、CASCADE で先に消えて RETURNING が空になる）
+        db
+          .delete(submissionImages)
+          .where(
+            and(
+              inArray(
+                submissionImages.progressId,
+                db.select({ id: progress.id }).from(progress).where(eq(progress.taskId, taskId)),
+              ),
+              noPointEntries,
+            ),
+          )
+          .returning({ id: submissionImages.id, progressId: submissionImages.progressId }),
         // 1. 記録がなければ、タスクより先に進捗を消す（進捗 → タスクの外部キーが restrict のため）
         db.delete(progress).where(and(eq(progress.taskId, taskId), noPointEntries)),
         // 2. 同じ条件でタスクを消す
@@ -160,6 +175,7 @@ export const adminTaskRoutes = new Hono<AppEnv>()
       ]);
 
       if (deletedTasks.length > 0) {
+        deleteImageObjectsAfterResponse(c, removedImages);
         // 204では本文を返さない
         return c.body(null, 204);
       }
