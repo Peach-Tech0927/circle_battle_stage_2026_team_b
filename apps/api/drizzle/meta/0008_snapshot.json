@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "8c260d3c-fa2b-4837-bc8e-d2017b0e7f65",
+  "id": "8f6b227e-8457-4aa9-8444-f6a7d73537c4",
   "prevId": "79e7b167-b570-4c39-b91a-23503fefe771",
   "tables": {
     "point_entries": {
@@ -232,6 +232,13 @@
           "notNull": false,
           "autoincrement": false
         },
+        "released_note": {
+          "name": "released_note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "text",
@@ -244,13 +251,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true,
-          "autoincrement": false
-        },
-        "submit_notified_at": {
-          "name": "submit_notified_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
           "autoincrement": false
         }
       },
@@ -280,6 +280,15 @@
           ],
           "isUnique": false,
           "where": "\"progress\".\"status\" in ('in_progress', 'submitted')"
+        },
+        "progress_user_admin_released_idx": {
+          "name": "progress_user_admin_released_idx",
+          "columns": [
+            "user_id",
+            "updated_at"
+          ],
+          "isUnique": false,
+          "where": "\"progress\".\"status\" = 'released' and \"progress\".\"released_reason\" = 'admin'"
         }
       },
       "foreignKeys": {
@@ -313,6 +322,10 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {
+        "progress_released_note": {
+          "name": "progress_released_note",
+          "value": "\"progress\".\"released_note\" is null or (\"progress\".\"status\" = 'released' and \"progress\".\"released_reason\" = 'admin' and length(\"progress\".\"released_note\") between 1 and 200)"
+        },
         "progress_status_values": {
           "name": "progress_status_values",
           "value": "\"progress\".\"status\" in ('in_progress', 'submitted', 'completed', 'released')"

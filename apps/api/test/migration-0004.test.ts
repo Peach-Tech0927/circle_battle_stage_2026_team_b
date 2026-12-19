@@ -37,9 +37,9 @@ beforeAll(async () => {
     ),
   ]);
 
-  // 0004 から 0007 までを流す。適用済みのものは d1_migrations に記録されているので、先頭から渡しても 0004 から流れる。
-  // 0008 以降は渡さない（列の追加などで、このファイルの列や行の比べ方が変わらないように）
-  const end = env.TEST_MIGRATIONS.findIndex((m) => m.name.startsWith("0008_"));
+  // 0004 から 0008 までを流す。適用済みのものは d1_migrations に記録されているので、先頭から渡しても 0004 から流れる。
+  // 0009 以降は渡さない（列の追加などで、このファイルの列や行の比べ方が変わらないように）
+  const end = env.TEST_MIGRATIONS.findIndex((m) => m.name.startsWith("0009_"));
   expect(end).toBeGreaterThan(index);
   await applyD1Migrations(db, env.TEST_MIGRATIONS.slice(0, end));
 });
@@ -96,6 +96,8 @@ describe("行が入った DB に 0004 を流す", () => {
         user_id: "u1",
         status: "in_progress",
         released_reason: null,
+        // 0008 で足した列。このテストは 0008 までを流すので、ここに出る
+        released_note: null,
         created_at: T,
         updated_at: T,
       },
@@ -105,6 +107,8 @@ describe("行が入った DB に 0004 を流す", () => {
         user_id: "u1",
         status: "released",
         released_reason: "member",
+        // 0008 で足した列。このテストは 0008 までを流すので、ここに出る
+        released_note: null,
         created_at: T,
         updated_at: T,
       },
@@ -114,6 +118,8 @@ describe("行が入った DB に 0004 を流す", () => {
         user_id: "u2",
         status: "released",
         released_reason: "admin",
+        // 0008 で足した列。このテストは 0008 までを流すので、ここに出る
+        released_note: null,
         created_at: T,
         updated_at: T,
       },
@@ -123,6 +129,8 @@ describe("行が入った DB に 0004 を流す", () => {
         user_id: "u2",
         status: "submitted",
         released_reason: null,
+        // 0008 で足した列。このテストは 0008 までを流すので、ここに出る
+        released_note: null,
         created_at: T,
         updated_at: T,
       },
@@ -139,6 +147,8 @@ describe("行が入った DB に 0004 を流す", () => {
       "released_reason",
       "created_at",
       "updated_at",
+      // 0008 で足した列（ADD COLUMN なので最後に付く）
+      "released_note",
     ]);
   });
 
@@ -171,8 +181,10 @@ describe("行が入った DB に 0004 を流す", () => {
       "point_entries_user_id_created_at_id_idx",
       "progress_active_task_user_unique",
       "progress_task_id_idx",
-      // 0005 で足した索引。このテストは 0004 のあとの残りもすべて流すので、ここに出る
+      // 0005 で足した索引。このテストは 0008 までを流すので、ここに出る
       "progress_user_active_created_at_id_idx",
+      // 0008 で足した索引
+      "progress_user_admin_released_idx",
     ]);
   });
 

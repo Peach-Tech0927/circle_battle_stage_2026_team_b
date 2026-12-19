@@ -102,7 +102,7 @@ description: "apps/web（React 19 + react-router + Tailwind v4 + index.css の�
 
 ## フォーム
 
-`apps/web/src/pages/AdminTaskNewPage.tsx` が手本。2 つ目のフォームを作るときは、そこにある `Field`、`RadioOptions`、`describedBy`、`toFieldErrors`、`RemainingCount`、`SubmitResult`、`toInteger` を `components/` などに切り出して共有する。コピーして増やさない。どれもそのファイルの中だけの関数で export されていないので、切り出すところから始める。
+`apps/web/src/pages/AdminTaskNewPage.tsx` が手本。2 つ目のフォームを作るときは、そこにある `Field`、`RadioOptions`、`describedBy`、`toFieldErrors`、`SubmitResult`、`toInteger` を `components/` などに切り出して共有する。コピーして増やさない。どれもそのファイルの中だけの関数で export されていないので、切り出すところから始める。「残り◯文字」の `RemainingCount`（`components/RemainingCount.tsx`）と入力欄の見た目の `inputClass`・`borderFor`（`components/formStyles.ts`）は、非承認の理由の入力欄（`adminApproval.tsx` の `RejectConfirm`）と共有するために切り出してある。
 
 `SubmitResult` と `ActionResult` の使い分け: ボタン 1 つで行う操作の結果は `ActionResult`。フォームの送信の結果は `SubmitResult` の形（成功なら作ったものへのリンク、失敗なら項目ごとのエラーへのリンクを並べた要約、401 なら `SessionExpired` に、ログインし直すと入力が消えることを添える。出たらフォーカスを移し、フォームの上にあるのでページの先頭までスクロールする）。囲みの作り（`role="group"`、見出しを名前・本文を説明、中は live にしない）は `ActionResult` と同じ。
 

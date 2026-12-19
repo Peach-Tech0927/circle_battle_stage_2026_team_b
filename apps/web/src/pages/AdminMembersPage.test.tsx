@@ -97,6 +97,8 @@ test("無効にするときは行の中で確認し、確定したら結果を�
   ).toBeTruthy();
   // 確認の中の問いかけにフォーカスが移る（確定のボタンではない）
   expect(document.activeElement?.textContent).toBe("桃 太郎 さんを無効にしますか？");
+  // 無効化では理由を入れない（#65）
+  expect(within(confirm).queryByRole("textbox")).toBeNull();
   // まだ送らない
   expect(callsTo(fetchMock, "/api/admin/members/u1/disable")).toHaveLength(0);
 

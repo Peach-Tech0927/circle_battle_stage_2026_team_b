@@ -78,8 +78,9 @@ packages/shared/src/index.ts  画面と API で共有する zod スキーマ・�
   - 本文の大きさ: `apps/api/src/body-limit.ts` の `jsonBodyLimit`。64KB（`MAX_BODY_BYTES`）を超える本文を 413 `{ ok: false, error: "payload_too_large" }` で断る（hono の `bodyLimit` の既定はテキストの応答なので、形をそろえてある）。
   - クエリ: `points/validate.ts` の `validQuery(schema, "invalid_xxx")` と `validPageQuery`（カーソル）。失敗すると 400 `{ ok: false, error }`。
   - ハンドラの中では `c.req.valid("json")` / `c.req.valid("query")` で検証済みの値を取る。こうするとクライアント（hc）にも入力の型が伝わる。
-- 別のファイルで JSON の検証が要るときは、`taskJson` をコピーして 3 つ目を作らず、共通の場所へ移すことを提案する（`Parser<T>` はすでに 2 か所にある）。
+- 別のファイルで JSON の検証が要るときは、`taskJson` をコピーして 3 つ目を作らず、共通の場所へ移すことを提案する。`Parser<T>`・`isJsonContentType` は `apps/api/src/json-body.ts` に移してある（`points/validate.ts` のクエリ用の `Parser<T>` は別にある）。
 - 本文が要らない操作（判定依頼など）は、本文を受け取らない。
+- 本文が任意の操作（非承認の理由 `{ reason }`）は、`json-body.ts` の `optionalJson(schema)` を使う。本文がなければ `{}` として検証し（本文なしの古い呼び出しを通す）、本文があるのに Content-Type が JSON でなければ 415、検証の失敗は 400 `invalid_input`。これも `jsonBodyLimit` のあとに付ける。
 - **JSON の本文を受け取るルートは、`jsonBodyLimit` → `taskJson(schema)` → ハンドラの順に付ける**（`.post("/", jsonBodyLimit, taskJson(createTaskSchema), async (c) => …)`）。上限は本文を読む前に効かないと意味がないので、validator より前に置く。
 - **415 の理由**: `validator("json")` は Content-Type が JSON でないと本文を読まず `{}` として検証する。そのため全項目が「必須」のエラーになり、原因が分かりにくい。`taskJson` はその前に Content-Type を確かめ（`isJsonContentType`。`application/json` と `application/◯◯+json`、`charset` などは無視）、合わなければ 415 `unsupported_media_type` を返す。
 - 415 の確認も `jsonBodyLimit` も、`api` 全体の middleware にはしない。承認・非承認・取り消し・ログアウトや、hc の `$post({ param })` のように本文も Content-Type もない POST が正しく使われているため。

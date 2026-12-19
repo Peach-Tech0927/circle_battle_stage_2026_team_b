@@ -26,6 +26,7 @@ function summary(fields: Partial<MySummaryResponse> = {}): MySummaryResponse {
     totalRank: null,
     weekRank: null,
     activeTasks: [],
+    adminReleasedTasks: [],
     history: { items: [], nextCursor: null },
     ...fields,
   };
@@ -287,4 +288,47 @@ describe("すべての端末からログアウト", () => {
     expect(await screen.findByText("ログインの期限が切れました")).toBeTruthy();
     expect(screen.getByRole("button", { name: "ログインし直す" })).toBeTruthy();
   });
+});
+
+test("運営に取り消された参加は、取り組み中のタスクの中に小見出しと一覧（タスクへのリンクと取り消された日）で出す", async () => {
+  mockApi({
+    "GET /api/me/summary": () =>
+      Response.json(
+        summary({
+          adminReleasedTasks: [
+            {
+              progressId: "p1",
+              task: { id: "task-1", title: "部室の掃除" },
+              // 日本時間では 12月19日
+              releasedAt: "2026-12-18T15:05:00.000Z",
+            },
+          ],
+        }),
+      ),
+  });
+  renderApp("/me");
+
+  const list = await screen.findByRole("list", { name: "運営に取り消された参加" });
+  const card = screen
+    .getByRole("heading", { level: 2, name: "取り組み中のタスク" })
+    .closest("section")!;
+  expect(card.contains(list)).toBe(true);
+  expect(
+    within(card).getByRole("heading", { level: 3, name: "運営に取り消された参加" }),
+  ).toBeTruthy();
+  const [row] = within(list).getAllByRole("listitem");
+  expect(within(row!).getByRole("link", { name: "部室の掃除" }).getAttribute("href")).toBe(
+    "/tasks/task-1",
+  );
+  expect(row!.textContent).toContain("取り消された日: 12月19日");
+  // 取り組み中のタスクがないことの文は、そのまま出る
+  expect(within(card).getByText("取り組み中のタスクはありません。")).toBeTruthy();
+});
+
+test("運営に取り消された参加が 0 件なら、小見出しごと出さない", async () => {
+  mockApi({ "GET /api/me/summary": () => Response.json(summary()) });
+  renderApp("/me");
+  await screen.findByRole("heading", { level: 2, name: "取り組み中のタスク" });
+  expect(screen.queryByRole("heading", { name: "運営に取り消された参加" })).toBeNull();
+  expect(screen.queryByRole("list", { name: "運営に取り消された参加" })).toBeNull();
 });

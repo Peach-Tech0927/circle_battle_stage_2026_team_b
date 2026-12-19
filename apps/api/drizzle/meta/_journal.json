@@ -61,8 +61,15 @@
     {
       "idx": 8,
       "version": "6",
-      "when": 1797658752862,
-      "tag": "0008_progress_submit_notified_at",
+      "when": 1797659968811,
+      "tag": "0008_progress_released_note",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1797662735295,
+      "tag": "0009_progress_submit_notified_at",
       "breakpoints": true
     }
   ]

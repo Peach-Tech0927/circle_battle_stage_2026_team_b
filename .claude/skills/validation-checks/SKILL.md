@@ -117,7 +117,7 @@ zod は 4 の書き方にそろえる: `z.strictObject(...)`、`z.iso.datetime({
 
 - [ ] 送る前に shared のスキーマで `safeParse` し、API の 400 の `issues` も同じ関数で項目の下に出しているか（`AdminTaskNewPage.tsx` が見本）。
 - [ ] `<input>` の値はすべて文字列。空欄を `undefined` にしてから数値・日時に直しているか。
-- [ ] HTML の `maxLength` は UTF-16 の単位で数えるので、zod（コードポイント）とずれる。上限はスキーマで確かめ、「残り◯文字」は保存するときと同じく整えてから数える（`AdminTaskNewPage.tsx` の `RemainingCount` が `taskTextLength` を使う）。
+- [ ] HTML の `maxLength` は UTF-16 の単位で数えるので、zod（コードポイント）とずれる。上限はスキーマで確かめ、「残り◯文字」は保存するときと同じく整えてから数える（`components/RemainingCount.tsx` の `RemainingCount` が `taskTextLength` を使う）。
 - [ ] 整数の欄は `type="text"` + `inputMode="numeric"` にしているか（`type="number"` はホイールで値が変わり、`1e3` も受ける）。値は上の `toInteger` で直す。
 - [ ] 「いま」で決まる決まり（締め切りは未来だけ）を、送る前にも API と同じ関数（`closesAtPastIssues`）で確かめているか。日時の欄の `min` も合わせる。
 - [ ] 隠した入力欄の値を送っていないか（成長タスクでは定員・締め切りを `null` で送る）。

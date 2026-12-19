@@ -166,9 +166,17 @@ test("参加中の人は「参加から外す」で確認してから外し（AP
       "参加が取り消されます。運営からは元に戻せません。続けるには、メンバーが参加し直す必要があります。",
     ),
   ).toBeTruthy();
+  // 「参加から外す」でも、メンバーに伝える理由を書ける（#65）
+  const field = within(group).getByLabelText("メンバーに伝える理由（任意、200 文字まで）");
+  await userEvent.type(field, "長く活動がありません");
+  const fetchSpy = vi.mocked(globalThis.fetch);
   await userEvent.click(within(group).getByRole("button", { name: "参加から外す" }));
 
   const result = await findResult("参加から外しました");
+  const rejectCall = fetchSpy.mock.calls.find(([input]) =>
+    String(input instanceof Request ? input.url : input).includes("/reject"),
+  );
+  expect(JSON.parse(String(rejectCall?.[1]?.body))).toEqual({ reason: "長く活動がありません" });
   expect(describedText(result)).toBe("桃 花子 さんの「紹介文を書く」を参加から外しました。");
   expect(calls).toContain("POST /api/admin/progress/p1/reject");
 });

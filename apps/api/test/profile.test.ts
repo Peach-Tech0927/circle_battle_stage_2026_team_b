@@ -116,6 +116,7 @@ describe("GET /api/me/summary", () => {
     expect(Object.keys(summary).sort()).toEqual(
       [
         "activeTasks",
+        "adminReleasedTasks",
         "history",
         "totalPoints",
         "totalRank",

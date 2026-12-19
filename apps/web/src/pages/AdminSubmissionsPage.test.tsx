@@ -1,5 +1,5 @@
 import type { AdminRecentGrant, AdminSubmission } from "@app/shared";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router";
@@ -51,6 +51,8 @@ const fetchMock = vi.fn<typeof fetch>();
 let handler: Handler;
 /** 呼ばれた API（メソッドとパス）。ログイン状態の確認は除く */
 let calls: string[];
+/** POST で送った本文（JSON として読んだもの。本文がなければ null）を、送った順に */
+let postBodies: unknown[];
 
 /** 承認待ちと最近の承認の中身。GET はこの値を返す（その時点の値で応答を作る） */
 let server: {
@@ -73,6 +75,7 @@ function defaultHandler(path: string, method: string): Response | Promise<Respon
 
 beforeEach(() => {
   calls = [];
+  postBodies = [];
   server = { submissions: [], recent: [] };
   handler = defaultHandler;
   fetchMock.mockReset();
@@ -82,6 +85,9 @@ beforeEach(() => {
     const method = (init?.method ?? "GET").toUpperCase();
     if (path === "/api/auth/me") return Response.json({ user: me });
     calls.push(`${method} ${path}`);
+    if (method === "POST") {
+      postBodies.push(typeof init?.body === "string" ? JSON.parse(init.body) : null);
+    }
     return handler(path, method);
   });
   vi.spyOn(globalThis, "fetch").mockImplementation(fetchMock);
@@ -600,4 +606,195 @@ test("非承認を確定したら、応答が返るまで確認を開いたま�
   pending.resolve(Response.json({ ok: true, progressId: "p1", status: "released" }));
   await findResult("非承認にしました");
   expect(screen.queryByRole("group", { name: question })).toBeNull();
+});
+
+// ---- 非承認の確認の中の、メンバーに伝える理由（#65） ----
+
+const REASON_LABEL = "メンバーに伝える理由（任意、200 文字まで）";
+const QUESTION = "桃 花子 さんの「写真を撮る」を非承認にしますか？";
+
+/** 非承認の確認を開く。押したボタンを返す */
+async function openReject() {
+  const opener = within(rowOf("桃 花子")).getByRole("button", {
+    name: "非承認にする（桃 花子 さんの「写真を撮る」）",
+  });
+  await userEvent.click(opener);
+  return opener;
+}
+
+/** 非承認の API が呼ばれたら一覧から消して成功を返す */
+function rejectSucceeds() {
+  server.submissions = [submission("p1", "桃 花子", "写真を撮る")];
+  handler = (path, method) => {
+    if (method === "POST" && path === "/api/admin/progress/p1/reject") {
+      server.submissions = [];
+      return Response.json({ ok: true, progressId: "p1", status: "released" });
+    }
+    return defaultHandler(path, method);
+  };
+}
+
+test("非承認の確認に理由の欄があり、補足と残り文字数が結び付き、Tab は 問いかけ → 欄 → 確定 → やめる の順", async () => {
+  rejectSucceeds();
+  await renderPage();
+  await openReject();
+
+  const group = screen.getByRole("group", { name: QUESTION });
+  const field = within(group).getByLabelText(REASON_LABEL);
+  expect(field.tagName).toBe("TEXTAREA");
+  // 黙って切らないよう、maxLength は付けない
+  expect(field.getAttribute("maxlength")).toBeNull();
+  expect(describedText(field)).toBe("理由はメンバーの画面に表示されます。 残り200文字");
+  expect(field.getAttribute("aria-invalid")).toBeNull();
+
+  // 開いたときのフォーカスは、いままでどおり問いかけの文
+  expect(document.activeElement).toBe(within(group).getByText(QUESTION));
+  await userEvent.tab();
+  expect(document.activeElement).toBe(field);
+  await userEvent.tab();
+  expect(document.activeElement).toBe(
+    within(group).getByRole("button", { name: "非承認を確定する" }),
+  );
+  await userEvent.tab();
+  expect(document.activeElement).toBe(within(group).getByRole("button", { name: "やめる" }));
+});
+
+test("理由を書いて確定すると、整えた理由を本文で送る。改行も送れる", async () => {
+  rejectSucceeds();
+  await renderPage();
+  await openReject();
+
+  const field = screen.getByLabelText(REASON_LABEL);
+  await userEvent.click(field);
+  // Enter は確定ではなく改行になる
+  await userEvent.type(field, "  提出物が{Enter}見つかりません  ");
+  // 前後の空白は数えない（「提出物が」+ 改行 +「見つかりません」で 12 文字）
+  expect(describedText(field)).toContain("残り188文字");
+  expect(calls.filter((c) => c.startsWith("POST"))).toEqual([]);
+
+  await userEvent.click(screen.getByRole("button", { name: "非承認を確定する" }));
+  await findResult("非承認にしました");
+  expect(calls.filter((c) => c.startsWith("POST"))).toEqual(["POST /api/admin/progress/p1/reject"]);
+  expect(postBodies).toEqual([{ reason: "提出物が\n見つかりません" }]);
+});
+
+test("理由を書かずに確定すると、理由なし（null）で送る", async () => {
+  rejectSucceeds();
+  await renderPage();
+  await openReject();
+  await userEvent.type(screen.getByLabelText(REASON_LABEL), "   ");
+  await userEvent.click(screen.getByRole("button", { name: "非承認を確定する" }));
+  await findResult("非承認にしました");
+  expect(postBodies).toEqual([{ reason: null }]);
+});
+
+test("200 文字を超えて確定すると、送らずに欄にエラーを付けてフォーカスを移し、直し始めたらエラーを消す", async () => {
+  rejectSucceeds();
+  await renderPage();
+  await openReject();
+
+  const field = screen.getByLabelText(REASON_LABEL);
+  await userEvent.click(field);
+  await userEvent.paste("あ".repeat(201));
+  expect(describedText(field)).toContain("1文字多すぎます");
+  // 入力は切らずにそのまま残す
+  expect(field).toHaveProperty("value", "あ".repeat(201));
+
+  const confirmButton = screen.getByRole("button", { name: "非承認を確定する" });
+  await userEvent.click(confirmButton);
+  expect(calls.filter((c) => c.startsWith("POST"))).toEqual([]);
+  expect(field.getAttribute("aria-invalid")).toBe("true");
+  expect(describedText(field)).toContain("＊理由は200文字以内にしてください");
+  expect(document.activeElement).toBe(field);
+  // 確認は開いたまま
+  expect(screen.getByRole("group", { name: QUESTION })).toBeTruthy();
+
+  await userEvent.keyboard("{Backspace}");
+  expect(field.getAttribute("aria-invalid")).toBeNull();
+  expect(describedText(field)).not.toContain("＊");
+  await userEvent.click(confirmButton);
+  await findResult("非承認にしました");
+  expect(postBodies).toEqual([{ reason: "あ".repeat(200) }]);
+});
+
+test("送信中は理由の欄を readOnly にし（disabled にはしない）、返ったら確認ごと閉じる", async () => {
+  server.submissions = [submission("p1", "桃 花子", "写真を撮る")];
+  const pending = deferred();
+  handler = (path, method) => {
+    if (method === "POST" && path === "/api/admin/progress/p1/reject") {
+      server.submissions = [];
+      return pending.promise;
+    }
+    return defaultHandler(path, method);
+  };
+  await renderPage();
+  await openReject();
+  const field = screen.getByLabelText(REASON_LABEL);
+  await userEvent.type(field, "理由");
+  await userEvent.click(screen.getByRole("button", { name: "非承認を確定する" }));
+
+  expect(screen.getByRole("button", { name: "送信中…" })).toBeTruthy();
+  expect(field).toHaveProperty("readOnly", true);
+  expect(field).toHaveProperty("disabled", false);
+  // 送信中は欄の中で Esc を押しても閉じない
+  field.focus();
+  await userEvent.keyboard("{Escape}");
+  expect(screen.getByRole("group", { name: QUESTION })).toBeTruthy();
+
+  pending.resolve(Response.json({ ok: true, progressId: "p1", status: "released" }));
+  await findResult("非承認にしました");
+  expect(screen.queryByLabelText(REASON_LABEL)).toBeNull();
+});
+
+test("理由の欄で Esc を押すと確認が閉じて書きかけは消え、開き直すと空の欄から始まる", async () => {
+  rejectSucceeds();
+  await renderPage();
+  const opener = await openReject();
+  await userEvent.type(screen.getByLabelText(REASON_LABEL), "書きかけ");
+  await userEvent.keyboard("{Escape}");
+  expect(screen.queryByRole("group", { name: QUESTION })).toBeNull();
+  expect(document.activeElement).toBe(opener);
+  expect(calls.filter((c) => c.startsWith("POST"))).toEqual([]);
+
+  await userEvent.click(opener);
+  expect(screen.getByLabelText(REASON_LABEL)).toHaveProperty("value", "");
+});
+
+test("サーバーが理由を 400 で断ったら、結果の表示で伝える", async () => {
+  server.submissions = [submission("p1", "桃 花子", "写真を撮る")];
+  handler = (path, method) => {
+    if (method === "POST" && path === "/api/admin/progress/p1/reject") {
+      return Response.json({ ok: false, error: "invalid_input", issues: [] }, { status: 400 });
+    }
+    return defaultHandler(path, method);
+  };
+  await renderPage();
+  await openReject();
+  await userEvent.type(screen.getByLabelText(REASON_LABEL), "理由");
+  await userEvent.click(screen.getByRole("button", { name: "非承認を確定する" }));
+  const result = await findResult("非承認にできませんでした");
+  expect(describedText(result)).toContain("メンバーに伝える理由を受け付けられませんでした");
+});
+
+test("承認の取り消しの確認には、理由の欄を出さない", async () => {
+  server.recent = [recentGrant("e1", "桃 花子", "紹介文")];
+  await renderPage();
+  await userEvent.click(
+    within(recentRowOf("桃 花子")).getByRole("button", { name: /承認を取り消す/ }),
+  );
+  expect(screen.getByRole("group", { name: /承認を取り消しますか/ })).toBeTruthy();
+  expect(screen.queryByRole("textbox")).toBeNull();
+});
+
+test("日本語の変換中の Esc では確認を閉じない（変換の取り消しで、書きかけを消さない）", async () => {
+  rejectSucceeds();
+  await renderPage();
+  await openReject();
+  const field = screen.getByLabelText(REASON_LABEL);
+  await userEvent.type(field, "書きかけ");
+  fireEvent.keyDown(field, { key: "Escape", isComposing: true });
+  expect(screen.getByRole("group", { name: QUESTION })).toBeTruthy();
+  expect(field).toHaveProperty("value", "書きかけ");
+  fireEvent.keyDown(field, { key: "Escape" });
+  expect(screen.queryByRole("group", { name: QUESTION })).toBeNull();
 });
