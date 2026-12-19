@@ -26,7 +26,7 @@ SKILL.md の「テスト」の補足。README の「画面のテストの書き�
 ## 2. どう表示するか
 
 - ログインが要るページは `renderApp("/tasks/t1")`（`apps/web/test/fake-api.tsx`）。ルートの登録も一緒に確かめられ、`navigate` を返すので表示したまま別の URL へ移れる（`act(() => { void navigate("/tasks/t2"); })`）。
-- API は `mockApi({ "GET /api/ranking": (url) => Response.json(…) })` で差し替える。用意していない API が呼ばれると例外になる。`GET /api/auth/me` は用意しなければログイン中の `me` を返す。運営として試すときは `"GET /api/auth/me": () => Response.json({ user: { ...me, isAdmin: true } })` を足す。
+- API は `mockApi({ "GET /api/ranking": (url) => Response.json(…) })` で差し替える。用意していない API が呼ばれると例外になる。`GET /api/auth/me` は用意しなければログイン中の `me` を返す。ヘッダーのベルがページを移るたびに読む `GET /api/notifications/unread-count`（`UNREAD_COUNT_KEY`）も、用意しなければ 0 件を返す（`callsOf` からも除いてある）。件数を変えて試すときだけ用意する。運営として試すときは `"GET /api/auth/me": () => Response.json({ user: { ...me, isAdmin: true } })` を足す。
 - 同じ API に呼ぶたび違う応答を返すときは `mockApiInOrder`（`apps/web/test/tasks.ts`）。用意した数より多く呼ばれると例外になるので、余計な読み直しにも気づける。
 - 呼ばれた API は `callsTo(fetchMock, "/api/…")`（URL の一覧）や `callsOf(fetchMock)`（「メソッド パス」の一覧）で確かめる。
 - 部品だけを試すときは `render(<MemoryRouter>…</MemoryRouter>)`（`AdminTaskNewPage.test.tsx` の `renderPage`）。

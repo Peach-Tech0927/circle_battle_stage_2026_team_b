@@ -24,6 +24,8 @@ description: "apps/web（React 19 + react-router + Tailwind v4 + index.css の�
 | ポイントの表示（見える「10pt」と読み上げの「10ポイント」） | `Points`（`signed` で「+10pt」）。数字と単位を分けて書く箇所の読み上げ用の文は `pointsSpeech` | `apps/web/src/components/Points.tsx`、`apps/web/src/format.ts`          |
 | タイトル・説明の文字数（「残り◯文字」）                    | `taskTextLength`、`TASK_TITLE_MAX`、`TASK_DESCRIPTION_MAX`                                    | `packages/shared/src/index.ts`                                          |
 | タスクの状態の言葉                                         | `recruitmentLabel`、`myStatusLabel`、`conflictMessage`、`isSubdued` など                      | `apps/web/src/taskDisplay.ts`                                           |
+| フォームの入力欄の枠・エラー・送信の結果                   | `Field`、`describedBy`、`toFieldErrors`、`SubmitResult`                                       | `apps/web/src/components/FormField.tsx`、`SubmitResult.tsx`             |
+| お知らせの未読の件数・既読にする                           | `useUnreadCount`（`count`・`markRead`・`markAllRead`・`isMarked`）                            | `apps/web/src/unreadCount.tsx`                                          |
 | 押すと消えるボタンのあとのフォーカス                       | `focusPageTitle`（いまのページの h1 へ移す）                                                  | `apps/web/src/components/PageTitle.tsx`                                 |
 | ボタン・リンク                                             | `Button`、`ButtonLink`、`ButtonAnchor`、`TextLink`、`focusRing`                               | `apps/web/src/components/Button.tsx`、`TextLink.tsx`                    |
 | 枠・結果表示・見出し                                       | `Card`、`Notice`、`PageTitle`、`Badge`                                                        | `apps/web/src/components/`                                              |
@@ -51,7 +53,7 @@ description: "apps/web（React 19 + react-router + Tailwind v4 + index.css の�
 - **派生値は state にしない**。表示用の文字列や絞り込んだ一覧は、描画のたびに計算する（`TasksPage` は種類ごとに `filter` している）。state と props を `useEffect` で同期させると、一瞬古い値が出たり描画が二重になったりする。
 - **共有・戻るで再現したい表示条件は URL のクエリに持つ**。`RankingPage` は期間を `?period=total` に持ち、`useSearchParams` で読んでいる。知らない値は既定値に倒す（`periodFrom`）。タブ・絞り込み・並び順・ページ番号を足すときも同じ形にする。
 - **フォームの入力値は文字列のまま持ち、送る直前に変換する**（`AdminTaskNewPage` の `FormValues` と `toInput`）。数値の欄を `number` の state にすると、入力途中の値や空欄を表せない。
-- アプリ全体で要るのはログイン状態だけで、`auth.tsx` の Context にある。それ以外の Context やグローバルな状態の仕組みは足さない。
+- アプリ全体で要るのは、ログイン状態（`auth.tsx` の `AuthProvider`）と、お知らせの未読の件数（`unreadCount.tsx` の `UnreadCountProvider`。ヘッダーのベルとお知らせの一覧・詳細で共有し、ページを移っても捨てないため `App` の中で 1 つだけ持つ）の 2 つで、どちらも Context にある。それ以外の Context やグローバルな状態の仕組みは足さない。
 
 ## データの読み込み
 
@@ -102,7 +104,7 @@ description: "apps/web（React 19 + react-router + Tailwind v4 + index.css の�
 
 ## フォーム
 
-`apps/web/src/pages/AdminTaskNewPage.tsx` が手本。2 つ目のフォームを作るときは、そこにある `Field`、`RadioOptions`、`describedBy`、`toFieldErrors`、`SubmitResult`、`toInteger` を `components/` などに切り出して共有する。コピーして増やさない。どれもそのファイルの中だけの関数で export されていないので、切り出すところから始める。「残り◯文字」の `RemainingCount`（`components/RemainingCount.tsx`）と入力欄の見た目の `inputClass`・`borderFor`（`components/formStyles.ts`）は、非承認の理由の入力欄（`adminApproval.tsx` の `RejectConfirm`）と共有するために切り出してある。
+`apps/web/src/pages/AdminTaskNewPage.tsx` が手本で、お知らせの作成・編集（`AdminNotificationFormPage.tsx`）も同じ部品を使っている。入力欄の枠の `Field`・`RequirementMark`、aria 属性の `describedBy`、エラーの割り当ての `toFieldErrors`、`scrollBehavior` と、要約の文（`INVALID_INPUT_MESSAGE`・`FAILED_MESSAGE`）は `components/FormField.tsx`、送信の結果の `SubmitResult`（見出しと成功の本文を受け取る）と状態の型 `Submit` は `components/SubmitResult.tsx` に切り出してある。次のフォームもこれを使い、コピーして増やさない。`RadioOptions`・`toInteger` はまだ `AdminTaskNewPage.tsx` の中だけにあるので、使うときは同じように切り出す。「残り◯文字」の `RemainingCount`（`components/RemainingCount.tsx`）と入力欄の見た目の `inputClass`・`borderFor`（`components/formStyles.ts`）は、非承認の理由の入力欄（`adminApproval.tsx` の `RejectConfirm`）と共有するために切り出してある。
 
 `SubmitResult` と `ActionResult` の使い分け: ボタン 1 つで行う操作の結果は `ActionResult`。フォームの送信の結果は `SubmitResult` の形（成功なら作ったものへのリンク、失敗なら項目ごとのエラーへのリンクを並べた要約、401 なら `SessionExpired` に、ログインし直すと入力が消えることを添える。出たらフォーカスを移し、フォームの上にあるのでページの先頭までスクロールする）。囲みの作り（`role="group"`、見出しを名前・本文を説明、中は live にしない）は `ActionResult` と同じ。
 
