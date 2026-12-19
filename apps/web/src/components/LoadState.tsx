@@ -3,6 +3,7 @@ import type { LoadFailure } from "../api";
 import { useAuth } from "../auth";
 import { Button, focusRing } from "./Button";
 import { Notice } from "./Notice";
+import { focusPageTitle } from "./PageTitle";
 
 // 読み込み中と、読み込みに失敗したときの表示。どの画面も同じ言い方にする。
 
@@ -69,7 +70,10 @@ export function SessionExpired({
   );
 }
 
-/** 読み込みに失敗したことと、やり直しのボタンを出す。401 のときは、ログインし直す案内にする */
+/**
+ * 読み込みに失敗したことと、やり直しのボタンを出す。401 のときは、ログインし直す案内にする。
+ * やり直すと読み込み中に戻ってボタンが消えるので、押したら先にページの見出しへフォーカスを移す（body に落とさない）
+ */
 export function LoadError({
   title,
   reason,
@@ -85,7 +89,14 @@ export function LoadError({
       <Notice kind="error" title={title}>
         通信の状態か、サーバーに問題がある可能性があります。少し待ってから、もう一度お試しください。
       </Notice>
-      <Button variant="outline" size="sm" onClick={onRetry}>
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() => {
+          focusPageTitle();
+          onRetry();
+        }}
+      >
         もう一度読み込む
       </Button>
     </div>
@@ -117,6 +128,13 @@ export function LoadMore({
     const active = document.activeElement;
     if (finished && (active === null || active === document.body)) done.current?.focus();
   }, [finished]);
+  // 続きを読もうとして 401 になったときも「もっと見る」が消えるので、同じくログインし直す案内へ移す
+  const unauthorized = !finished && hasMore && error === "unauthorized";
+  const expired = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const active = document.activeElement;
+    if (unauthorized && (active === null || active === document.body)) expired.current?.focus();
+  }, [unauthorized]);
 
   if (finished) {
     return (
@@ -127,7 +145,13 @@ export function LoadMore({
   }
   if (!hasMore) return null;
   // ログインし直すまで続きは読めないので、「もっと見る」の代わりに案内を出す
-  if (error === "unauthorized") return <SessionExpired />;
+  if (error === "unauthorized") {
+    return (
+      <div ref={expired} tabIndex={-1} className={`w-full rounded-2xl ${focusRing}`}>
+        <SessionExpired />
+      </div>
+    );
+  }
   return (
     <div className="flex w-full flex-col items-start gap-3">
       {error === "failed" && (

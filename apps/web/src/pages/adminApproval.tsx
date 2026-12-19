@@ -39,7 +39,12 @@ export function useLatestLoad<T>(fetcher: () => Promise<T>) {
     };
   }, [fetcher, reloadCount]);
 
-  const reload = useCallback(() => setReloadCount((n) => n + 1), []);
+  // 失敗の表示からやり直すときは「読み込み中」に戻す（失敗のままだと、押しても何も変わらないように見える）。
+  // 一覧が出ているあいだの読み直し（操作のあと）は、今までどおり一覧を残す
+  const reload = useCallback(() => {
+    setState((current) => (current.status === "error" ? { status: "loading" } : current));
+    setReloadCount((n) => n + 1);
+  }, []);
 
   return { state, setState, reload };
 }

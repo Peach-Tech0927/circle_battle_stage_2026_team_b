@@ -3,7 +3,7 @@ import { client, responseError } from "../api";
 import { useAuth, useMe } from "../auth";
 import { Button, ButtonLink } from "../components/Button";
 import { Loading } from "../components/LoadState";
-import { PageTitle } from "../components/PageTitle";
+import { PageTitle, focusPageTitle } from "../components/PageTitle";
 import { WeekRankingPanel } from "../components/WeekRankingPanel";
 import { displayName, formatRank, pointsSpeech } from "../format";
 import { useLoad } from "../useLoad";
@@ -99,7 +99,15 @@ function Greeting() {
         ) : (
           <div className="flex flex-wrap items-center gap-2 text-sm text-ink-muted">
             <p>あなたのポイントを読み込めませんでした。</p>
-            <Button variant="text" size="sm" onClick={summary.retry}>
+            {/* 押すと読み込み中に替わってボタンが消えるので、先にページの見出しへフォーカスを移す */}
+            <Button
+              variant="text"
+              size="sm"
+              onClick={() => {
+                focusPageTitle();
+                summary.retry();
+              }}
+            >
               もう一度読み込む
             </Button>
           </div>
