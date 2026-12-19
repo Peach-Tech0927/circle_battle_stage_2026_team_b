@@ -479,7 +479,7 @@ SELECT * FROM users;
 `github_username`・`name`・`avatar_url` は、ログインのたびに GitHub の最新の値で上書きされます。
 `is_admin` を書き換えると、次の操作からすぐ権限が変わります（運営の画面を手元で試したいときに使えます）。
 
-`tasks` の `closes_at`（締め切り）は `NULL`（無期限）か、ミリ秒付きの UTC（`2027-01-01T00:00:00.000Z` の形）だけを入れられます（CHECK `tasks_closes_at_format`）。締め切りの判定は文字列の大小で比べるので、ほかの形（ミリ秒なし・`+09:00` など）は DB が断ります。手で書き換えるときもこの形にしてください。
+`tasks` の `closes_at`（締め切り）は `NULL`（無期限）か、ミリ秒付きの UTC（`2027-01-01T00:00:00.000Z` の形）だけを入れられます（CHECK `tasks_closes_at_format`）。締め切りの判定は文字列の大小で比べるので、ほかの形（ミリ秒なし・`+09:00` など）や、文字列でない値（BLOB）、NUL を含む文字列は DB が断ります。手で書き換えるときもこの形にしてください。
 
 画面に出る `00000000-0000-...` は、ローカル用の仮のデータベース ID です。異常ではありません。
 
@@ -506,7 +506,8 @@ CHECK を足すなど、SQLite で表を作り直す変更は、生成された 
 ```sql
 SELECT id, title, closes_at FROM tasks
 WHERE closes_at IS NOT NULL
-  AND NOT (length(closes_at) = 24
+  AND NOT (typeof(closes_at) = 'text'
+    AND length(CAST(closes_at AS BLOB)) = 24
     AND substr(closes_at, 1, 10) GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'
     AND substr(closes_at, 11, 9) GLOB 'T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]'
     AND substr(closes_at, 20) GLOB '.[0-9][0-9][0-9]Z');

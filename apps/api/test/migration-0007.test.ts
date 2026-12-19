@@ -46,7 +46,7 @@ const normalizeTableSql = (table: string, sql: string | null) =>
 /** 0007 で tasks に足す CHECK（正規化したあとの形） */
 const CLOSES_AT_CHECK = normalizeTableSql(
   "tasks",
-  `,CONSTRAINT "tasks_closes_at_format" CHECK("closes_at" is null or (length("closes_at") = 24 and substr("closes_at", 1, 10) GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' and substr("closes_at", 11, 9) GLOB 'T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]' and substr("closes_at", 20) GLOB '.[0-9][0-9][0-9]Z'))`,
+  `,CONSTRAINT "tasks_closes_at_format" CHECK("closes_at" is null or (typeof("closes_at") = 'text' and length(cast("closes_at" as blob)) = 24 and substr("closes_at", 1, 10) GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' and substr("closes_at", 11, 9) GLOB 'T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]' and substr("closes_at", 20) GLOB '.[0-9][0-9][0-9]Z'))`,
 );
 
 /** 0007 を流す前に保存した値 */
@@ -219,6 +219,32 @@ describe("流したあとの CHECK と制約", () => {
     await expect(insertTask(crypto.randomUUID(), closesAt)).rejects.toThrow(
       /tasks_closes_at_format/,
     );
+  });
+
+  // 文字列ではなく SQL の式で作る値。API は zod が断るが、SQL を直接流すと入りうる
+  test.each([
+    // 正しい形の文字列と同じバイト列の BLOB。BLOB はどの文字列よりも大きく比べられ、締め切りが来ない扱いになる
+    ["同じバイト列の BLOB", "x'323032372d30312d30315430303a30303a30302e3030305a'"],
+    // length() は NUL の手前までしか数えないので 24 になるが、バイト数は 29
+    ["NUL を含む文字列", "'2027-01-01T00:00:00.000Z' || char(0) || 'junk'"],
+  ])("形式の違う締め切り（%s）は INSERT も UPDATE も断られる", async (_, expr) => {
+    await expect(
+      db
+        .prepare(
+          `INSERT INTO tasks (id, title, description, reward_points, created_at, updated_at, closes_at, type) VALUES (?, '題', '説明', 1, ?, ?, ${expr}, 'contribution')`,
+        )
+        .bind(crypto.randomUUID(), T, T)
+        .run(),
+    ).rejects.toThrow(/tasks_closes_at_format/);
+    await expect(
+      db.prepare(`UPDATE tasks SET closes_at = ${expr} WHERE id = 't1'`).run(),
+    ).rejects.toThrow(/tasks_closes_at_format/);
+    expect(
+      (await all("SELECT closes_at, typeof(closes_at) AS type FROM tasks WHERE id = 't1'"))[0],
+    ).toEqual({
+      closes_at: FUTURE,
+      type: "text",
+    });
   });
 
   test("ミリ秒付きの UTC と null の締め切りは入る", async () => {

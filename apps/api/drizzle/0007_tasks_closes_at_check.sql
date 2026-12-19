@@ -15,6 +15,7 @@
 --    値を勝手に NULL や別の形に直すことはしない（test/migration-0007-invalid.test.ts）。
 -- 6. tasks_closes_at_format は、D1 が GLOB のパターンを 50 バイトまでに制限しているため、位置で 3 つに分けた GLOB にしている
 --    （1 つにまとめると 92 バイトで「LIKE or GLOB pattern too complex」になる）。受け付ける形は YYYY-MM-DDTHH:MM:SS.sssZ だけ。
+--    typeof で BLOB を、バイト数の長さ（length(cast(... as blob))）で NUL を含む値を断る（length は NUL の手前までしか数えない）。
 PRAGMA defer_foreign_keys = on;--> statement-breakpoint
 CREATE TABLE `__new_tasks` (
 	`id` text PRIMARY KEY NOT NULL,
@@ -36,7 +37,7 @@ CREATE TABLE `__new_tasks` (
 	CONSTRAINT "tasks_capacity_range" CHECK("capacity" is null or (typeof("capacity") = 'integer' and "capacity" between 1 and 500)),
 	CONSTRAINT "tasks_type_values" CHECK("type" in ('growth', 'contribution', 'real')),
 	CONSTRAINT "tasks_growth_unlimited" CHECK("type" != 'growth' or ("capacity" is null and "closes_at" is null)),
-	CONSTRAINT "tasks_closes_at_format" CHECK("closes_at" is null or (length("closes_at") = 24 and substr("closes_at", 1, 10) GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' and substr("closes_at", 11, 9) GLOB 'T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]' and substr("closes_at", 20) GLOB '.[0-9][0-9][0-9]Z'))
+	CONSTRAINT "tasks_closes_at_format" CHECK("closes_at" is null or (typeof("closes_at") = 'text' and length(cast("closes_at" as blob)) = 24 and substr("closes_at", 1, 10) GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' and substr("closes_at", 11, 9) GLOB 'T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]' and substr("closes_at", 20) GLOB '.[0-9][0-9][0-9]Z'))
 );
 --> statement-breakpoint
 INSERT INTO `__new_tasks`("id", "title", "description", "reward_points", "created_at", "updated_at", "created_by", "status", "capacity", "closes_at", "type") SELECT "id", "title", "description", "reward_points", "created_at", "updated_at", "created_by", "status", "capacity", "closes_at", "type" FROM `tasks`;--> statement-breakpoint
