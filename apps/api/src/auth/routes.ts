@@ -120,7 +120,7 @@ async function fetchGitHubUser(
       Authorization: `Bearer ${token.access_token}`,
       Accept: "application/vnd.github+json",
       // GitHub の API は User-Agent がないと 403 を返す
-      "User-Agent": "peachtech-app",
+      "User-Agent": "momopo",
     },
   });
   if (!userRes.ok) return null;

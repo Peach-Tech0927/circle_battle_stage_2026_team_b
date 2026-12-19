@@ -5,7 +5,7 @@
 // 使い方: node make-login.mjs <ユーザー名> <admin|member> <GitHub の数値 ID（ほかと重ならない値）>
 //   1 行目に「-- Cookie: session=…」、続けて SQL を出す。
 //   出力をファイルに保存し、開発サーバーを起動したチェックアウトの apps/web で
-//   pnpm exec wrangler d1 execute peachtech-app-db --local --file <そのファイル>
+//   pnpm exec wrangler d1 execute momopo-db --local --file <そのファイル>
 //   を実行する。--remote は付けない。
 //
 // 同じ引数で何度実行してもよい。ユーザーがすでにいれば作らず、新しいセッションだけを足す

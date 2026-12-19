@@ -215,10 +215,10 @@ URL は `https://discord.com/api/webhooks/（ID）/（トークン）` の形で
 - 運営が全員無効になって画面から戻せなくなったときは、DB を直接書き換えて有効に戻します。`apps/web` で次を実行します（`123456` は戻したい人の GitHub の数値 ID。「GitHub ログインの設定」の調べ方を参照）。手元の DB は `--local`、本番の DB は `--remote` を付けます。
 
   ```sh
-  pnpm exec wrangler d1 execute peachtech-app-db --local --command "UPDATE users SET disabled_at = NULL WHERE github_id = 123456"
+  pnpm exec wrangler d1 execute momopo-db --local --command "UPDATE users SET disabled_at = NULL WHERE github_id = 123456"
   ```
 
-  `peachtech-app-db` は `apps/web/wrangler.jsonc` の `database_name` です。戻した人は、次のログインから使えます。
+  `momopo-db` は `apps/web/wrangler.jsonc` の `database_name` です。戻した人は、次のログインから使えます。
 
 - 再ログインしても無効は解けません（ログインで更新するのは GitHub のユーザー名・表示名・アイコンと、`ADMIN_GITHUB_IDS` による運営のフラグだけです）。
 
