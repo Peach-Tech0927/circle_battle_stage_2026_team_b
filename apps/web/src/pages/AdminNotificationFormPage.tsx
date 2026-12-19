@@ -7,7 +7,7 @@ import {
   announcementDetailSchema,
   announcementInputSchema,
 } from "@app/shared";
-import { type FormEvent, type MouseEvent, useCallback, useId, useState } from "react";
+import { type FormEvent, type MouseEvent, useCallback, useId, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
 import { client, responseError } from "../api";
 import { Button, ButtonLink } from "../components/Button";
@@ -137,6 +137,8 @@ function NotificationForm({ mode }: { mode: Mode }) {
   const [values, setValues] = useState<FormValues>(baseline);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [submit, setSubmit] = useState<FormSubmit>({ status: "idle" });
+  /** 送信中か。state は次の描画まで変わらないので、同じ描画のうちに 2 回押されても止められるよう ref で持つ */
+  const submittingRef = useRef(false);
   /** 入力の途中で「戻る」を押し、確認を出しているところ。押した「戻る」（やめたらフォーカスを戻す先）を持つ */
   const [confirmingBack, setConfirmingBack] = useState<{ opener: HTMLElement } | null>(null);
 
@@ -184,7 +186,7 @@ function NotificationForm({ mode }: { mode: Mode }) {
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     // 送信中にもう一度押されても、重ねて送らない
-    if (submit.status === "loading") return;
+    if (submittingRef.current) return;
 
     const parsed = announcementInputSchema.safeParse(values);
     if (!parsed.success) {
@@ -198,6 +200,7 @@ function NotificationForm({ mode }: { mode: Mode }) {
 
     // 送った時点の入力。応答を待つあいだに書き換えられたかどうかを見るために控える
     const sent = values;
+    submittingRef.current = true;
     setErrors({});
     setSubmit({ status: "loading" });
     try {
@@ -259,6 +262,8 @@ function NotificationForm({ mode }: { mode: Mode }) {
       // 利用者には決まった文だけを見せ、詳しい原因は開発者ツールに残す
       console.error(editing ? "お知らせの更新に失敗しました" : "お知らせの作成に失敗しました", e);
       setSubmit({ status: "error", message: FAILED_MESSAGE });
+    } finally {
+      submittingRef.current = false;
     }
   }
 

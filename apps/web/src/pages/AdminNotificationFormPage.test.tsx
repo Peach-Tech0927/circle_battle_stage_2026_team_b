@@ -1,4 +1,4 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { callsTo, deferred, me, mockApi, renderApp } from "../../test/fake-api";
@@ -224,4 +224,22 @@ test("編集するお知らせがない（404）・ID の形でないときは�
     await screen.findByRole("heading", { level: 1, name: "お知らせが見つかりません" }),
   ).toBeTruthy();
   expect(screen.getByRole("link", { name: "運営画面のホームへ戻る" })).toBeTruthy();
+});
+
+test("同じ描画のうちに投稿が 2 回押されても、1 回しか送らない", async () => {
+  const pending = deferred<Response>();
+  const fetchMock = mockApi({ ...asAdmin, "POST /api/admin/notifications": () => pending.promise });
+  renderApp("/admin/notifications/new");
+  await screen.findByRole("heading", { level: 1, name: "お知らせを作成" });
+  await userEvent.type(screen.getByLabelText(/タイトル/), "合宿");
+  await userEvent.type(screen.getByLabelText(/本文/), "本文");
+  const button = screen.getByRole("button", { name: "投稿" });
+  // 2 回目の押下は、1 回目の state の反映（「投稿中…」）より前に届く
+  act(() => {
+    fireEvent.click(button);
+    fireEvent.click(button);
+  });
+  expect(callsTo(fetchMock, "/api/admin/notifications")).toHaveLength(1);
+  await act(async () => pending.resolve(Response.json(saved(), { status: 201 })));
+  await findResult("お知らせを作成しました");
 });
