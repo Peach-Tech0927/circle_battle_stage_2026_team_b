@@ -99,6 +99,8 @@ export function approveStatements(
           points: tasks.rewardPoints,
           reason: sql<"task">`'task'`.as("reason"),
           progressId: progress.id,
+          // タスクの付与は出会いに結び付かない
+          encounterId: sql<null>`null`.as("encounter_id"),
           reversesEntryId: sql<null>`null`.as("reverses_entry_id"),
           taskTitle: tasks.title,
           dedupeKey: sql<string>`'grant:' || ${progress.id} || ':' || ((${grantCount}) + 1)`.as(
@@ -187,6 +189,8 @@ export function reverseStatements(
           points: sql<number>`-${grants.points}`.as("points"),
           reason: sql<"reversal">`'reversal'`.as("reason"),
           progressId: grants.progressId,
+          // 元の行はタスクの付与（reason = task）なので空。CHECK の「取り消す付与と同じ側」に合わせて元の行から写す
+          encounterId: grants.encounterId,
           reversesEntryId: grants.id,
           taskTitle: grants.taskTitle,
           dedupeKey: sql<string>`'reverse:' || ${grants.id}`.as("dedupe_key"),

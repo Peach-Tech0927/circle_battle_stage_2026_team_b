@@ -1,0 +1,5 @@
+# M5StickC Plus SE の工場出荷のファームウェア（Factory 1b24c439）と同じ配置。アプリ領域 3MB（日本語のフォントが入る）。OTA は使わない
+# Name, Type, SubType, Offset, Size, Flags
+nvs, data, nvs, 0x9000, 0x5000,
+otadata, data, ota, 0xe000, 0x2000,
+app0, app, ota_0, 0x10000, 0x300000,

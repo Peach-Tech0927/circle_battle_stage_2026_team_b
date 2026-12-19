@@ -7,6 +7,8 @@ import { Layout } from "./components/Layout";
 import { Loading } from "./components/LoadState";
 import { Notice } from "./components/Notice";
 import { PageTitle, focusPageTitle } from "./components/PageTitle";
+import { AdminDevicesPage } from "./pages/AdminDevicesPage";
+import { AdminEncountersPage } from "./pages/AdminEncountersPage";
 import { AdminHomePage } from "./pages/AdminHomePage";
 import { AdminMembersPage } from "./pages/AdminMembersPage";
 import { AdminNotificationFormPage } from "./pages/AdminNotificationFormPage";
@@ -125,6 +127,8 @@ export function App() {
                 <Route path="members" element={<AdminMembersPage />} />
                 <Route path="notifications/new" element={<AdminNotificationFormPage />} />
                 <Route path="notifications/:id/edit" element={<AdminNotificationFormPage />} />
+                <Route path="devices" element={<AdminDevicesPage />} />
+                <Route path="encounters" element={<AdminEncountersPage />} />
                 <Route path="*" element={<NotFoundPage />} />
               </Route>
               <Route path="*" element={<NotFoundPage />} />

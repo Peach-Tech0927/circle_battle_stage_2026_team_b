@@ -142,7 +142,10 @@ function UserHistoryList({ userId, first }: { userId: string; first: Page<Public
             className="flex items-start justify-between gap-4 py-3 first:pt-0 last:pb-0"
           >
             <div className="flex min-w-0 flex-col gap-1">
-              <p className="break-all">『{item.taskTitle}』をクリア</p>
+              {/* 出会いの taskTitle は「△△ さんと会った」（付与した時点の相手の名前）なので、そのまま出す */}
+              <p className="break-all">
+                {item.reason === "encounter" ? item.taskTitle : `『${item.taskTitle}』をクリア`}
+              </p>
               <p className="text-xs text-ink-muted">
                 <time dateTime={item.createdAt}>{formatDateTime(item.createdAt)}</time>
               </p>
