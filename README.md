@@ -161,15 +161,20 @@ URL は `https://discord.com/api/webhooks/（ID）/（トークン）` の形で
 | `/users/:userId`                    | ほかのユーザーのページ                                 | ログインした人（運営も含む）                             |
 | `/tasks`                            | タスク一覧（種類ごと）                                 | ログインした人（運営も含む）                             |
 | `/tasks/:taskId`                    | タスク詳細と、参加・判定依頼・取り下げ・辞退の操作     | ログインした人（運営も含む）                             |
+| `/notifications`                    | お知らせの一覧（すべて既読にする）                     | ログインした人（運営も含む）                             |
+| `/notifications/:id`                | 運営が書いたお知らせの詳細（運営には編集・削除）       | ログインした人（運営も含む）                             |
 | `/admin`                            | 運営画面のホーム                                       | 運営の人                                                 |
 | `/admin/submissions`                | 承認待ちの一覧と最近の承認（承認・非承認・取り消し）   | 運営の人                                                 |
 | `/admin/tasks`                      | 運営用のタスク一覧（参加者の画面への入口）             | 運営の人                                                 |
 | `/admin/tasks/:taskId/participants` | タスクごとの参加者（承認・非承認・取り消し）           | 運営の人                                                 |
 | `/admin/tasks/new`                  | タスクの作成                                           | 運営の人                                                 |
 | `/admin/members`                    | メンバーの一覧と、無効化・解除                         | 運営の人                                                 |
+| `/admin/notifications/new`          | お知らせの作成                                         | 運営の人                                                 |
+| `/admin/notifications/:id/edit`     | お知らせの編集                                         | 運営の人                                                 |
 
 - ログインしていない人がページを開くと、ログインページに移ります。ログインのあとは、開こうとしたページに戻ります（「ログイン後の戻り先」）。
 - メンバー画面のヘッダーには「タスク」「ランキング」「マイページ」へのリンクが出ます。運営画面では、代わりに「ホーム」「承認待ち」「タスク」「メンバー」へのリンクが出ます。
+- ログインしている人には、右上の並びの先頭にお知らせのベルが出ます（メンバー画面と運営画面の両方）。未読があれば件数（10 件以上は「9+」）を出し、押すとお知らせの一覧へ移ります。件数は、アプリを開いたとき・ページを移ったとき・タブが再び見える状態になったときに取り直します（既読の送信の途中は取り直さず、送信がすべて終わってから取り直します。送信の期限は 10 秒）。運営のお知らせの作成は、運営画面のホームの「お知らせ」から行います（運営のナビには出しません）。
 - 運営の人には、右上に「運営画面へ」「メンバー画面へ」の切り替えが出ます。運営でない人が `/admin` を開くと、メンバー画面に戻されます。
 - ページを足すときは `apps/web/src/pages/` にファイルを作り、`apps/web/src/App.tsx` の一覧に足します。
 - 運営用のページは、`App.tsx` の `<Route path="/admin" ...>` の中に足します。たとえば `/admin/reports` なら、`<Route path="reports" element={<AdminReportsPage />} />` を `index` の行の下に書きます。外に書くと、運営でない人にも表示されてしまいます。
@@ -185,7 +190,7 @@ URL は `https://discord.com/api/webhooks/（ID）/（トークン）` の形で
   - `mint`（成長タスク・募集中・完了）・`butter`（承認待ち・1 位）・`amber`（満員）・`red`（エラー）
 - **書体**: 日本語は Zen Maru Gothic（`font-sans`。何も書かなければこれ）、ポイントや順位の数字は Fredoka（`font-num`）。どちらも `apps/web/index.html` で Google Fonts から読み込んでいます。
 - **形と影**: 白い面は `rounded-3xl bg-white shadow-soft`、ボタンや小さなラベルは `rounded-full` を基本にしています。
-- **部品は `apps/web/src/components/` のものを使う**: `Button`（ボタン）、`Card`（枠）、`Notice`（結果や注意の表示）、`PageTitle`（ページの見出し）、`Badge`（状態や種類の小さなラベル）、`Avatar`（ユーザーのアイコン。画像がない人は名前の 1 文字目）、`UserLink`（アイコンと、ユーザーのページへの名前のリンク）、`TextLink`（文中のリンク）、`PointStanding`（累計・今週のポイントと順位）、`PillNav`（丸いタブで表示を切り替えるリンクの並び）、`WeekRankingPanel`（今週のランキングの上位 3 人の小窓）、`Loading`・`LoadError`・`LoadMore`（読み込み中・読み込みの失敗・「もっと見る」。`LoadState.tsx`）、`ConfirmAction`（取り消せない操作の前の、その場の確認）、`ActionResult`（ボタンで行った操作の結果。出たらそこへフォーカスを移す）。
+- **部品は `apps/web/src/components/` のものを使う**: `Button`（ボタン）、`Card`（枠）、`Notice`（結果や注意の表示）、`PageTitle`（ページの見出し）、`Badge`（状態や種類の小さなラベル）、`Avatar`（ユーザーのアイコン。画像がない人は名前の 1 文字目）、`UserLink`（アイコンと、ユーザーのページへの名前のリンク）、`TextLink`（文中のリンク）、`PointStanding`（累計・今週のポイントと順位）、`PillNav`（丸いタブで表示を切り替えるリンクの並び）、`WeekRankingPanel`（今週のランキングの上位 3 人の小窓）、`Loading`・`LoadError`・`LoadMore`（読み込み中・読み込みの失敗・「もっと見る」。`LoadState.tsx`）、`ConfirmAction`（取り消せない操作の前の、その場の確認）、`ActionResult`（ボタンで行った操作の結果。出たらそこへフォーカスを移す）、`Field`・`SubmitResult`（フォームの入力欄の枠とエラー、送信の結果。`FormField.tsx`・`SubmitResult.tsx`）、`NotificationBell`（ヘッダーのお知らせのベル）。
 - **日時・ポイント・順位・名前の書き方は `apps/web/src/format.ts` の関数を使う**: 日時は端末に関係なく日本時間で出します（`formatDateTime`）。順位がないときの「なし」もここで決めています。ポイントを画面に出すときは `Points`（`components/Points.tsx`）を使うと、見える「10pt」に読み上げ用の「10ポイント」が添えられます。名前は `displayName` を通します（表示名が見えない文字だけならユーザー名にし、文字の向きを変える制御文字を取り除きます）。
 - **URL から来た ID は `apps/web/src/ids.ts` の `isId` で形を確かめてから API に渡す**: hono の `hc` は `param` をエンコードせずにパスへ埋め込むので、`..%2F` のような値で別の API を呼べてしまいます。英数字・`_`・`-` だけの 64 文字以内（UUID も、手元の D1 に入れた `test-member-1` のような ID も通る）でなければ、API を呼ばずに「見つかりません」を出します。
 - **API から読む処理は `useLoad`、「もっと見る」は `usePagedList` を使う**（`apps/web/src/`）: 読み込み中・失敗・古い応答の扱いと、二重送信の防止をまとめています。API の失敗は `api.ts` の `responseError` で例外にすると、401（ログインの期限切れ）のときに `LoadError`・`LoadMore` が「ログインし直す」案内を出します。
@@ -491,7 +496,7 @@ const list = await send("GET", "/api/tasks", member.cookie);
 - [React Testing Library](https://testing-library.com/docs/react-testing-library/intro/) で画面を組み立て、ボタンの名前やラベルなど、利用者に見えるもので要素を探します（`screen.getByRole("button", { name: "投稿" })` など）。
 - 入力やクリックは `@testing-library/user-event` で行います。
 - `useNavigate` などを使うページは、`<MemoryRouter>` で囲んで表示します。
-- 本物の API には届かないので、API を呼ぶ処理を試すときは `fetch` を `vi.spyOn` で差し替えます。ログインが必要なページは、`apps/web/test/fake-api.tsx` の `mockApi`（「GET /api/ranking」のようにパスごとに応答を決める）と `renderApp`（ログイン済みの状態でアプリ全体を指定の URL から表示する）を使うと手早く書けます。
+- 本物の API には届かないので、API を呼ぶ処理を試すときは `fetch` を `vi.spyOn` で差し替えます。ログインが必要なページは、`apps/web/test/fake-api.tsx` の `mockApi`（「GET /api/ranking」のようにパスごとに応答を決める）と `renderApp`（ログイン済みの状態でアプリ全体を指定の URL から表示する）を使うと手早く書けます。ログイン状態の確認（`GET /api/auth/me`）と、ヘッダーのベルが読む未読の件数（`GET /api/notifications/unread-count`）は、用意しなければそれぞれログイン中・0 件として答えます。
 - 同じ API が何度も呼ばれ、呼ばれるたびに違う応答を返したいとき（操作のあとに詳細を読み直すなど）は、`apps/web/test/tasks.ts` の `mockApiInOrder` を使います。タスクの応答の見本（`memberTask`・`myProgress`）もここにあります。
 - 見た目（色やクラス）はテストしません。設定は `apps/web/vitest.config.ts` にあります。
 
