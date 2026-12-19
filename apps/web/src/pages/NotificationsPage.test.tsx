@@ -54,7 +54,8 @@ test("種類ごとの見出しの文を、新しい順に出す。点数は見�
           item({ id: "a4", kind: "rejected", points: null }),
           item({ id: "a5", kind: "removed", points: null }),
           item({ id: "a6", kind: "reversed", points: -10 }),
-          item({ id: "a7", kind: "returned", points: null }),
+          item({ id: "a7", kind: "encounter_granted", title: "もも", points: 10, taskId: null }),
+          item({ id: "a8", kind: "returned", points: null }),
         ],
         nextCursor: null,
       }),
@@ -69,6 +70,7 @@ test("種類ごとの見出しの文を、新しい順に出す。点数は見�
     "『部室の掃除』は非承認になりました",
     "『部室の掃除』の参加から外されました",
     "『部室の掃除』の承認が取り消されました（−10pt）",
+    "もも さんと会いました（+10pt）",
     "『部室の掃除』の判定の依頼が差し戻されました",
   ];
   expect(rows()).toHaveLength(expected.length);
@@ -76,9 +78,13 @@ test("種類ごとの見出しの文を、新しい順に出す。点数は見�
   // 読み上げでは、記号ではなく言葉で点数を伝える
   expect(spokenText(rows()[5])).toContain("（マイナス10ポイント）");
   expect(spokenText(rows()[2])).toContain("（プラス10ポイント）");
-  // 押した先: 手で書いたお知らせは詳細、それ以外はタスクの詳細
+  expect(spokenText(rows()[6])).toContain("もも さんと会いました（プラス10ポイント）");
+  // 種類のラベル
+  expect(visibleText(rows()[6])).toContain("出会い");
+  // 押した先: 手で書いたお知らせは詳細、出会いの付与はマイページ（獲得の履歴）、それ以外はタスクの詳細
   expect(within(rows()[0]!).getByRole("link").getAttribute("href")).toBe("/notifications/a1");
   expect(within(rows()[2]!).getByRole("link").getAttribute("href")).toBe(`/tasks/${T1}`);
+  expect(within(rows()[6]!).getByRole("link").getAttribute("href")).toBe("/me");
 });
 
 test("未読の行は、色だけでなく「未読」の言葉でも示し、読み上げでも伝わる", async () => {

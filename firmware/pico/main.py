@@ -279,7 +279,7 @@ def send_one():
         blink(3)
     elif kind == logic.DUPLICATE:
         blink(1)
-    # ignored と 4xx は反応しない（4xx は列から外す。理由は log に出る）
+    # ignored と 4xx は反応しない（429 以外の 4xx は列から外す。429 は上の RETRY_LATER で列に残る。理由は log に出る）
 
 
 def main():

@@ -123,7 +123,7 @@ pnpm exec wrangler d1 execute momopo-db --local --command "UPDATE tasks SET clos
 
 ## 6. 中身を見る
 
-- 表で見る: http://localhost:5173/cdn-cgi/local/explorer（README の「DB の中身を見る」）
+- 表で見る: http://localhost:5173/cdn-cgi/local/explorer（docs/development.md の「DB の中身を見る」）
 - SQL で見る:
 
 ```sh

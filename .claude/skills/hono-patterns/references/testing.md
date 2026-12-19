@@ -1,7 +1,7 @@
 # API のテストの書き方（apps/api/test）
 
 SKILL.md の「11. テスト」の詳しい版。API のテストを書く・直す・足りないテストを探すときに読む。
-README の「テスト」の節にも同じ決まりが書いてある。食い違ったら README とコードを正とする。
+docs/development.md の「テスト」の節にも同じ決まりが書いてある。食い違ったら docs/development.md とコードを正とする。
 
 ## 目次
 
