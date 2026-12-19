@@ -146,6 +146,50 @@ describe("GET /api/auth/callback", () => {
     expect(await sessionCountByGithubId(profile.id)).toBe(1);
   });
 
+  test("http では session を、14 日の Max-Age・HttpOnly・SameSite=Lax・Path=/ で発行する（Secure なし）", async () => {
+    mockGitHub(githubProfile());
+    const res = await callback();
+    const cookies = res.headers.getSetCookie().filter((c) => c.startsWith("session="));
+    expect(cookies).toHaveLength(1);
+    expect(cookies[0]).toMatch(/Max-Age=1209600/);
+    expect(cookies[0]).toMatch(/HttpOnly/);
+    expect(cookies[0]).toMatch(/SameSite=Lax/);
+    expect(cookies[0]).toMatch(/Path=\//);
+    expect(cookies[0]).not.toMatch(/Secure/);
+    expect(setCookieOf(res, "__Host-session")).toBeUndefined();
+  });
+
+  test("https では __Host-session を Secure・Path=/・Domain なしで発行する", async () => {
+    mockGitHub(githubProfile());
+    const res = await app.request(
+      "https://app.example/api/auth/callback?code=code-1&state=state-1",
+      { headers: { Cookie: "oauth_tx=state-1.verifier-1" } },
+      env,
+    );
+    expect(res.headers.get("Location")).toBe("/");
+    const cookies = res.headers.getSetCookie().filter((c) => c.startsWith("__Host-session="));
+    expect(cookies).toHaveLength(1);
+    expect(cookies[0]).toMatch(/^__Host-session=[\w-]+;/);
+    expect(cookies[0]).toMatch(/; Secure/);
+    expect(cookies[0]).toMatch(/Path=\//);
+    expect(cookies[0]).toMatch(/Max-Age=1209600/);
+    expect(cookies[0]).not.toMatch(/Domain=/i);
+    expect(setCookieOf(res, "session")).toBeUndefined();
+  });
+
+  test("ログイン中に再ログインしても、前のセッションの延長の Cookie で新しいセッションを上書きしない", async () => {
+    // login() の期限は 1 時間先なので、このリクエストの loadUser で延長が起きる
+    const before = await loginAsAdmin();
+    mockGitHub(githubProfile());
+    const res = await callback({ session: before.cookie.replace(/^session=/, "") });
+    const cookies = res.headers.getSetCookie().filter((c) => c.startsWith("session="));
+    expect(cookies).toHaveLength(1);
+    expect(cookies[0]).not.toContain(before.cookie);
+    // 前のセッションは消える
+    const old = await request("/api/auth/me", { headers: { Cookie: before.cookie } });
+    expect(((await old.json()) as { user: unknown }).user).toBeNull();
+  });
+
   test("戻り先の Cookie がなければホームへ移る", async () => {
     mockGitHub(githubProfile());
     const res = await callback();

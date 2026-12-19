@@ -20,5 +20,10 @@ export type AppEnv = {
   Variables: {
     /** ログイン中のユーザー。未ログインなら null */
     user: UserRow | null;
+    /**
+     * この応答でセッションの Cookie をもう決めたか（発行・削除。src/auth/session.ts）。
+     * loadUser の延長の Cookie は、これが立っていないときだけ付ける（同じ名前の Set-Cookie を 1 つの応答に 2 つ載せない）
+     */
+    sessionCookieDecided?: true;
   };
 };
