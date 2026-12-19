@@ -13,20 +13,12 @@ import {
   memberTaskDetailSchema,
   taskSchema,
 } from "@app/shared";
-import {
-  type FormEvent,
-  type MouseEvent,
-  type ReactNode,
-  useCallback,
-  useId,
-  useRef,
-  useState,
-} from "react";
+import { type FormEvent, type ReactNode, useCallback, useId, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
 import { client, RATE_LIMITED_MESSAGE, responseError } from "../api";
 import { Button, ButtonLink, focusRing } from "../components/Button";
 import { borderFor, inputClass } from "../components/formStyles";
-import { ConfirmAction } from "../components/ConfirmAction";
+import { LeaveGuard } from "../components/LeaveGuard";
 import {
   FAILED_MESSAGE,
   Field,
@@ -369,7 +361,7 @@ function OptionalField({
   );
 }
 
-/** 保存していない入力があるか。「戻る」で消える前に確かめるかどうかに使う */
+/** 保存していない入力があるか。ほかのページへ移って消える前に確かめるかどうかに使う */
 function isDirty(values: FormValues, baseline: FormValues): boolean {
   return (Object.keys(baseline) as (keyof FormValues)[]).some(
     (key) => values[key] !== baseline[key],
@@ -456,8 +448,6 @@ function TaskForm({ mode }: { mode: Mode }) {
   const [submit, setSubmit] = useState<TaskSubmit>({ status: "idle" });
   /** 送信中か。state は次の描画まで変わらないので、同じ描画のうちに 2 回押されても止められるよう ref で持つ */
   const submittingRef = useRef(false);
-  /** 入力の途中で「戻る」を押し、確認を出しているところ。押した「戻る」（やめたらフォーカスを戻す先）を持つ */
-  const [confirmingBack, setConfirmingBack] = useState<{ opener: HTMLElement } | null>(null);
   /**
    * 締め切り日時の欄の min。いまの時刻で決まり、描画中には時刻を読めないので、
    * 「あり」を選んだときと欄にフォーカスしたときに決め直す
@@ -484,12 +474,6 @@ function TaskForm({ mode }: { mode: Mode }) {
     if (location.key === "default")
       navigate(mode.kind === "edit" ? participantsPath(mode.task.id) : "/admin");
     else navigate(-1);
-  }
-
-  function goBack(e: MouseEvent<HTMLButtonElement>) {
-    // 入力の途中なら、消えてしまう前に確かめる
-    if (isDirty(values, baseline)) setConfirmingBack({ opener: e.currentTarget });
-    else leave();
   }
 
   /** エラーの要約のリンクから、その項目の入力欄（種類は最初の選択肢）へフォーカスを移す */
@@ -629,22 +613,13 @@ function TaskForm({ mode }: { mode: Mode }) {
   return (
     <>
       <div>
-        <Button variant="text" size="sm" onClick={goBack} className="-ml-3">
+        <Button variant="text" size="sm" onClick={leave} className="-ml-3">
           <span aria-hidden="true">←</span>
           戻る
         </Button>
       </div>
-      {/* alert / confirm は使わず、ページの中に出す。やめたら（Esc でも）押した「戻る」へフォーカスを戻す */}
-      {confirmingBack && (
-        <ConfirmAction
-          question="入力した内容は保存されていません。戻ると消えますが、よろしいですか？"
-          confirmLabel="内容を消して戻る"
-          cancelLabel="入力を続ける"
-          opener={confirmingBack.opener}
-          onConfirm={leave}
-          onCancel={() => setConfirmingBack(null)}
-        />
-      )}
+      {/* 入力の途中なら、「戻る」でもナビのリンクでも、移る前に確かめる。alert / confirm は使わず、ページの中に出す */}
+      <LeaveGuard dirty={isDirty(values, baseline)} />
 
       {editing ? (
         <PageTitle title="タスクを編集">

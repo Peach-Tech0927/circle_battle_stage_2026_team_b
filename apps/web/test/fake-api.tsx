@@ -1,15 +1,9 @@
 import type { PublicUser, User } from "@app/shared";
 import { render } from "@testing-library/react";
-import {
-  type Location,
-  MemoryRouter,
-  type NavigateFunction,
-  useLocation,
-  useNavigate,
-} from "react-router";
+import { createMemoryRouter } from "react-router";
+import { RouterProvider } from "react-router/dom";
 import { vi } from "vitest";
-import { App } from "../src/App";
-import { AuthProvider } from "../src/auth";
+import { routes } from "../src/routes";
 
 // 画面のテストで、API の代わりに応答を返す道具。
 // fetch を差し替え、「GET /api/ranking」のようなメソッドとパスで応答を振り分ける。
@@ -82,42 +76,21 @@ export function callsTo(fetchMock: ReturnType<typeof mockApi>, pathname: string)
     .filter((url) => url.pathname === pathname);
 }
 
-/** ルーターの移動の関数を、テストから使えるよう外へ渡す */
-function CaptureNavigate({ onReady }: { onReady: (navigate: NavigateFunction) => void }) {
-  onReady(useNavigate());
-  return null;
-}
-
-/** いまの場所（パス・クエリ・#）を、テストから見られるよう外へ渡す */
-function CaptureLocation({ onChange }: { onChange: (location: Location) => void }) {
-  onChange(useLocation());
-  return null;
-}
-
 /**
- * ログイン済みの状態で、アプリ全体を指定した URL から表示する（ルートの登録も一緒に確かめる）。
+ * ログイン済みの状態で、アプリ全体を指定した URL から表示する（ルートの登録も一緒に確かめる）。ルートは本番（main.tsx）と同じもの。
  * 返す navigate で、表示したまま別の URL へ移れる（移ったあとの表示は findBy で待つ）。back() は履歴を 1 つ戻る。
  * location() は、いまの場所を「パス + クエリ + #」の文字列で返す
  */
 export function renderApp(path: string) {
-  let navigate: NavigateFunction = () => {};
-  let current: Location | null = null;
-  const result = render(
-    <MemoryRouter initialEntries={[path]}>
-      <CaptureNavigate onReady={(n) => (navigate = n)} />
-      <CaptureLocation onChange={(l) => (current = l)} />
-      <AuthProvider>
-        <App />
-      </AuthProvider>
-    </MemoryRouter>,
-  );
+  const router = createMemoryRouter(routes, { initialEntries: [path] });
+  const result = render(<RouterProvider router={router} />);
   return {
     ...result,
-    navigate: (to: string) => navigate(to),
-    back: () => navigate(-1),
+    navigate: (to: string) => void router.navigate(to),
+    back: () => void router.navigate(-1),
     location: () => {
-      const l = current as Location | null;
-      return l ? l.pathname + l.search + l.hash : "";
+      const { pathname, search, hash } = router.state.location;
+      return pathname + search + hash;
     },
   };
 }

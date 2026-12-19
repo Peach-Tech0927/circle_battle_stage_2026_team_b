@@ -102,7 +102,7 @@ description: "apps/web（React 19 + react-router + Tailwind v4 + index.css の�
   - `role="group"` で問いかけを名前にし、`role="status"` の中には置かない
   - Esc か「やめる」でやめ、`opener` へフォーカスを戻す
   - `busy` のあいだは確定ボタンを「送信中…」にし、やめられないようにする
-- 使う側の決まり: `opener` は確認のあいだも画面に残す（消すとフォーカスの戻り先がなくなる）。確定したら応答が返るまで確認を開いたまま `busy` にし、結果が出たら閉じて `ActionResult` に結果を出す。二重送信は ref で止める（`ConfirmAction` は止めない）。確認を開いているあいだに、ほかの操作を受け付けるかも決める（`TaskDetailPage` は辞退の確認中に判定依頼・取り下げを受け付けない）。手本は `TaskDetailPage` の辞退、`AdminTaskNewPage` の「戻る」、`adminApproval.tsx` の `RowConfirm`。
+- 使う側の決まり: `opener` は確認のあいだも画面に残す（消すとフォーカスの戻り先がなくなる）。確定したら応答が返るまで確認を開いたまま `busy` にし、結果が出たら閉じて `ActionResult` に結果を出す。二重送信は ref で止める（`ConfirmAction` は止めない）。確認を開いているあいだに、ほかの操作を受け付けるかも決める（`TaskDetailPage` は辞退の確認中に判定依頼・取り下げを受け付けない）。手本は `TaskDetailPage` の辞退、`LeaveGuard`、`adminApproval.tsx` の `RowConfirm`。
 
 ## フォーム
 
@@ -116,7 +116,8 @@ description: "apps/web（React 19 + react-router + Tailwind v4 + index.css の�
 - 直し始めた項目のエラーは消す。隠れた欄にエラーを残さない。
 - 成功したら、送った時点から変わっていない欄だけを空に戻す（`settleSent`。編集では、空の代わりに保存された内容にする）。作成で送った内容が残ったままだと、もう一度押して同じものを作ってしまう。
 - 作成と編集は 1 つのフォームで共用する（`AdminTaskNewPage.tsx` の `TaskForm`、`AdminNotificationFormPage.tsx`）。変わったかどうかは、保存されている内容（`baseline`）と入力欄の値を比べて決める。部分更新の API には、変えた項目だけを送る（`changedInput`）。
-- 入力の途中で「戻る」を押したら、`ConfirmAction` で消えてよいかを確かめる（`isDirty`、`goBack`）。`alert` / `confirm` は使わない。
+- 入力の途中でほかのページへ移ろうとしたら（フォームの「戻る」・ナビのリンク・ブラウザの「戻る」）、消えてよいかを確かめる。フォームに `<LeaveGuard dirty={…} />`（`components/LeaveGuard.tsx`）を 1 つ置くだけでよい。送信に成功して自分で移るときは、`allowRef` を `true` にしてから移る。`alert` / `confirm` は使わない。再読み込みとタブを閉じる操作、ログアウトは止めない。
+- `LeaveGuard` は `useBlocker` を使うので、`createBrowserRouter`（`routes.tsx`）の形のルーターでしか動かない。フォームを直接出すテストでは、`MemoryRouter` ではなく `createMemoryRouter` と `RouterProvider` を使う（`renderApp` はそうしている）。
 - `<form noValidate onSubmit>` にして、ブラウザの検証の吹き出しではなく、自前のエラー表示に揃える。
 - エラー時のフォーカス移動とエラーの要約、ラベルの関連付けは `a11y-checks` を見る。
 
