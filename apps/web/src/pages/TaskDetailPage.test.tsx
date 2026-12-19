@@ -3,6 +3,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import { type Handler, deferred, me, renderApp } from "../../test/fake-api";
+import { describedText, findResult } from "../../test/result";
 import { T1, T2, callsOf, memberTask, mockApiInOrder, myProgress } from "../../test/tasks";
 
 // タスク詳細（/tasks/:taskId）。状態ごとのボタンの出し分けと、操作の結果の表示を確かめる。
@@ -203,8 +204,11 @@ describe("操作", () => {
 
     expect(await screen.findByText("参加しました")).toBeTruthy();
     expect(await screen.findByRole("button", { name: "判定をお願いする" })).toBeTruthy();
-    // 押した「やります」は消えるので、フォーカスは body に落とさず結果の表示へ移す
-    await waitFor(() => expect(document.activeElement?.textContent).toContain("参加しました"));
+    // 押した「やります」は消えるので、フォーカスは body に落とさず結果の表示へ移す（findResult が確かめる）
+    const result = await findResult("参加しました");
+    expect(describedText(result)).toBe(
+      "取り組んだ成果を Discord で提出したら、「判定をお願いする」を押してください。",
+    );
     expect(callsOf(fetchMock)).toEqual([
       `GET /api/tasks/${T1}`,
       `POST /api/tasks/${T1}/participation`,
@@ -300,7 +304,7 @@ describe("操作", () => {
     expect(await screen.findByText("辞退しました")).toBeTruthy();
     expect(await screen.findByRole("button", { name: "やります" })).toBeTruthy();
     // 確認も「辞退する」も消えるので、フォーカスは結果の表示へ移す
-    await waitFor(() => expect(document.activeElement?.textContent).toContain("辞退しました"));
+    await findResult("辞退しました");
     expect(callsOf(fetchMock)).toEqual([
       `GET /api/tasks/${T1}`,
       `DELETE /api/tasks/${T1}/participation`,
@@ -335,7 +339,7 @@ describe("操作", () => {
     );
     expect(await screen.findByText("辞退しました")).toBeTruthy();
     await waitFor(() => expect(screen.queryByRole("group", { name: question })).toBeNull());
-    await waitFor(() => expect(document.activeElement?.textContent).toContain("辞退しました"));
+    await findResult("辞退しました");
   });
 
   test("辞退の確認を開いているあいだは、「判定をお願いする」を押せず、送らない", async () => {
@@ -380,9 +384,8 @@ describe("操作", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "やります" }));
 
-    const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("参加できませんでした");
-    expect(alert.textContent).toContain("定員に達しました。");
+    const result = await findResult("参加できませんでした");
+    expect(describedText(result)).toBe("定員に達しました。最新の状態を表示しています。");
     // 読み直した結果、参加のボタンが消える
     expect(await screen.findByText(/満員のため、いまは参加できません/)).toBeTruthy();
     expect(callsOf(fetchMock)).toEqual([
@@ -404,7 +407,7 @@ describe("操作", () => {
       [`GET /api/tasks/${T1}`]: [ok({ ...joined, myProgress: myProgress("completed") })],
     });
     await userEvent.click(screen.getByRole("button", { name: "判定をお願いする" }));
-    expect((await screen.findByRole("alert")).textContent).toContain(
+    expect(describedText(await findResult("判定をお願いできませんでした"))).toContain(
       "いまの状態（完了）では、この操作はできません。",
     );
     expect(await screen.findByText("運営に承認されました。お疲れさまでした。")).toBeTruthy();
@@ -424,7 +427,8 @@ describe("操作", () => {
       [`POST /api/tasks/${T1}/participation/submission`]: [fail("unauthorized", 401)],
     });
     await userEvent.click(screen.getByRole("button", { name: "判定をお願いする" }));
-    expect((await screen.findByRole("alert")).textContent).toContain("ログインの期限が切れました");
+    const result = await findResult("ログインの期限が切れました");
+    expect(within(result).getByRole("button", { name: "ログインし直す" })).toBeTruthy();
   });
 
   test("通信に失敗したら、決まった文でエラーを出す", async () => {
@@ -437,9 +441,8 @@ describe("操作", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "判定をお願いする" }));
 
-    const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("判定をお願いできませんでした");
-    expect(alert.textContent).toContain("処理に失敗しました");
+    const result = await findResult("判定をお願いできませんでした");
+    expect(describedText(result)).toBe("処理に失敗しました。もう一度お試しください。");
   });
 
   test("操作のあとの読み直しが終わるまでは、次の操作を送らない", async () => {

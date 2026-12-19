@@ -296,7 +296,10 @@ export type RowActions = Pick<
   "busy" | "locked" | "confirming" | "confirmingOpener" | "request" | "confirm" | "cancel"
 >;
 
-/** 行の中の操作ボタン 1 つ。押したボタンを控えて、確認をやめたときにフォーカスを戻せるようにする */
+/**
+ * 行の中の操作ボタン 1 つ。押したボタンを控えて、確認をやめたときにフォーカスを戻せるようにする。
+ * 同じ名前のボタンが行の数だけ並ぶので、読み上げでは誰の何への操作かを添える（「承認する（◯◯ さんの『タスク名』）」）
+ */
 export function ActionButton({
   target,
   actions,
@@ -316,6 +319,7 @@ export function ActionButton({
       onClick={(e) => actions.request(target, e.currentTarget)}
     >
       {children}
+      <span className="sr-only">（{target.label}）</span>
     </Button>
   );
 }

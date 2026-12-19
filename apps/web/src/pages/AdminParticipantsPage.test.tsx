@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { beforeEach, expect, test, vi } from "vitest";
+import { describedText, findResult } from "../../test/result";
 import { spokenText, visibleText } from "../../test/text";
 import { AuthProvider, useAuth } from "../auth";
 import { AdminParticipantsPage } from "./AdminParticipantsPage";
@@ -100,10 +101,11 @@ function renderPage(taskId = TASK_ID) {
 }
 
 const rowOf = (name: string) => screen.getByText(name).closest("li")!;
+/** 行の操作ボタンの見える文字（読み上げ用に添えた「（◯◯ さんの『タスク名』）」は除く） */
 const buttonNames = (name: string) =>
   within(rowOf(name))
     .queryAllByRole("button")
-    .map((button) => button.textContent);
+    .map((button) => visibleText(button));
 
 test("状態ごとに出せる操作だけを出し、完了には付けたポイントを出す。自分の分は操作できない", async () => {
   renderPage();
@@ -128,6 +130,12 @@ test("状態ごとに出せる操作だけを出し、完了には付けたポ�
   );
   expect(buttonNames("桜 三郎")).toEqual(["承認を取り消す"]);
   expect(buttonNames("運営 太郎")).toEqual([]);
+  // 読み上げでは、誰の何への操作かを添える
+  expect(
+    within(rowOf("梅 次郎")).getByRole("button", {
+      name: "承認する（梅 次郎 さんの「紹介文を書く」）",
+    }),
+  ).toBeTruthy();
   expect(rowOf("運営 太郎").textContent).toContain("自分の分は操作できません");
 });
 
@@ -142,7 +150,11 @@ test("参加中の人は「参加から外す」で確認してから外し（AP
   renderPage();
   await screen.findByRole("heading", { name: "参加者: 紹介文を書く" });
 
-  await userEvent.click(within(rowOf("桃 花子")).getByRole("button", { name: "参加から外す" }));
+  await userEvent.click(
+    within(rowOf("桃 花子")).getByRole("button", {
+      name: "参加から外す（桃 花子 さんの「紹介文を書く」）",
+    }),
+  );
   const question = "桃 花子 さんの「紹介文を書く」を参加から外しますか？";
   const group = within(rowOf("桃 花子")).getByRole("group", { name: question });
   expect(document.activeElement).toBe(within(group).getByText(question));
@@ -153,10 +165,8 @@ test("参加中の人は「参加から外す」で確認してから外し（AP
   ).toBeTruthy();
   await userEvent.click(within(group).getByRole("button", { name: "参加から外す" }));
 
-  const notice = await screen.findByRole("status");
-  expect(notice.textContent).toBe(
-    "参加から外しました桃 花子 さんの「紹介文を書く」を参加から外しました。",
-  );
+  const result = await findResult("参加から外しました");
+  expect(describedText(result)).toBe("桃 花子 さんの「紹介文を書く」を参加から外しました。");
   expect(calls).toContain("POST /api/admin/progress/p1/reject");
 });
 
@@ -169,14 +179,19 @@ test("参加から外せなかったときも、同じ言葉で失敗を伝え�
   renderPage();
   await screen.findByRole("heading", { name: "参加者: 紹介文を書く" });
 
-  await userEvent.click(within(rowOf("桃 花子")).getByRole("button", { name: "参加から外す" }));
+  await userEvent.click(
+    within(rowOf("桃 花子")).getByRole("button", {
+      name: "参加から外す（桃 花子 さんの「紹介文を書く」）",
+    }),
+  );
   // 確定ボタンも「参加から外す」（確認のまとまりの中のもの）
   await userEvent.click(
     within(within(rowOf("桃 花子")).getByRole("group")).getByRole("button", {
       name: "参加から外す",
     }),
   );
-  expect((await screen.findByRole("alert")).textContent).toContain("参加から外せませんでした");
+  const result = await findResult("参加から外せませんでした");
+  expect(describedText(result)).toContain("状態が変わっています");
   expect(calls).toContain("POST /api/admin/progress/p1/reject");
 });
 
@@ -202,14 +217,23 @@ test("完了した人の承認を、付与の行の ID を指定して取り消�
   renderPage();
   await screen.findByRole("heading", { name: "参加者: 紹介文を書く" });
 
-  await userEvent.click(within(rowOf("桜 三郎")).getByRole("button", { name: "承認を取り消す" }));
+  await userEvent.click(
+    within(rowOf("桜 三郎")).getByRole("button", {
+      name: "承認を取り消す（桜 三郎 さんの「紹介文を書く」）",
+    }),
+  );
   await userEvent.click(
     within(rowOf("桜 三郎")).getByRole("button", { name: "取り消しを確定する" }),
   );
-  expect((await screen.findByRole("status")).textContent).toContain(
+  const result = await findResult("承認を取り消しました");
+  expect(describedText(result)).toBe(
     "桜 三郎 さんの「紹介文を書く」の承認を取り消し、承認待ちに戻しました。",
   );
-  expect(await within(rowOf("桜 三郎")).findByRole("button", { name: "承認する" })).toBeTruthy();
+  expect(
+    await within(rowOf("桜 三郎")).findByRole("button", {
+      name: "承認する（桜 三郎 さんの「紹介文を書く」）",
+    }),
+  ).toBeTruthy();
   expect(calls).toContain("POST /api/admin/point-entries/entry-p3/reverse");
   expect(calls.filter((c) => c.startsWith("GET"))).toHaveLength(2);
 });
@@ -224,13 +248,16 @@ test("取り消しで 409 が返ったら、理由を出して読み直す", asy
   renderPage();
   await screen.findByRole("heading", { name: "参加者: 紹介文を書く" });
 
-  await userEvent.click(within(rowOf("桜 三郎")).getByRole("button", { name: "承認を取り消す" }));
+  await userEvent.click(
+    within(rowOf("桜 三郎")).getByRole("button", {
+      name: "承認を取り消す（桜 三郎 さんの「紹介文を書く」）",
+    }),
+  );
   await userEvent.click(
     within(rowOf("桜 三郎")).getByRole("button", { name: "取り消しを確定する" }),
   );
-  expect((await screen.findByRole("alert")).textContent).toContain(
-    "この承認はすでに取り消されています",
-  );
+  const result = await findResult("承認を取り消せませんでした");
+  expect(describedText(result)).toContain("この承認はすでに取り消されています");
   expect(calls.filter((c) => c.startsWith("GET"))).toHaveLength(2);
 });
 
