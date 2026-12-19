@@ -174,7 +174,7 @@ URL は `https://discord.com/api/webhooks/（ID）/（トークン）` の形で
 
 - ログインしていない人がページを開くと、ログインページに移ります。ログインのあとは、開こうとしたページに戻ります（「ログイン後の戻り先」）。
 - メンバー画面のヘッダーには「タスク」「ランキング」「マイページ」へのリンクが出ます。運営画面では、代わりに「ホーム」「承認待ち」「タスク」「メンバー」へのリンクが出ます。
-- ログインしている人には、右上の並びの先頭にお知らせのベルが出ます（メンバー画面と運営画面の両方）。未読があれば件数（10 件以上は「9+」）を出し、押すとお知らせの一覧へ移ります。件数は、アプリを開いたとき・ページを移ったとき・タブが再び見える状態になったときに取り直します（既読の送信の途中は取り直さず、送信がすべて終わってから取り直します。送信の期限は 10 秒）。運営のお知らせの作成は、運営画面のホームの「お知らせ」から行います（運営のナビには出しません）。
+- ログインしている人には、右上の並びの先頭にお知らせのベルが出ます（メンバー画面と運営画面の両方）。未読があれば件数（10 件以上は「9+」）を出し、押すとお知らせの一覧へ移ります。件数は、アプリを開いたとき・ページを移ったとき・タブが再び見える状態になったとき・ホームのお祝いのカードが新しい出会いの付与を受け取ったときに取り直します（既読の送信の途中は取り直さず、送信がすべて終わってから取り直します。送信の期限は 10 秒）。運営のお知らせの作成は、運営画面のホームの「お知らせ」から行います（運営のナビには出しません）。
 - 運営の人には、右上に「運営画面へ」「メンバー画面へ」の切り替えが出ます。運営でない人が `/admin` を開くと、メンバー画面に戻されます。
 - ページを足すときは `apps/web/src/pages/` にファイルを作り、`apps/web/src/App.tsx` の一覧に足します。
 - 運営用のページは、`App.tsx` の `<Route path="/admin" ...>` の中に足します。たとえば `/admin/reports` なら、`<Route path="reports" element={<AdminReportsPage />} />` を `index` の行の下に書きます。外に書くと、運営でない人にも表示されてしまいます。
@@ -208,7 +208,7 @@ URL は `https://discord.com/api/webhooks/（ID）/（トークン）` の形で
 - GitHub のアカウントがあれば誰でもログインしてメンバーになれます。関係のない人は、運営が無効にして外します（「メンバーの無効化」）。
 - GitHub の表示名は、ログインのたびに整えてから保存します（`packages/shared` の `sanitizeProfileName`）。制御文字と、文字の向きを変える制御文字を取り除き、空や見えない文字だけになったら `NULL` にします（画面ではユーザー名を出します）。
 - 本文（JSON）を受け取る API には、`validator("json")` より前に `jsonBodyLimit`（`apps/api/src/body-limit.ts`）を付けます。64KB を超える本文は 413（`{ ok: false, error: "payload_too_large" }`）で断ります（Content-Length で分かるときは、本文を読まずに断ります）。
-- 書き込みの API と、ログインの開始・戻りには、レート制限がかかっています（「レート制限」）。
+- 書き込みの API と、ログインの開始・戻りと、名札デバイスの API には、レート制限がかかっています（「レート制限」）。
 - セキュリティヘッダー（Content-Security-Policy など）は、画面と静的ファイルには `apps/web/public/_headers`、`/api` には `apps/api/src/index.ts` の `secureHeaders` で付けます。外から読み込むもの（フォント・画像など）を増やしたら、`_headers` の Content-Security-Policy にも足してください。`_headers` は Cloudflare の静的アセットが読むファイルで、`pnpm dev` では効きません（`pnpm build` のあとの `vite preview` では効きます）。
 
 ### レート制限
@@ -219,17 +219,20 @@ Workers の Rate Limiting バインディングで、短いあいだに同じ人
 | ------------------------------------------------------------------------- | -------------------------------------------- | ---------------------- | ------------------------------------------ |
 | 書き込み（`/api/*` の POST・PATCH・PUT・DELETE。ログアウトの 2 つを除く） | ログイン中の人ごと                           | 60 秒に 30 回          | 429 `{ ok: false, error: "rate_limited" }` |
 | ログインの開始（`/api/auth/login`）と戻り（`/api/auth/callback`）         | IP（`CF-Connecting-IP`）ごとに、2 つを別々に | それぞれ 60 秒に 30 回 | `/login?login_error=rate_limited` へ戻す   |
+| 名札デバイスの API（`/api/device/*`）の、鍵を確かめる前                   | IP（`CF-Connecting-IP`）ごと                 | 60 秒に 120 回         | 429 `{ ok: false, error: "rate_limited" }` |
+| 名札デバイスの API の、鍵を確かめたあと                                   | デバイスごと                                 | 60 秒に 30 回          | 429 `{ ok: false, error: "rate_limited" }` |
 
 - そのほかの GET は数えません。
 - ログアウト（`POST /api/auth/logout`）と全端末ログアウト（`POST /api/auth/logout-all`）は数えず、上限に達していてもできます。セッションを盗まれたとき、盗んだ側が枠を埋めて、持ち主が全端末ログアウトで締め出せなくなるのを防ぐためです。
 - ログインの開始と戻りは別々に数えます（ログイン 1 回で両方を 1 回ずつ使います）。戻りを止めたときは、ログインの途中の Cookie（`oauth_tx`・`oauth_next`）を消してからログインページへ戻します。
 - 書き込みは、`loadUser` と `requireAdmin` のあとで数えます。未ログインの書き込みは数えず、今までどおり 401 を返します（運営の API に運営でない人が書き込んだときの 403 も同じ）。運営もメンバーと同じ上限です。
+- 名札デバイスの API は 2 段で数えます。1 段目（`DEVICE_IP_RATE_LIMITER`、キーは `device:ip:<IP>`）は `loadUser` と鍵の確認より前に置き、超えた要求では DB を読みません。鍵を間違えた要求（401）もここで数えるので、同じ IP から鍵を当てずっぽうに試し続けることはできません。2 段目（`DEVICE_RATE_LIMITER`、キーは `device:<デバイスの ID>`）は鍵を確かめたあとに数えます。鍵が合わない要求と無効のデバイス（403）は 2 段目まで来ないので、1 段目だけを使います。同じ Wi-Fi の名札は外から見ると同じ IP になることが多いので、1 段目の上限は 2 段目より大きくしてあります（それでも、同じ Wi-Fi の 5 台以上がそれぞれ上限近くまで送ると、1 段目で止まることがあります）。名札は 429 を受けたら、その出会いを列に残して 30 秒後に送り直します（`firmware/README.md`）。
 - 429 には `Retry-After: 60` を付けます。画面は、どの操作でも「操作が多すぎます。少し待ってからもう一度お試しください。」と出します（`apps/web/src/api.ts` の `RATE_LIMITED_MESSAGE`）。
-- `CF-Connecting-IP` は、本番では Cloudflare が必ず付け直すので、利用者は書き換えも削除もできません。手元の `pnpm dev` では、Miniflare が接続元の IP が分かるときに付けます。無い要求は、素通しにせず 1 つの枠（`login:ip:unknown`・`callback:ip:unknown`）でまとめて数えます。
+- `CF-Connecting-IP` は、本番では Cloudflare が必ず付け直すので、利用者は書き換えも削除もできません。手元の `pnpm dev` では、Miniflare が接続元の IP が分かるときに付けます。無い要求は、素通しにせず 1 つの枠（`login:ip:unknown`・`callback:ip:unknown`・`device:ip:unknown`）でまとめて数えます。
 - 数え方は Cloudflare の拠点ごとのおおよその値です。上限を少し超えて通ることがあり、厳密な上限ではありません（連打や、参加と辞退の往復を抑えるためのものです）。
 - バインディングが無い環境（API のテストなど）では制限しません。判定が例外を投げたときもログに残して通します（レート制限の障害で全員の操作が止まらないように）。
 - 手元の `pnpm dev` では、Cloudflare には問い合わせず、手元（Miniflare）で数えます。本番の回数とは共有しません。上限は本番と同じなので、手元で 1 分に 30 回より多く書き込むと 429 になります。手元の枠は、時計の分の境目（:00 秒）で切り替わります（境目をまたぐと、続けて 30 回より多く通ることがあります）。
-- バインディングの名前（`WRITE_RATE_LIMITER`・`AUTH_RATE_LIMITER`）を変えるときは、`wrangler.jsonc` と `apps/api/src/rate-limit.ts` の両方を変えます。ずれると本番で黙って素通しになるので、`apps/api/test/rate-limit.test.ts` が設定ファイルを読んで比べています。
+- バインディングの名前（`WRITE_RATE_LIMITER`・`AUTH_RATE_LIMITER`・`DEVICE_IP_RATE_LIMITER`・`DEVICE_RATE_LIMITER`）を変えるときは、`wrangler.jsonc` と `apps/api/src/rate-limit.ts` の両方を変えます。ずれると本番で黙って素通しになるので、`apps/api/test/rate-limit.test.ts` が設定ファイルを読んで比べています。
 - `namespace_id` は、Cloudflare のアカウントの中で、ほかの Worker の値と重ならない整数にします（同じ値のバインディングどうしは回数を共有します）。本番のアカウントで重なるときは `wrangler.jsonc` の値を変えます。
 - 参加と辞退を繰り返すと `progress` の外れた（`released`）行が増えていきます。レート制限は増える速さを抑えるだけで、行の掃除はしていません。
 
@@ -312,7 +315,8 @@ Workers の Rate Limiting バインディングで、短いあいだに同じ人
 | `POST /api/notifications/:id/read`    | 1 件を既読にする（種類は問わない）。すでに既読でも 200                                |
 | `POST /api/notifications/read-all`    | すべて既読にする。本文は受け取らない                                                  |
 
-- 通知は 6 種類です。全員向けは、運営が書いたお知らせ（`announcement`）と新しいタスクの公開（`task_published`。募集中で作ったときだけ）。自分あては、承認（`approved`）・非承認（`rejected`）・参加から外された（`removed`）・承認の取り消し（`reversed`）です。本人による辞退とメンバーの無効化では作りません。
+- 通知は 7 種類です。全員向けは、運営が書いたお知らせ（`announcement`）と新しいタスクの公開（`task_published`。募集中で作ったときだけ）。自分あては、承認（`approved`）・非承認（`rejected`）・参加から外された（`removed`）・承認の取り消し（`reversed`）・出会いのポイントが付いた（`encounter_granted`）です。本人による辞退とメンバーの無効化では作りません。
+- `encounter_granted` は、運営が出会いの「ポイントを付ける」を押したとき、付与した出会い 1 件につき 2 人それぞれへ 1 件ずつ、付与と同じ `batch()` の中で作ります（押し直しても二重にはなりません）。`title` は付与した時点の相手の表示名の写し（50 文字を超える名前は 49 文字と「…」に切ります）、`points` は付与した点数、`taskId` は `null` です。画面では「◯◯ さんと会いました（+10pt）」と出し、押すとマイページ（`/me`）へ移ります。無効化されたメンバーにも作ります。出会いを取り消しても通知は作らず、出した付与の通知も消しません。
 - 一覧の 1 件は `{ id, kind, title, points, taskId, createdAt, read }` です。書いた運営・宛先・本文は返しません。
 - 詳細は `announcement` だけを返します。自動の通知の ID、ほかの人あての ID、ない ID は、どれも同じ 404 `not_found` です。既読（`POST …/read`）も、ほかの人あてとない ID は 404 です。
 - 並び・続きのカーソル・既読の境界には、通知に DB が振る通し番号（`seq`）を使います。日時は表示にだけ使います。`nextCursor` は中身を解釈せず、そのまま `cursor` に渡します。形が違えば 400 `invalid_cursor` です。
@@ -488,7 +492,7 @@ const list = await send("GET", "/api/tasks", member.cookie);
 - 進捗の行は、メンバーの API（`/api/tasks/:taskId/participation` など）で作るほか、`helpers.ts` の `insertProgress` で DB に直接入れることもできます（完了など、メンバーの API だけでは作れない状態から始めるとき）。台帳の行は、承認・取り消しの API で作るほか、`insertGrant`（付与）、`insertReversal`（取り消し）で直接入れることもできます。`insertGrant` と `insertReversal` は、最後の引数で `createdAt`（日時）を指定できます。一覧の上限（200 件）を試すときのように多くの行が要るときは、`insertMany` でまとめて入れます（D1 のバインド変数の上限に収まるよう分けて、1 回の batch で流します）。
 - 日時で結果が変わる API（ランキングなど）は、`points-helpers.ts` の `freezeTime` で「いま」を固定して試します。`login()` より先に呼びます（セッションの期限が「いま」から決まるため）。
 - テスト用の bindings には Discord の Webhook の URL を入れていないので、承認のテストから通知は送られません。通知を試すときは、`apps/api/test/discord-approval-notify.test.ts` のように、リクエストごとに URL を足した env を渡し、`globalThis.fetch` を `vi.spyOn` で差し替えます。本物の Discord には送らないでください。
-- テスト用の bindings にはレート制限のバインディングも入れていないので、ふだんのテストでは制限されません。制限を試すときは、`apps/api/test/rate-limit.test.ts` のように、呼ばれたキーを記録する偽のバインディング（`WRITE_RATE_LIMITER`・`AUTH_RATE_LIMITER`）を env に足して渡します。
+- テスト用の bindings にはレート制限のバインディングも入れていないので、ふだんのテストでは制限されません。制限を試すときは、`apps/api/test/rate-limit.test.ts` のように、呼ばれたキーを記録する偽のバインディング（`WRITE_RATE_LIMITER`・`AUTH_RATE_LIMITER`・`DEVICE_IP_RATE_LIMITER`・`DEVICE_RATE_LIMITER`）を env に足して渡します。
 - テストの設定は `apps/api/vitest.config.ts` にあります。`apps/web/wrangler.jsonc` の `compatibility_date` などを変えたときは、こちらも合わせます。
 
 ### 画面のテストの書き方
