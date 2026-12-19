@@ -113,13 +113,13 @@ test("スキップリンクを押すと本文（main）へフォーカスが移�
   expect(document.activeElement).toBe(within(main).getByRole("link", { name: "今週" }));
 });
 
-test("ログアウトに失敗したら決まった文だけを出し（内部のエラーは出さない）、別のページへ移ると消す", async () => {
+test("ログアウトに失敗したら決まった文だけを出し（内部のエラーは出さない）、別のページへ移ると消す。戻っても出し直さない", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   mockApi({
     ...rankingRoutes,
     "POST /api/auth/logout": () => new Response(null, { status: 500 }),
   });
-  const { navigate } = renderApp("/ranking");
+  const { navigate, back } = renderApp("/ranking");
   await screen.findByRole("heading", { level: 1, name: "ランキング" });
 
   await userEvent.click(screen.getByRole("button", { name: "ログアウト" }));
@@ -130,5 +130,10 @@ test("ログアウトに失敗したら決まった文だけを出し（内部�
 
   await act(() => navigate("/no-such-page"));
   await screen.findByRole("heading", { level: 1, name: "ページが見つかりません" });
+  expect(screen.queryByText("ログアウトできませんでした")).toBeNull();
+
+  // 「戻る」で失敗したときの場所に戻っても、古いエラーは出し直さない
+  await act(() => back());
+  await screen.findByRole("heading", { level: 1, name: "ランキング" });
   expect(screen.queryByText("ログアウトできませんでした")).toBeNull();
 });

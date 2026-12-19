@@ -11,14 +11,30 @@ import { Notice } from "./Notice";
 // 全ページ共通の枠。上にヘッダー（ロゴ、ページへのリンク、ログイン中の人、画面の切り替え、ログアウト）を置く。
 // いちばん先頭には、キーボードの利用者がヘッダーを飛ばして本文へ移れるリンク（スキップリンク）を置く。
 
-/** 主なページへのリンク 1 つ（メンバー画面・運営画面のナビ）。いまのページはピンクで塗り、aria-current でも伝える */
-function NavLink({ to, current, children }: { to: string; current: boolean; children: string }) {
+/**
+ * 主なページへのリンク 1 つ（メンバー画面・運営画面のナビ）。いまのページはピンクで塗り、aria-current でも伝える。
+ * 運営のナビは 4 項目あるので、narrow で左右の余白を詰める（幅 320px で横にはみ出さないようにする）
+ */
+function NavLink({
+  to,
+  current,
+  narrow = false,
+  children,
+}: {
+  to: string;
+  current: boolean;
+  /** 項目の多いナビ用。狭い画面で左右の余白を詰める */
+  narrow?: boolean;
+  children: string;
+}) {
   return (
     <li className="flex-1 lg:flex-none">
       <Link
         to={to}
         aria-current={current ? "page" : undefined}
-        className={`flex min-h-11 items-center justify-center rounded-full px-3 text-sm whitespace-nowrap min-[400px]:px-5 ${focusRing} ${
+        className={`flex min-h-11 items-center justify-center rounded-full text-sm whitespace-nowrap ${
+          narrow ? "px-1.5 min-[440px]:px-5" : "px-3 min-[400px]:px-5"
+        } ${focusRing} ${
           current
             ? "bg-pink-300 font-bold text-pink-900"
             : "font-medium text-ink-muted hover:bg-sand-50 hover:text-ink"
@@ -36,10 +52,11 @@ export function Layout() {
   const location = useLocation();
   const main = useRef<HTMLElement>(null);
   /**
-   * ログアウトに失敗したときの場所（location.key）。別のページへ移ったら、エラーは出さない。
-   * 場所ごとに変わる key と比べて出し分け、移ったときに消すための effect を書かずに済ませる
+   * ログアウトに失敗したときの場所（location.key）。別のページへ移ったら、エラーは消す。
+   * 比べるだけで出し分けると、「戻る」で同じ key の場所に戻ったときに古いエラーがまた出るので、場所が変わった描画のうちに消しておく
    */
   const [logoutFailedAt, setLogoutFailedAt] = useState<string | null>(null);
+  if (logoutFailedAt !== null && logoutFailedAt !== location.key) setLogoutFailedAt(null);
   const logoutFailed = logoutFailedAt === location.key;
   // ページの出し分け（App.tsx）と同じ決まりで判定する
   const inAdmin = useMatch("/admin/*") !== null;
@@ -111,16 +128,16 @@ export function Layout() {
               <ul className="flex gap-1 rounded-full bg-white p-1 shadow-soft">
                 {inAdmin ? (
                   <>
-                    <NavLink to="/admin" current={onAdminHome}>
+                    <NavLink to="/admin" current={onAdminHome} narrow>
                       ホーム
                     </NavLink>
-                    <NavLink to="/admin/submissions" current={onAdminSubmissions}>
+                    <NavLink to="/admin/submissions" current={onAdminSubmissions} narrow>
                       承認待ち
                     </NavLink>
-                    <NavLink to="/admin/tasks" current={onAdminTasks}>
+                    <NavLink to="/admin/tasks" current={onAdminTasks} narrow>
                       タスク
                     </NavLink>
-                    <NavLink to="/admin/members" current={onAdminMembers}>
+                    <NavLink to="/admin/members" current={onAdminMembers} narrow>
                       メンバー
                     </NavLink>
                   </>
