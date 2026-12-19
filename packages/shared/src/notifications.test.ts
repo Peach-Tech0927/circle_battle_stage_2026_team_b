@@ -3,6 +3,7 @@ import {
   announcementInputSchema,
   notificationCursorSchema,
   notificationItemSchema,
+  notificationPageQuerySchema,
   unreadCountResponseSchema,
 } from "./index";
 
@@ -112,5 +113,13 @@ describe("応答のスキーマ", () => {
     expect(unreadCountResponseSchema.safeParse({ count: 100 }).success).toBe(true);
     expect(unreadCountResponseSchema.safeParse({ count: 101 }).success).toBe(false);
     expect(unreadCountResponseSchema.safeParse({ count: -1 }).success).toBe(false);
+  });
+});
+
+describe("notificationPageQuerySchema", () => {
+  test("cursor だけ・空は通り、知らないキーは断る", () => {
+    expect(notificationPageQuerySchema.safeParse({}).success).toBe(true);
+    expect(notificationPageQuerySchema.safeParse({ cursor: "12" }).success).toBe(true);
+    expect(notificationPageQuerySchema.safeParse({ cursro: "12" }).success).toBe(false);
   });
 });

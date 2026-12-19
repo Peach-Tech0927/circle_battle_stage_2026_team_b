@@ -812,8 +812,11 @@ export const notificationCursorSchema = z
   // 16 桁は 2^53 を超えうるので、安全に扱える整数かも確かめる
   .refine((value) => Number.isSafeInteger(Number(value)), "カーソルが正しくありません");
 
-/** GET /api/notifications のクエリ。cursor を省くと最初のページ */
-export const notificationPageQuerySchema = z.object({
+/**
+ * GET /api/notifications のクエリ。cursor を省くと最初のページ。
+ * 知らないキー（打ち間違えた ?cursro= など）を黙って捨てて最初のページを返さないよう、strictObject で断る
+ */
+export const notificationPageQuerySchema = z.strictObject({
   cursor: notificationCursorSchema.optional(),
 });
 

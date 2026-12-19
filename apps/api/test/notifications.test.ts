@@ -183,6 +183,13 @@ describe("GET /api/notifications（一覧）", () => {
     },
   );
 
+  test("知らないクエリのキー（?cursro=）は 400 invalid_cursor", async () => {
+    const { cookie } = await loginAsMember();
+    const res = await send("GET", "/api/notifications?cursro=123", cookie);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ ok: false, error: "invalid_cursor" });
+  });
+
   test("read は、境界以前か既読の行があれば true。未読の数は件数の API と一致する", async () => {
     const before = await insertNotification({ title: "入る前" });
     const member = await freshMember();

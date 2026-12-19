@@ -193,6 +193,21 @@ describe("非承認・参加から外す", () => {
     expect(await count()).toEqual(before);
   });
 
+  test("同時に送っても 1 件", async () => {
+    const { admin, task, progressRow } = await setUp();
+    const other = await loginAsAdmin();
+    const statuses = (
+      await Promise.all([
+        post(`/api/admin/progress/${progressRow.id}/reject`, admin.cookie),
+        post(`/api/admin/progress/${progressRow.id}/reject`, other.cookie),
+      ])
+    )
+      .map((res) => res.status)
+      .sort();
+    expect(statuses).toEqual([200, 409]);
+    expect(await notificationsOfTask(task.id)).toHaveLength(1);
+  });
+
   test("完了（409）・自分の分（403）では作らない", async () => {
     const completed = await setUp("completed");
     expect(
@@ -245,6 +260,23 @@ describe("承認の取り消し", () => {
         (await post(`/api/admin/point-entries/${entryId}/reverse`, admin.cookie)).status,
       );
     }
+    expect(statuses).toEqual([200, 409]);
+    expect(
+      (await notificationsOfTask(task.id)).filter((row) => row.kind === "reversed"),
+    ).toHaveLength(1);
+  });
+
+  test("同時に送っても 1 件", async () => {
+    const { admin, task, entryId } = await approved();
+    const other = await loginAsAdmin();
+    const statuses = (
+      await Promise.all([
+        post(`/api/admin/point-entries/${entryId}/reverse`, admin.cookie),
+        post(`/api/admin/point-entries/${entryId}/reverse`, other.cookie),
+      ])
+    )
+      .map((res) => res.status)
+      .sort();
     expect(statuses).toEqual([200, 409]);
     expect(
       (await notificationsOfTask(task.id)).filter((row) => row.kind === "reversed"),
