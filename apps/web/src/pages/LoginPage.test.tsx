@@ -25,6 +25,7 @@ describe("ログインのエラーの表示", () => {
       "not_configured",
       "ログインの準備ができていません。時間をおいて再度お試しください。続く場合は運営に連絡してください。",
     ],
+    ["rate_limited", "操作が多すぎます。少し待ってからもう一度お試しください。"],
   ])("%s には決まった文を出す", async (code, message) => {
     mockApi({ "GET /api/auth/me": loggedOut });
     renderApp(`/login?login_error=${code}`);

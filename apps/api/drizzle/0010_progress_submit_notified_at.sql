@@ -1,0 +1,1 @@
+ALTER TABLE `progress` ADD `submit_notified_at` text;

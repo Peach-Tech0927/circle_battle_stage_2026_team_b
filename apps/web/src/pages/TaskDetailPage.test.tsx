@@ -439,6 +439,18 @@ describe("操作", () => {
     expect(within(result).getByRole("button", { name: "ログインし直す" })).toBeTruthy();
   });
 
+  test("操作が 429（操作が多すぎる）なら、少し待つよう案内し、詳細は読み直さない", async () => {
+    const fetchMock = await openWith(joined, {
+      [`POST /api/tasks/${T1}/participation/submission`]: [fail("rate_limited", 429)],
+    });
+    await userEvent.click(screen.getByRole("button", { name: "判定をお願いする" }));
+    const result = await findResult("判定をお願いできませんでした");
+    expect(describedText(result)).toBe("操作が多すぎます。少し待ってからもう一度お試しください。");
+    expect(
+      fetchMock.mock.calls.filter(([input]) => String(input).endsWith(`/api/tasks/${T1}`)),
+    ).toHaveLength(1);
+  });
+
   test("通信に失敗したら、決まった文でエラーを出す", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     await openWith(joined, {

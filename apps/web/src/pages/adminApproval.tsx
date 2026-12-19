@@ -1,6 +1,6 @@
 import { RELEASED_NOTE_MAX, adminApproveResponseSchema, adminRejectBodySchema } from "@app/shared";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { client, failureOf, type LoadFailure } from "../api";
+import { client, failureOf, type LoadFailure, RATE_LIMITED_MESSAGE } from "../api";
 import type { ActionResultValue } from "../components/ActionResult";
 import { Button } from "../components/Button";
 import { ConfirmAction } from "../components/ConfirmAction";
@@ -131,6 +131,7 @@ function failureMessage(status: number, error: string | undefined): string {
       // 非承認の理由は送る前に同じスキーマで確かめているので、ふつうは出ない
       return "メンバーに伝える理由を受け付けられませんでした。理由を見直して、もう一度お試しください。";
   }
+  if (status === 429) return RATE_LIMITED_MESSAGE;
   if (status === 404) return "対象が見つかりませんでした。最新の一覧を読み込み直しました。";
   if (status === 403) return "この操作は運営のみ利用できます。";
   return "処理に失敗しました。もう一度お試しください。";

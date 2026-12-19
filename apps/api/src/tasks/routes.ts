@@ -1,4 +1,4 @@
-import { memberTaskDetailSchema, memberTaskListSchema } from "@app/shared";
+import { memberTaskDetailSchema, memberTaskListSchema, type MyProgress } from "@app/shared";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import type { Context } from "hono";
@@ -11,6 +11,7 @@ import { displayName, notifyAdminReviewRequested, runAfterResponse } from "../di
 import { adminReleaseSince, selectAdminRelease } from "./admin-release";
 import { memberTasksQuery, selectMemberTasks, toMemberTasks } from "./member-tasks";
 import { join, type ParticipationError, transition } from "./participation";
+import { claimReviewNotification } from "./review-notify";
 
 /**
  * 操作に失敗したときの応答。タスクがなければ 404、状態が合わなければ 409。
@@ -32,10 +33,11 @@ function userIdOf(c: Context<AppEnv>): string {
 
 /**
  * 判定依頼が通ったことを、運営向けの Discord チャンネルに送る（#28 の 7 節）。
- * 状態が実際に変わったときだけ呼ぶ。タスク名の読み取りも含めて応答を返したあとに行うので、
- * 読み取りや送信に失敗しても、判定依頼は成功のまま（失敗は runAfterResponse がログに残す）
+ * 状態が実際に変わったときだけ呼ぶ。同じ人・同じタスクでは 10 分に 1 回まで（送る権利を取れたときだけ送る。review-notify.ts）。
+ * 権利の取得とタスク名の読み取りも含めて応答を返したあとに行うので、
+ * どれに失敗しても、判定依頼は成功のまま（失敗は runAfterResponse がログに残す）
  */
-function notifyReviewRequested(c: Context<AppEnv>, taskId: string) {
+function notifyReviewRequested(c: Context<AppEnv>, progress: MyProgress, now: Date) {
   const user = c.var.user;
   // 送り先がなければ、タスク名も読まない
   if (!user || !c.env.DISCORD_ADMIN_WEBHOOK_URL) return;
@@ -43,10 +45,16 @@ function notifyReviewRequested(c: Context<AppEnv>, taskId: string) {
   runAfterResponse(
     c,
     (async () => {
+      const claimed = await claimReviewNotification(
+        c.env.DB,
+        { progressId: progress.id, taskId: progress.taskId, userId: user.id },
+        now,
+      );
+      if (!claimed) return;
       const [task] = await drizzle(c.env.DB)
         .select({ title: tasks.title })
         .from(tasks)
-        .where(eq(tasks.id, taskId))
+        .where(eq(tasks.id, progress.taskId))
         .limit(1);
       if (!task) return;
       await notifyAdminReviewRequested(c.env.DISCORD_ADMIN_WEBHOOK_URL, {
@@ -119,16 +127,17 @@ export const taskRoutes = new Hono<AppEnv>()
 
   // 判定をお願いする。根拠は Discord で出すので、本文は受け取らない
   .post("/:taskId/participation/submission", async (c) => {
+    const now = new Date();
     const result = await transition(
       c.env.DB,
       c.req.param("taskId"),
       userIdOf(c),
       ["in_progress"],
       { status: "submitted", releasedReason: null },
-      new Date().toISOString(),
+      now.toISOString(),
     );
     if (!("ok" in result)) return participationError(c, result);
-    notifyReviewRequested(c, result.progress.taskId);
+    notifyReviewRequested(c, result.progress, now);
     return c.json(result.progress, 200);
   })
 

@@ -257,6 +257,24 @@ describe("すべての端末からログアウト", () => {
     expect(location()).toBe("/me");
   });
 
+  test("429（操作が多すぎる）なら、少し待つよう案内し、ログインしたままにする", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mockApi({
+      "GET /api/me/summary": () => Response.json(summary()),
+      "POST /api/auth/logout-all": () =>
+        Response.json({ ok: false, error: "rate_limited" }, { status: 429 }),
+    });
+    const { location } = renderApp("/me");
+
+    await userEvent.click(await screen.findByRole("button", { name: openerName }));
+    await userEvent.click(screen.getByRole("button", { name: confirmName }));
+    expect(await screen.findByText("ログアウトできませんでした")).toBeTruthy();
+    expect(
+      screen.getByText("操作が多すぎます。少し待ってからもう一度お試しください。"),
+    ).toBeTruthy();
+    expect(location()).toBe("/me");
+  });
+
   test("401 なら、ログインし直す案内を出す", async () => {
     mockApi({
       "GET /api/me/summary": () => Response.json(summary()),

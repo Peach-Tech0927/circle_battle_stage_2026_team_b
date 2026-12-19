@@ -10,7 +10,7 @@ import {
 } from "@app/shared";
 import { type FormEvent, type MouseEvent, type ReactNode, useId, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
-import { client } from "../api";
+import { client, RATE_LIMITED_MESSAGE } from "../api";
 import { Button, focusRing } from "../components/Button";
 import { borderFor, inputClass } from "../components/formStyles";
 import { ConfirmAction } from "../components/ConfirmAction";
@@ -435,6 +435,11 @@ export function AdminTaskNewPage() {
       }
       if (status === 403) {
         setSubmit({ status: "error", message: "この操作は運営のみ利用できます" });
+        return;
+      }
+      // 操作が多すぎた（レート制限）。入力はそのまま残し、少し待ってから送り直してもらう
+      if (status === 429) {
+        setSubmit({ status: "error", message: RATE_LIMITED_MESSAGE });
         return;
       }
       throw new Error(`API が ${status} を返しました`);

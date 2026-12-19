@@ -185,6 +185,20 @@ test("無効化で 401 なら、ログインし直す案内を出す", async () 
   expect(within(result).getByRole("button", { name: "ログインし直す" })).toBeTruthy();
 });
 
+test("無効化で 429（操作が多すぎる）なら、少し待つよう案内する", async () => {
+  mockApi({
+    ...serve({ current: [self, member("u1", { name: "桃 太郎" })] }),
+    "POST /api/admin/members/u1/disable": () =>
+      Response.json({ ok: false, error: "rate_limited" }, { status: 429 }),
+  });
+  renderApp("/admin/members");
+
+  await userEvent.click(await screen.findByRole("button", { name: "無効にする（桃 太郎 さん）" }));
+  await userEvent.click(screen.getByRole("button", { name: "無効化を確定する" }));
+  const result = await findResult("無効にできませんでした");
+  expect(describedText(result)).toBe("操作が多すぎます。少し待ってからもう一度お試しください。");
+});
+
 test("一覧の読み込みで 401 なら、ログインし直す案内を出す", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   mockApi({

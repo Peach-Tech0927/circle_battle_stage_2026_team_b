@@ -1,6 +1,7 @@
 import { APP_NAME } from "@app/shared";
 import { useEffect, useRef, useState } from "react";
 import { Link, Outlet, useLocation, useMatch, useNavigate } from "react-router";
+import { RATE_LIMITED_MESSAGE, RateLimitedError } from "../api";
 import { useAuth } from "../auth";
 import { displayName } from "../format";
 import { Avatar } from "./Avatar";
@@ -58,6 +59,8 @@ export function Layout() {
    */
   const [logoutFailedAt, setLogoutFailedAt] = useState<string | null>(null);
   if (logoutFailedAt !== null && logoutFailedAt !== location.key) setLogoutFailedAt(null);
+  /** 失敗が 429（操作が多すぎる）だったか。そのときは少し待つよう案内する */
+  const [logoutRateLimited, setLogoutRateLimited] = useState(false);
   // 応答を待つあいだに別のページへ移っていても、失敗が返った時点の場所に出せるよう、いまの場所を控えておく
   const currentKey = useRef(location.key);
   useEffect(() => {
@@ -88,6 +91,7 @@ export function Layout() {
     } catch (e) {
       // 利用者には決まった文だけを見せ、詳しい原因は開発者ツールに残す
       console.error("ログアウトに失敗しました", e);
+      setLogoutRateLimited(e instanceof RateLimitedError);
       setLogoutFailedAt(currentKey.current);
     }
   }
@@ -216,7 +220,9 @@ export function Layout() {
       >
         {logoutFailed && (
           <Notice kind="error" title="ログアウトできませんでした">
-            まだログインしたままです。もう一度お試しください。
+            {logoutRateLimited
+              ? `まだログインしたままです。${RATE_LIMITED_MESSAGE}`
+              : "まだログインしたままです。もう一度お試しください。"}
           </Notice>
         )}
         <Outlet />

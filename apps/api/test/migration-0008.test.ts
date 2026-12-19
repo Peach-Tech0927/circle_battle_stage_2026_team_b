@@ -46,7 +46,8 @@ beforeAll(async () => {
   progressBefore = await all("SELECT * FROM progress ORDER BY id");
   entriesBefore = await all("SELECT * FROM point_entries ORDER BY id");
 
-  await applyD1Migrations(db, env.TEST_MIGRATIONS);
+  // 0008 までだけを渡す（0009 以降の列の追加などに、このファイルの比べ方が左右されないように）
+  await applyD1Migrations(db, env.TEST_MIGRATIONS.slice(0, index + 1));
 });
 
 describe("行が入った DB に 0008 を流す", () => {

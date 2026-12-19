@@ -148,9 +148,15 @@ export const progress = sqliteTable(
     /**
      * 運営が非承認・「参加から外す」で書いた、外された本人に伝える理由（#65）。整え方と上限は @app/shared の adminRejectBodySchema。
      * 運営に外された行（released・admin）だけが持てる。書かなかったとき・無効化で外れたとき・本人の辞退では null。あとから変えない。
-     * ADD COLUMN で足したので、DB の列の並びでは最後になる（ここもそれに合わせている）
+     * ADD COLUMN で足したので、DB の列の並びでは created_at・updated_at のあとになる（ここもそれに合わせている）
      */
     releasedNote: text("released_note"),
+    /**
+     * 判定の依頼の運営向け Discord 通知を送る権利を取った日時（ISO 8601, UTC、ミリ秒付き）。まだなら null。
+     * 同じ人・同じタスクの通知を間引くのに使う（src/tasks/review-notify.ts）。送信に失敗しても戻さない
+     * これも ADD COLUMN で足した（0010）ので、released_note のあとに置く
+     */
+    submitNotifiedAt: text("submit_notified_at"),
   },
   (table) => [
     uniqueIndex("progress_active_task_user_unique")
