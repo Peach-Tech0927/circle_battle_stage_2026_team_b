@@ -732,6 +732,8 @@ export const adminRecentGrantSchema = adminGrantSchema.extend({
   taskId: z.string(),
   /** 付与した時点のタスク名 */
   taskTitle: z.string(),
+  /** タスクの提出のしかた（#75）。クイズは取り消すと参加中に戻るので、確認の文を変えるのに使う */
+  submissionMethod: submissionMethodSchema,
   user: publicUserSchema,
 });
 

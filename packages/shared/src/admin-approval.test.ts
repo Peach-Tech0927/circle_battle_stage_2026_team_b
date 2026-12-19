@@ -123,6 +123,7 @@ describe("adminRecentGrantsResponseSchema", () => {
       progressId: "p1",
       taskId: "t1",
       taskTitle: "部室の掃除",
+      submissionMethod: "discord",
       user,
     };
     expect(adminRecentGrantsResponseSchema.safeParse({ items: [item] }).success).toBe(true);

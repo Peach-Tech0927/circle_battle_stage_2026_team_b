@@ -189,6 +189,7 @@ export function QuizQuestionsField({
       {questions.map((question, q) => {
         const choicesError = errors[`${q}.choices`] ?? errors[`${q}.answerIndex`];
         const choicesErrorId = `${id}-${q}-choices-error`;
+        const choicesHintId = `${id}-${q}-choices-hint`;
         return (
           <fieldset key={question.key} className="flex flex-col gap-3 rounded-2xl bg-sand-50 p-4">
             {/* legend は fieldset の最初の子に置く決まりなので、削除のボタンは次の行に置く */}
@@ -232,17 +233,16 @@ export function QuizQuestionsField({
               />
             </Field>
 
-            {/* 選択肢の数と正解のエラーは、選択肢のまとまり全体に結び付ける */}
+            {/* 選択肢の数と正解のエラーは、選択肢のまとまり全体に結び付ける。
+                補足は legend に入れるとまとまりの名前が長くなるので、説明として結び付ける */}
             <fieldset
               className="flex flex-col gap-2"
-              aria-describedby={choicesError ? choicesErrorId : undefined}
+              aria-describedby={choicesError ? `${choicesHintId} ${choicesErrorId}` : choicesHintId}
             >
-              <legend className="font-bold text-ink">
-                選択肢と正解
-                <span className="ml-2 text-sm font-normal text-ink-muted">
-                  {QUIZ_CHOICE_MAX}文字以内。正解の選択肢の「正解」を選びます
-                </span>
-              </legend>
+              <legend className="font-bold text-ink">選択肢と正解</legend>
+              <p id={choicesHintId} className="text-sm text-ink-muted">
+                {QUIZ_CHOICE_MAX}文字以内。正解の選択肢の「正解」を選びます
+              </p>
               {question.choices.map((choice, c) => {
                 const error = errors[`${q}.choices.${c}`];
                 return (

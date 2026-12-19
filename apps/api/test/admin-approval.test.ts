@@ -666,6 +666,7 @@ describe("GET /api/admin/recent-grants（最近の承認）", () => {
       progressId: second.progressRow.id,
       taskId: second.task.id,
       taskTitle: second.task.title,
+      submissionMethod: "discord",
       user: {
         id: second.member.user.id,
         githubUsername: second.member.user.githubUsername,

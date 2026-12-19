@@ -495,6 +495,28 @@ describe("運営の参加者の画面", () => {
     const body = (await res.json()) as { items: { task: { id: string } }[] };
     expect(body.items.map((item) => item.task.id)).not.toContain(task.id);
   });
+
+  test("最近の承認に、クイズの付与は提出のしかた quiz を付けて出す", async () => {
+    const { admin, task, member } = await joined();
+    await answer(task.id, member.cookie, { revision: 1, answers: CORRECT });
+    const res = await send("GET", "/api/admin/recent-grants", admin.cookie);
+    const body = (await res.json()) as { items: { taskId: string; submissionMethod: string }[] };
+    expect(body.items.find((item) => item.taskId === task.id)?.submissionMethod).toBe("quiz");
+  });
+});
+
+describe("タスクの削除", () => {
+  test("付与のないクイズのタスクは、回答の記録があっても消せて、問題と記録も消える", async () => {
+    const { admin, task, member } = await joined();
+    await answer(task.id, member.cookie, { revision: 1, answers: [0, 0] });
+    const [attempt] = await attemptsOf(task.id, member.user.id);
+    if (!attempt) throw new Error("回答の記録がありません");
+
+    const res = await send("DELETE", `/api/admin/tasks/${task.id}`, admin.cookie);
+    expect(res.status).toBe(204);
+    expect(await db.select().from(quizzes).where(eq(quizzes.taskId, task.id))).toEqual([]);
+    expect(await db.select().from(quizAttempts).where(eq(quizAttempts.id, attempt.id))).toEqual([]);
+  });
 });
 
 describe("Discord 通知", () => {

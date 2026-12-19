@@ -238,7 +238,13 @@ function RecentGrantRow({ item, mine, actions }: RowProps<AdminRecentGrant>) {
             <ActionButton
               variant="text"
               actions={actions}
-              target={{ kind: "reverse", id: item.entryId, label, points: item.points }}
+              target={{
+                kind: "reverse",
+                id: item.entryId,
+                label,
+                points: item.points,
+                quiz: item.submissionMethod === "quiz",
+              }}
             >
               承認を取り消す
             </ActionButton>

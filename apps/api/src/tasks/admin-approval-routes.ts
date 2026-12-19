@@ -352,10 +352,13 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
         progressId: progress.id,
         taskId: progress.taskId,
         taskTitle: pointEntries.taskTitle,
+        submissionMethod: tasks.submissionMethod,
         user: publicUserColumns,
       })
       .from(pointEntries)
       .innerJoin(progress, eq(progress.id, pointEntries.progressId))
+      // 進捗はタスクの削除で消える（外部キーの cascade）ので、進捗があればタスクもある
+      .innerJoin(tasks, eq(tasks.id, progress.taskId))
       .innerJoin(users, eq(users.id, pointEntries.userId))
       .where(and(eq(pointEntries.reason, "task"), notReversed(db, pointEntries)))
       .orderBy(desc(pointEntries.createdAt), desc(pointEntries.id))
