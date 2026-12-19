@@ -58,18 +58,16 @@ export function NotificationsPage() {
 function NotificationList({ first }: { first: Page<NotificationItem> }) {
   const list = usePagedList(first, fetchNotifications);
   const { count, isMarked, markRead, markAllRead } = useUnreadCount();
-  /**
-   * 「すべて既読にする」で既読の表示にした行。押した時点で出ていた行だけを入れ、あとから「もっと見る」で足した行は API の read に従う。
-   * 押したらすぐ既読の表示にし、失敗したら空に戻す
-   */
-  const [allRead, setAllRead] = useState<ReadonlySet<string>>(new Set());
   const [markingAll, setMarkingAll] = useState(false);
   const markingAllRef = useRef(false);
   const [result, setResult] = useState<ActionResultValue | null>(null);
 
-  /** 行に未読の印を出すか。API の上で未読で、この画面でまだ既読にしていないとき */
-  const unread = (item: NotificationItem) =>
-    !item.read && !isMarked(item.id) && !allRead.has(item.id);
+  /**
+   * 行に未読の印を出すか。API の上で未読で、この画面でまだ既読にしていないとき。
+   * 「すべて既読にする」で既読にした行（送信中・成功）も、useUnreadCount の isMarked に入る。
+   * 入るのは押した時点で出ていた行だけで、あとから「もっと見る」で足した行は API の read に従う
+   */
+  const unread = (item: NotificationItem) => !item.read && !isMarked(item.id);
   const hasUnreadRow = list.items.some(unread);
 
   async function onMarkAllRead() {
@@ -78,11 +76,10 @@ function NotificationList({ first }: { first: Page<NotificationItem> }) {
     markingAllRef.current = true;
     setMarkingAll(true);
     setResult(null);
-    setAllRead(new Set(list.items.map((item) => item.id)));
     try {
-      const outcome = await markAllRead();
+      // 押した時点で出ている行を渡す。送信中は既読の表示にし、失敗したら操作の前の表示に戻る（前に既読にできた行は既読のまま）
+      const outcome = await markAllRead(list.items.map((item) => item.id));
       if (outcome === "unauthorized") {
-        setAllRead(new Set());
         setResult({ kind: "unauthorized" });
         return;
       }
@@ -90,7 +87,6 @@ function NotificationList({ first }: { first: Page<NotificationItem> }) {
     } catch (e) {
       // 利用者には決まった文だけを見せ、詳しい原因は開発者ツールに残す
       console.error("すべて既読にできませんでした", e);
-      setAllRead(new Set());
       setResult({
         kind: "error",
         title: "すべて既読にできませんでした",

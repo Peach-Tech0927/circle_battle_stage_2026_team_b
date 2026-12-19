@@ -48,7 +48,16 @@ export function mockApi(routes: Record<string, Handler>) {
     // お知らせの未読の件数も、ログイン中はヘッダーのベルがどのページでも読むので、用意がなければ 0 件として答える
     if (!handler && key === UNREAD_COUNT_KEY) return Response.json({ count: 0 });
     if (!handler) throw new Error(`テストで用意していない API が呼ばれました: ${key}`);
-    return handler(url);
+    // 本物の fetch と同じく、signal が中止されたら（期限切れなど）応答を待たずに失敗する
+    const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+    if (!signal) return handler(url);
+    signal.throwIfAborted();
+    return Promise.race([
+      handler(url),
+      new Promise<never>((_, reject) =>
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true }),
+      ),
+    ]);
   });
   vi.spyOn(globalThis, "fetch").mockImplementation(fetchMock);
   return fetchMock;

@@ -16,13 +16,29 @@ import { useAuth } from "./auth";
 // お知らせの未読の件数（ヘッダーのベルの数字）と、この画面で既読にした通知（#61）。
 // Layout の外側で 1 つだけ持ち、ベルとお知らせの一覧・詳細から使う。
 // 数字の正は、いつも API の応答。既読にしたときの引き算は、応答が届くまでのつなぎ。
+//
+// 既読の操作（1 件の既読・すべて既読）は、まとめて「進行中の操作」として数える。
+// 進行中の操作があるあいだは件数を取り直さず（終わる前の古い件数で、引いた数字が戻るため）、
+// 操作が 0 になったときにだけ取り直す。応答が返らない操作で取り直しが止まり続けないよう、既読の送信には期限を付ける。
 
-/** この画面で既読にした通知の ID。送信中（応答待ち）と、既読にできた（成功した）を分けて持つ */
-type Marks = { pending: ReadonlySet<string>; done: ReadonlySet<string> };
+/** 既読の送信の期限（ミリ秒）。過ぎたら失敗として扱い、進行中の操作から外す */
+export const READ_TIMEOUT_MS = 10_000;
 
-const emptyMarks: Marks = { pending: new Set(), done: new Set() };
+/**
+ * この画面で既読にした通知の ID。
+ *   pending    … 1 件の既読を送信中
+ *   allPending … 「すべて既読」を送信中で、押した時点で一覧に出ていた行
+ *   done       … 既読にできた（1 件の既読・すべて既読のどちらでも、成功したもの）
+ */
+type Marks = {
+  pending: ReadonlySet<string>;
+  allPending: ReadonlySet<string>;
+  done: ReadonlySet<string>;
+};
 
-/** すべて既読にした結果。失敗（通信の失敗・500 など）は例外で返す */
+const emptyMarks: Marks = { pending: new Set(), allPending: new Set(), done: new Set() };
+
+/** すべて既読にした結果。失敗（通信の失敗・期限切れ・500 など）は例外で返す */
 export type MarkAllReadResult = "ok" | "unauthorized";
 
 type UnreadCountState = {
@@ -33,19 +49,34 @@ type UnreadCountState = {
   /**
    * 1 件を既読にする（POST /api/notifications/:id/read を送る）。
    * wasUnread は、API の応答でその通知が未読だったか。未読で、まだこの画面で既読にしていないときだけ、件数を 1 減らして送る。
-   * 応答は待たない（一覧の行を押したら、そのまま押した先へ移るため）。成功・失敗のどちらでも、終わったら件数を取り直す
+   * 応答は待たない（一覧の行を押したら、そのまま押した先へ移るため）
    */
   markRead: (id: string, wasUnread: boolean) => void;
-  /** すべて既読にする。件数をすぐ 0 にし、終わったら取り直す */
-  markAllRead: () => Promise<MarkAllReadResult>;
+  /**
+   * すべて既読にする。件数をすぐ 0 にする。ids は押した時点で一覧に出ている行で、送信中は既読の表示にし、
+   * 成功したら「既読にできた」に入れる（失敗したら外し、操作の前の表示に戻る）
+   */
+  markAllRead: (ids: readonly string[]) => Promise<MarkAllReadResult>;
 };
 
 const UnreadCountContext = createContext<UnreadCountState | null>(null);
 
+function without(set: ReadonlySet<string>, ids: Iterable<string>): Set<string> {
+  const next = new Set(set);
+  for (const id of ids) next.delete(id);
+  return next;
+}
+
+function withAll(set: ReadonlySet<string>, ids: Iterable<string>): Set<string> {
+  const next = new Set(set);
+  for (const id of ids) next.add(id);
+  return next;
+}
+
 /**
  * 未読の件数を取り、アプリ全体から使えるようにする。App の中（ルーターとログイン状態の内側）に置く。
- * 取り直すとき: ログイン中の人が決まった・替わったとき、ページを移ったとき（location.key）、タブが見える状態に戻ったとき。
- * 一定の間隔では取り直さない。未ログインのあいだは取りに行かない
+ * 取り直すとき: ログイン中の人が決まった・替わったとき、ページを移ったとき（location.key）、タブが見える状態に戻ったとき、
+ * 進行中の既読の操作が 0 になったとき。一定の間隔では取り直さない。未ログインのあいだは取りに行かない
  */
 export function UnreadCountProvider({ children }: { children: ReactNode }) {
   const { me } = useAuth();
@@ -65,22 +96,35 @@ export function UnreadCountProvider({ children }: { children: ReactNode }) {
   }
   /** 同じ描画のうちに 2 回呼ばれても判定できるよう、marks と同じものを ref にも持つ */
   const marksRef = useRef<Marks>(emptyMarks);
-  /** 件数の取り直しの番号。最後に送ったものの応答だけを反映する。既読の操作を始めたときと、利用者が替わったときにも進める */
+  /** 件数の取り直しの番号。最後に送ったものの応答だけを反映する。既読の操作を始めたとき・401 のとき・利用者が替わったときにも進める */
   const generation = useRef(0);
-  /** いまの利用者。応答が届いたときに、送ったときの利用者のままかを確かめる */
+  /**
+   * ログインの番号。利用者が替わるたびに進める（同じ人が A → 未ログイン → A と認証し直したときも進む）。
+   * 応答が届いたときに、送ったときの番号のままかを確かめ、前のセッションの応答を捨てる
+   */
+  const session = useRef(0);
+  /** いまの利用者。未ログインなら null */
   const userRef = useRef<string | null>(userId);
+  /** 進行中の既読の操作の数（1 件の既読・すべて既読） */
+  const ops = useRef(0);
 
   const updateMarks = useCallback((update: (prev: Marks) => Marks) => {
     marksRef.current = update(marksRef.current);
     setMarks(marksRef.current);
   }, []);
 
+  /** 401 を受けたとき。数字を 0 にし、それより前に送った件数の応答で上書きされないよう、取り直しの番号を進める */
+  const onUnauthorized = useCallback(() => {
+    generation.current++;
+    setCount(0);
+  }, []);
+
   /** 件数を取り直す。失敗したら画面にエラーは出さず、前の数字を残す。401 なら 0 にして、それ以上は何もしない */
   const refresh = useCallback(() => {
-    const user = userRef.current;
-    if (user === null) return;
+    if (userRef.current === null) return;
     const sent = ++generation.current;
-    const latest = () => sent === generation.current && user === userRef.current;
+    const sentSession = session.current;
+    const latest = () => sent === generation.current && sentSession === session.current;
     client.api.notifications["unread-count"]
       .$get()
       .then(async (res) => {
@@ -89,7 +133,7 @@ export function UnreadCountProvider({ children }: { children: ReactNode }) {
         // ログイン切れの案内は、開いているページ自身の読み込みが出す。ここから確かめ直すと、ページごと読み込み中に替わってしまうため呼ばない
         const status: number = res.status;
         if (status === 401) {
-          setCount(0);
+          onUnauthorized();
           return;
         }
         if (!res.ok) throw new Error(`API が ${status} を返しました`);
@@ -99,26 +143,46 @@ export function UnreadCountProvider({ children }: { children: ReactNode }) {
       .catch((e: unknown) => {
         console.error("お知らせの未読の件数を読み込めませんでした", e);
       });
+  }, [onUnauthorized]);
+
+  /** 既読の操作を始める。取り直しの番号を進め（操作より前に送った件数の応答で、引いた数字を戻さない）、始めたときのログインの番号を返す */
+  const startOp = useCallback(() => {
+    ops.current++;
+    generation.current++;
+    return session.current;
   }, []);
 
-  // ログイン中の人が替わったら、前の人あての応答を捨てられるよう、利用者と取り直しの番号を替える（次の effect で取り直す）
+  /**
+   * 既読の操作を終える。前のセッションの操作なら何もしない（数は利用者が替わったときに 0 に戻している）。
+   * 進行中の操作が 0 になったら取り直す。401 で終えた操作は取り直さない（数字は 0 のまま）
+   */
+  const endOp = useCallback(
+    (opSession: number, refreshAfter: boolean) => {
+      if (opSession !== session.current) return;
+      ops.current = Math.max(0, ops.current - 1);
+      if (refreshAfter && ops.current === 0) refresh();
+    },
+    [refresh],
+  );
+
+  // ログイン中の人が替わったら、前の人あての応答と操作を捨てられるよう、番号を進める（次の effect で取り直す）
   useEffect(() => {
     userRef.current = userId;
+    session.current++;
     generation.current++;
+    ops.current = 0;
     marksRef.current = emptyMarks;
   }, [userId]);
 
-  // ページを移ったときと、最初に開いたとき（利用者が決まったとき）に取り直す
+  // ページを移ったときと、最初に開いたとき（利用者が決まったとき）に取り直す。既読の操作の途中なら、終わったときに取り直す
   useEffect(() => {
-    // 既読の送信中は取り直さない。送信が終わったときに取り直すので、それより前の数字で、引いた数字を戻さない
-    if (marksRef.current.pending.size > 0) return;
-    refresh();
+    if (ops.current === 0) refresh();
   }, [location.key, userId, refresh]);
 
   // タブが再び見える状態になったときに取り直す
   useEffect(() => {
     function onVisible() {
-      if (document.visibilityState === "visible" && marksRef.current.pending.size === 0) refresh();
+      if (document.visibilityState === "visible" && ops.current === 0) refresh();
     }
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
@@ -126,79 +190,101 @@ export function UnreadCountProvider({ children }: { children: ReactNode }) {
 
   const markRead = useCallback(
     (id: string, wasUnread: boolean) => {
-      const user = userRef.current;
-      if (user === null) return;
-      const { pending, done } = marksRef.current;
-      // 既読の行を押したとき、一覧で押したあとに詳細でも既読にするときは、減らさない（送り直しもしない）
-      if (!wasUnread || pending.has(id) || done.has(id)) return;
-      // 操作より前に送った件数の応答が、引いた数字を戻さないよう、取り直しの番号を進める
-      generation.current++;
-      updateMarks((prev) => ({ ...prev, pending: new Set(prev.pending).add(id) }));
+      if (userRef.current === null) return;
+      const { pending, allPending, done } = marksRef.current;
+      // 既読の行を押したとき、一覧で押したあとに詳細でも既読にするとき、すべて既読にした行を押したときは、減らさない（送りもしない）
+      if (!wasUnread || pending.has(id) || allPending.has(id) || done.has(id)) return;
+      const opSession = startOp();
+      updateMarks((prev) => ({ ...prev, pending: withAll(prev.pending, [id]) }));
       // 上限（「100 件以上」）のときは、実際の件数が分からないので引かない
       setCount((n) => (n >= UNREAD_COUNT_CAP ? n : Math.max(0, n - 1)));
 
-      const removePending = (prev: Marks) => {
-        const next = new Set(prev.pending);
-        next.delete(id);
-        return next;
+      const current = () => opSession === session.current;
+      /** 失敗したら送信中から外す（行の未読の印が戻り、もう一度押せば送り直せる） */
+      const release = () => {
+        if (current()) updateMarks((prev) => ({ ...prev, pending: without(prev.pending, [id]) }));
       };
       client.api.notifications[":id"].read
-        .$post({ param: { id } })
+        .$post({ param: { id } }, { init: { signal: AbortSignal.timeout(READ_TIMEOUT_MS) } })
         .then((res) => {
-          if (user !== userRef.current) return;
+          if (!current()) return;
           const status: number = res.status;
           if (res.ok) {
             updateMarks((prev) => ({
-              pending: removePending(prev),
-              done: new Set(prev.done).add(id),
+              ...prev,
+              pending: without(prev.pending, [id]),
+              done: withAll(prev.done, [id]),
             }));
-            refresh();
+            endOp(opSession, true);
             return;
           }
-          // 失敗したら送信中から外す（行の未読の印が戻り、もう一度押せば送り直せる）
-          updateMarks((prev) => ({ ...prev, pending: removePending(prev) }));
+          release();
           if (status === 401) {
-            setCount(0);
+            onUnauthorized();
+            endOp(opSession, false);
             return;
           }
           // 消された通知（404）なども、件数を取り直せば正しい数字になる
           if (status !== 404) console.error(`お知らせを既読にできませんでした（${status}）`);
-          refresh();
+          endOp(opSession, true);
         })
         .catch((e: unknown) => {
+          // 通信の失敗と期限切れ（応答が返らない）は、同じく失敗として扱う
           console.error("お知らせを既読にできませんでした", e);
-          if (user !== userRef.current) return;
-          updateMarks((prev) => ({ ...prev, pending: removePending(prev) }));
-          refresh();
+          release();
+          endOp(opSession, true);
         });
     },
-    [refresh, updateMarks],
+    [endOp, onUnauthorized, startOp, updateMarks],
   );
 
-  const markAllRead = useCallback(async (): Promise<MarkAllReadResult> => {
-    const user = userRef.current;
-    generation.current++;
-    setCount(0);
-    let unauthorized = false;
-    try {
-      const res = await client.api.notifications["read-all"].$post();
-      const status: number = res.status;
-      if (status === 401) {
-        unauthorized = true;
-        return "unauthorized";
+  const markAllRead = useCallback(
+    async (ids: readonly string[]): Promise<MarkAllReadResult> => {
+      const opSession = startOp();
+      const current = () => opSession === session.current;
+      setCount(0);
+      updateMarks((prev) => ({ ...prev, allPending: withAll(prev.allPending, ids) }));
+      let refreshAfter = true;
+      try {
+        const res = await client.api.notifications["read-all"].$post(undefined, {
+          init: { signal: AbortSignal.timeout(READ_TIMEOUT_MS) },
+        });
+        const status: number = res.status;
+        if (status === 401) {
+          refreshAfter = false;
+          if (current()) {
+            updateMarks((prev) => ({ ...prev, allPending: without(prev.allPending, ids) }));
+            onUnauthorized();
+          }
+          return "unauthorized";
+        }
+        if (!res.ok) throw new Error(`API が ${status} を返しました`);
+        if (current()) {
+          updateMarks((prev) => ({
+            ...prev,
+            allPending: without(prev.allPending, ids),
+            done: withAll(prev.done, ids),
+          }));
+        }
+        return "ok";
+      } catch (e) {
+        // 失敗したら送信中の印だけを外す。前に既読にできた行は「既読にできた」に残るので、操作の前の表示に戻る
+        if (current()) {
+          updateMarks((prev) => ({ ...prev, allPending: without(prev.allPending, ids) }));
+        }
+        throw e;
+      } finally {
+        endOp(opSession, refreshAfter);
       }
-      if (!res.ok) throw new Error(`API が ${status} を返しました`);
-      return "ok";
-    } finally {
-      // 成功しても失敗しても、正しい数字を取り直す（401 のときは数字を 0 のままにし、それ以上は何もしない）
-      if (!unauthorized && user !== null && user === userRef.current) refresh();
-    }
-  }, [refresh]);
+    },
+    [endOp, onUnauthorized, startOp, updateMarks],
+  );
 
   const value = useMemo(
     () => ({
       count,
-      isMarked: (id: string) => marks.pending.has(id) || marks.done.has(id),
+      isMarked: (id: string) =>
+        marks.pending.has(id) || marks.allPending.has(id) || marks.done.has(id),
       markRead,
       markAllRead,
     }),
