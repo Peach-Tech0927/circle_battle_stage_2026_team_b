@@ -272,6 +272,48 @@ describe("updateTaskSchema", () => {
   test("定員・締め切りありも通る", () => {
     expect(updateTaskSchema.safeParse(editable).data).toMatchObject({ capacity: 3 });
   });
+  // 部分更新。送った項目だけが出力に入り、省いた項目は undefined としても生えない
+  test("1 項目だけでも通り、出力には送った項目だけが入る", () => {
+    const result = updateTaskSchema.safeParse({ title: " 新しい名前 " });
+    expect(result.success).toBe(true);
+    expect(result.data).toStrictEqual({ title: "新しい名前" });
+  });
+
+  test("何も送らない {} は断る", () => {
+    const result = updateTaskSchema.safeParse({});
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.map((issue) => issue.message)).toEqual([
+      "変更する項目を1つ以上送ってください",
+    ]);
+  });
+
+  test.each([
+    { type: "growth" },
+    { title: "x", type: "growth" },
+    { foo: 1 },
+    { title: "x", foo: 1 },
+  ])("知らない項目（%o）は断る", (input) => {
+    const result = updateTaskSchema.safeParse(input);
+    expect(result.success).toBe(false);
+    expect(result.error?.issues).toContainEqual(
+      expect.objectContaining({ code: "unrecognized_keys" }),
+    );
+  });
+
+  test.each(["capacity", "closesAt"])("%s は null（なしに戻す）を受け取る", (key) => {
+    expect(updateTaskSchema.safeParse({ [key]: null }).data).toStrictEqual({ [key]: null });
+  });
+
+  test.each(["title", "description", "rewardPoints", "status"])("%s は null を断る", (key) => {
+    expect(updateTaskSchema.safeParse({ [key]: null }).success).toBe(false);
+  });
+
+  test("1 項目だけでも、その項目の決まりは確かめる", () => {
+    expect(updateTaskSchema.safeParse({ rewardPoints: 0 }).success).toBe(false);
+    expect(updateTaskSchema.safeParse({ closesAt: "1999-12-31T23:59:59.999Z" }).success).toBe(
+      false,
+    );
+  });
 });
 
 describe("memberTaskSchema", () => {
