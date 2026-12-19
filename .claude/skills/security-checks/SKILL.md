@@ -31,7 +31,7 @@ description: "このリポジトリの変更や差分を、セキュリティの
 | ログイン中の人 | `loadUser` が毎回 DB から読み、`c.var.user` に入れる                                                                     | `apps/api/src/auth/session.ts`                                                       |
 | CSRF           | `sameOriginOnly`（書き込み系で Origin が違えば 403）と Cookie の `SameSite=Lax`                                          | `apps/api/src/auth/session.ts`                                                       |
 | OAuth          | `state` と PKCE（`pkceChallenge`）、`safeEqual` での比較、一度きりの `oauth_tx` Cookie                                   | `apps/api/src/auth/routes.ts`、`apps/api/src/auth/crypto.ts`                         |
-| セッション     | `startSession` / `endSession`。Cookie には生の値、DB には `sha256Hex` したもの                                           | `apps/api/src/auth/session.ts`                                                       |
+| セッション     | `startSession` / `endSession` / `endAllSessions` と `loadUser` の延長。Cookie には生の値、DB には `sha256Hex` したもの   | `apps/api/src/auth/session.ts`                                                       |
 | 同時操作       | 条件付きの `INSERT … SELECT … WHERE` / `UPDATE … WHERE status IN (…)` と D1 の `batch()`、`dedupe_key` などの一意制約    | `apps/api/src/tasks/participation.ts`、`apps/api/src/tasks/admin-approval-routes.ts` |
 | 入力           | `packages/shared/src/index.ts` の zod スキーマ（`z.strictObject`）を API と画面で共有                                    | `apps/api/src/tasks/admin-routes.ts` の validator                                    |
 | 出力           | 応答を shared の応答スキーマで `parse` してから返す。他人の情報は `publicUserSchema` の形                                | `packages/shared/src/index.ts`                                                       |
@@ -75,8 +75,10 @@ description: "このリポジトリの変更や差分を、セキュリティの
 
 ### セッション
 
-- Cookie は `httpOnly`、`secure`（https のとき。`isSecure`）、`sameSite: "Lax"`、`path: "/"`。属性を変えるときは理由を書く。`__Host-` 接頭辞を付けるなら、http の localhost では Secure を付けられない点を考える。
-- 期限は `SESSION_SECONDS`（30 日）で固定。延長や全端末ログアウトを足すときは、`sessions` の行を消せば即座に失効することを使う。
+- Cookie は `httpOnly`、`secure`（https のとき。`isSecure`）、`sameSite: "Lax"`、`path: "/"`、`Domain` なし。名前は https なら `__Host-session`、http の localhost なら `session`（`sessionCookieName`。http では Secure を付けられず `__Host-` が使えないため）。読むのもその環境の名前だけ。属性を変えるときは理由を書く。
+- **セッションの Cookie の発行・削除は `session.ts` の `setSessionCookie` / `clearSessionCookie` だけで行う。** 直接 `setCookie` / `deleteCookie` を呼ぶと、名前や属性がずれ、https で消えない Cookie が残る。この 2 つは `c.var.sessionCookieDecided` を立て、`loadUser` の延長の Cookie はそれが立っていないときだけ付く（ログアウトの削除やログインの発行を、延長の `Set-Cookie` で上書きしない）。テストは `getSetCookie().filter(...)` で、その名前の `Set-Cookie` が 1 つだけかを見る。
+- 期限は、使わなければ `SESSION_IDLE_SECONDS`（14 日）、使ってもログインから `SESSION_ABSOLUTE_SECONDS`（60 日。`sessions.created_at` から）。失効の判定は `expires_at` と「`created_at` + 60 日」の両方で行う。延長は `loadUser` で、新しい期限が今の期限より 1 日以上長いときだけ、旧 `expires_at` を `WHERE` に入れた条件付き UPDATE で書く（1 日 1 回まで、同時のリクエストで 1 回だけ）。延ばせなかった（0 行）ときは Cookie を付け直さない。
+- 全端末からのログアウト（`POST /api/auth/logout-all`、`endAllSessions`）と運営の無効化は、`sessions` の行を消して即座に失効させる。
 - ログイン時は `startSession` が古いセッションを消して新しい値を発行する（セッション固定化の対策）。この順を崩さない。
 
 ### 同時操作と冪等性
