@@ -597,7 +597,23 @@ describe("encounterGrantsQuerySchema", () => {
 
 describe("獲得の行の理由", () => {
   const user = { id: "u1", githubUsername: "u", name: null, avatarUrl: null };
-  const row = { id: "e1", taskTitle: "t", points: 10, createdAt: "2026-12-19T09:30:00.000Z" };
+  const row = {
+    id: "e1",
+    taskId: "t1",
+    taskTitle: "t",
+    points: 10,
+    createdAt: "2026-12-19T09:30:00.000Z",
+  };
+
+  test("taskId は省けず、タスクに結び付かない行では null", () => {
+    const { taskId: _, ...without } = row;
+    for (const schema of [publicHistoryItemSchema, timelineItemSchema]) {
+      expect(schema.safeParse({ ...row, user, reason: "encounter", taskId: null }).success).toBe(
+        true,
+      );
+      expect(schema.safeParse({ ...without, user, reason: "task" }).success).toBe(false);
+    }
+  });
 
   test("タイムラインと公開の履歴は task と encounter だけを通す", () => {
     for (const reason of ["task", "encounter"]) {

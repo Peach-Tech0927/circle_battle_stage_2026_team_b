@@ -23,6 +23,7 @@ function profile(fields: Partial<UserProfileResponse> = {}): UserProfileResponse
         {
           id: "e1",
           reason: "task",
+          taskId: null,
           taskTitle: "README を書く",
           points: 20,
           createdAt: "2026-12-19T09:30:00.000Z",
@@ -124,6 +125,7 @@ test("履歴の「もっと見る」は、そのユーザーの history に next
           {
             id: "e0",
             reason: "task",
+            taskId: null,
             taskTitle: "写真を撮る",
             points: 5,
             createdAt: "2026-12-18T09:30:00.000Z",
@@ -163,6 +165,7 @@ test("続きがまだあるときは、「もっと見る」が残り、フォ�
           {
             id: "e0",
             reason: "task",
+            taskId: null,
             taskTitle: "写真を撮る",
             points: 5,
             createdAt: "2026-12-18T09:30:00.000Z",
@@ -217,6 +220,7 @@ test("前のユーザーの「もっと見る」の応答が、移ったあと�
               {
                 id: "x1",
                 reason: "task",
+                taskId: null,
                 taskTitle: "写真を撮る",
                 points: 5,
                 createdAt: "2026-12-18T09:30:00.000Z",
@@ -239,6 +243,7 @@ test("前のユーザーの「もっと見る」の応答が、移ったあと�
         {
           id: "e0",
           reason: "task",
+          taskId: null,
           taskTitle: "古いタスク",
           points: 5,
           createdAt: "2026-12-17T09:30:00.000Z",
@@ -264,6 +269,7 @@ test("獲得履歴の出会いの行は「△△ さんと会った」と出す"
               {
                 id: "e2",
                 reason: "encounter",
+                taskId: null,
                 taskTitle: "りんご さんと会った",
                 points: 10,
                 createdAt: "2026-12-19T09:30:00.000Z",
@@ -308,4 +314,18 @@ describe("運営の画面から来たときの戻り先（#78）", () => {
     await screen.findByRole("heading", { name: "あおい さんのページ", level: 1 });
     expect(screen.queryByRole("link", { name: "運営の画面へ戻る" })).toBeNull();
   });
+});
+
+test("獲得履歴のタスク名は、そのタスクへのリンクになる", async () => {
+  const base = profile();
+  mockApi({
+    [`GET /api/users/${U1}`]: () =>
+      Response.json({
+        ...base,
+        history: { items: [{ ...base.history.items[0]!, taskId: "t1" }], nextCursor: null },
+      }),
+  });
+  renderApp(`/users/${U1}`);
+  const link = await screen.findByRole("link", { name: "『README を書く』" });
+  expect(link.getAttribute("href")).toBe("/tasks/t1");
 });

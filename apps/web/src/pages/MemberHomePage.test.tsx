@@ -84,3 +84,13 @@ test("今週まだだれも獲得していなければ、小窓にそう書き�
   const panel = screen.getByRole("complementary", { name: "今週のランキング" });
   expect(panel.textContent).toContain("12月14日（月）〜12月20日（日）");
 });
+
+test("タスクの一覧への入口を出す", async () => {
+  mockApi({
+    "GET /api/timeline": emptyTimeline,
+    "GET /api/ranking": () => Response.json(weekRanking([])),
+  });
+  renderApp("/");
+  const link = await screen.findByRole("link", { name: "タスクを探す" });
+  expect(link.getAttribute("href")).toBe("/tasks");
+});

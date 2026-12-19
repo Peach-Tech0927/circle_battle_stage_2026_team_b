@@ -94,6 +94,7 @@ describe("GET /api/timeline", () => {
           avatarUrl: null,
         },
         reason: "task",
+        taskId: task.id,
         taskTitle: "最初の名前",
         points: 12,
         createdAt: "2026-03-03T00:00:00.000Z",
@@ -107,6 +108,7 @@ describe("GET /api/timeline", () => {
           avatarUrl: null,
         },
         reason: "task",
+        taskId: expect.any(String),
         taskTitle: "別のタスク",
         points: 5,
         createdAt: "2026-03-02T12:00:00.000Z",
@@ -115,7 +117,7 @@ describe("GET /api/timeline", () => {
     // 余計な項目（運営かどうかなど）がない
     for (const item of mine) {
       expect(Object.keys(item).sort()).toEqual(
-        ["createdAt", "id", "points", "reason", "taskTitle", "user"].sort(),
+        ["createdAt", "id", "points", "reason", "taskId", "taskTitle", "user"].sort(),
       );
       expect(Object.keys(item.user).sort()).toEqual(
         ["avatarUrl", "githubUsername", "id", "name"].sort(),

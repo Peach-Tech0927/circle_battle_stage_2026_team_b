@@ -162,7 +162,7 @@ describe("memberTaskDetailSchema", () => {
   } as const;
 
   test("adminRelease は必須で、null か { releasedAt, note } を受け取る", () => {
-    const base = { ...task, adminReturn: null };
+    const base = { ...task, adminReturn: null, approvalReversedAt: null };
     expect(memberTaskDetailSchema.safeParse(base).success).toBe(false);
     expect(memberTaskDetailSchema.parse({ ...base, adminRelease: null }).adminRelease).toBeNull();
     const release = { releasedAt: "2026-12-19T00:00:00.000Z", note: "理由" };
@@ -172,7 +172,7 @@ describe("memberTaskDetailSchema", () => {
   });
 
   test("adminReturn は必須で、null か { returnedAt, note } を受け取る。理由のない差し戻しは断る", () => {
-    const base = { ...task, adminRelease: null };
+    const base = { ...task, adminRelease: null, approvalReversedAt: null };
     expect(memberTaskDetailSchema.safeParse(base).success).toBe(false);
     expect(memberTaskDetailSchema.parse({ ...base, adminReturn: null }).adminReturn).toBeNull();
     const returned = { returnedAt: "2026-12-19T00:00:00.000Z", note: "日時を大きく" };
@@ -183,6 +183,14 @@ describe("memberTaskDetailSchema", () => {
       memberTaskDetailSchema.safeParse({ ...base, adminReturn: { ...returned, note: null } })
         .success,
     ).toBe(false);
+  });
+
+  test("approvalReversedAt は必須で、null か日時を受け取る", () => {
+    const base = { ...task, adminRelease: null, adminReturn: null };
+    expect(memberTaskDetailSchema.safeParse(base).success).toBe(false);
+    for (const approvalReversedAt of [null, "2026-12-19T00:00:00.000Z"]) {
+      expect(memberTaskDetailSchema.safeParse({ ...base, approvalReversedAt }).success).toBe(true);
+    }
   });
 
   test("一覧と共通の memberTaskSchema には adminRelease がない（parse すると落ちる）", () => {

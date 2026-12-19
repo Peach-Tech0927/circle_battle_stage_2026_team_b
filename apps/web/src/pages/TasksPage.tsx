@@ -20,13 +20,14 @@ import {
   participantLabel,
   recruitmentLabel,
   recruitmentTone,
+  sortForMember,
 } from "../taskDisplay";
 import { fetchTasks } from "../tasksApi";
 import { useLoad } from "../useLoad";
 
 // タスク一覧（/tasks）。種類ごとに分けて並べ、上のタブで 1 つの種類に絞れる。
 // 絞り込みは URL のクエリ（?type=growth）に持たせ、「戻る」や URL の共有で同じ表示に戻れるようにする。
-// 満員・募集終了のタスクも開けるよう、一覧には残す。
+// 満員・募集終了のタスクも開けるよう、一覧には残し、種類ごとの後ろに並べる（sortForMember）。
 
 /** URL のクエリから絞り込む種類を読む。指定がないか、知らない値ならすべて（null） */
 function typeFrom(value: string | null): TaskType | null {
@@ -172,7 +173,7 @@ export function TasksPage() {
             <TypeSection
               key={type}
               type={type}
-              tasks={state.data.items.filter((task) => task.type === type)}
+              tasks={sortForMember(state.data.items.filter((task) => task.type === type))}
             />
           ))}
         {/* 上限で切ったときは、種類で絞り込んでいても、一覧の続きに案内を出す（一覧と一緒に描くので、後から差し込まない） */}

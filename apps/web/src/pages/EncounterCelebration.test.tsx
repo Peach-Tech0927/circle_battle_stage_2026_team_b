@@ -336,6 +336,7 @@ function timelineItem(id: string, createdAt = "2026-12-19T09:30:00.000Z"): Timel
     id,
     user: publicUser(`u-${id}`, `ユーザー${id}`),
     reason: "task",
+    taskId: null,
     taskTitle: `タスク${id}`,
     points: 10,
     createdAt,

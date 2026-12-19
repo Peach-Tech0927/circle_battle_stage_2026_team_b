@@ -5,12 +5,18 @@ import { Card } from "../components/Card";
 import { LoadError, Loading } from "../components/LoadState";
 import { PageTitle } from "../components/PageTitle";
 import { Points } from "../components/Points";
-import { closesAtLabel, participantLabel, recruitmentLabel, recruitmentTone } from "../taskDisplay";
+import {
+  closesAtLabel,
+  participantLabel,
+  recruitmentLabel,
+  recruitmentTone,
+  sortForAdmin,
+} from "../taskDisplay";
 import { fetchTasks } from "../tasksApi";
 import { useLoad } from "../useLoad";
 
 // 運営用のタスク一覧（/admin/tasks）。タスクごとの参加者の画面と、タスクの作成・編集への入口。
-// 読み込むのはメンバーのタスク一覧と同じ API（GET /api/tasks）。並びは API の順（新しい順）のままにし、絞り込みは付けない。
+// 読み込むのはメンバーのタスク一覧と同じ API（GET /api/tasks）。募集中を先、満員・募集終了を後ろに並べ（sortForAdmin）、絞り込みは付けない。
 // メンバー用の「あなたの状態」とポイントの丸い札は、運営の作業には要らないので出さない。
 // API は新しい LIST_LIMIT 件までを返すので、切ったときはメンバーの一覧と同じ文で知らせる。
 
@@ -38,7 +44,7 @@ export function AdminTasksPage() {
             <p className="text-ink-muted">タスクはまだありません。</p>
           ) : (
             <ul aria-label="タスクの一覧" className="flex w-full flex-col gap-3">
-              {state.data.items.map((task) => (
+              {sortForAdmin(state.data.items).map((task) => (
                 <TaskRow key={task.id} task={task} />
               ))}
             </ul>
