@@ -64,7 +64,7 @@ async function detail(taskId: string, who: LoggedIn) {
 }
 
 const listItem = async (taskId: string, who: LoggedIn) =>
-  ((await (await send("GET", "/api/tasks", who.cookie)).json()) as MemberTaskList).find(
+  ((await (await send("GET", "/api/tasks", who.cookie)).json()) as MemberTaskList).items.find(
     (t) => t.id === taskId,
   );
 
@@ -149,8 +149,8 @@ describe("一覧・詳細に足した項目", () => {
     const detailText = await detailRes.text();
     const listRes = await send("GET", "/api/tasks", member.cookie);
     expect(listRes.status).toBe(200);
-    const list = (await listRes.json()) as Record<string, unknown>[];
-    const item = list.find((t) => t.id === task.id);
+    const list = (await listRes.json()) as { items: Record<string, unknown>[] };
+    const item = list.items.find((t) => t.id === task.id);
 
     for (const body of [JSON.parse(detailText) as Record<string, unknown>, item]) {
       expect(body).toBeDefined();
@@ -169,7 +169,7 @@ describe("一覧・詳細に足した項目", () => {
     const newer = await insertTask({ createdAt: "2026-01-02T00:00:00.000Z" });
     const member = await loginAsMember();
     const list = (await (await send("GET", "/api/tasks", member.cookie)).json()) as MemberTaskList;
-    const ids = list.map((t) => t.id);
+    const ids = list.items.map((t) => t.id);
     expect(ids.indexOf(newer.task.id)).toBeLessThan(ids.indexOf(older.task.id));
   });
 

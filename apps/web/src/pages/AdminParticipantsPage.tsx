@@ -1,6 +1,7 @@
 import {
   type AdminParticipant,
   type AdminParticipantsResponse,
+  LIST_LIMIT,
   TASK_TYPE_LABELS,
   adminParticipantsResponseSchema,
 } from "@app/shared";
@@ -118,6 +119,11 @@ function Participants({ taskId }: { taskId: string }) {
                   />
                 ))}
               </ul>
+            )}
+            {data.truncated && (
+              <p className="text-sm text-ink-muted">
+                参加順に {LIST_LIMIT} 人までを表示しています。
+              </p>
             )}
           </Card>
         </>

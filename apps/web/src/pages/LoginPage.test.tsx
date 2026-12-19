@@ -129,7 +129,7 @@ describe("ログインのあとに戻る先（next）", () => {
   test("ログアウトしたときは next を付けない", async () => {
     mockApi({
       "POST /api/auth/logout": () => Response.json({ ok: true }),
-      "GET /api/tasks": () => Response.json([]),
+      "GET /api/tasks": () => Response.json({ items: [], truncated: false }),
     });
     const { location } = renderApp("/tasks");
     await userEvent.click(await screen.findByRole("button", { name: "ログアウト" }));

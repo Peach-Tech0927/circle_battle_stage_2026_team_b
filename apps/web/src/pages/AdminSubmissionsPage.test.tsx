@@ -51,10 +51,20 @@ let handler: Handler;
 let calls: string[];
 
 /** 承認待ちと最近の承認の中身。GET はこの値を返す（その時点の値で応答を作る） */
-let server: { submissions: AdminSubmission[]; recent: AdminRecentGrant[] };
+let server: {
+  submissions: AdminSubmission[];
+  /** 承認待ちを上限で切ったかどうか。省くと false */
+  submissionsTruncated?: boolean;
+  recent: AdminRecentGrant[];
+};
 
 function defaultHandler(path: string, method: string): Response | Promise<Response> {
-  if (path === "/api/admin/submissions") return Response.json({ items: server.submissions });
+  if (path === "/api/admin/submissions") {
+    return Response.json({
+      items: server.submissions,
+      truncated: server.submissionsTruncated ?? false,
+    });
+  }
   if (path === "/api/admin/recent-grants") return Response.json({ items: server.recent });
   throw new Error(`想定していない呼び出し: ${method} ${path}`);
 }
@@ -127,6 +137,20 @@ test("承認待ちの一覧に、メンバー・タスク・種類・配点・�
   expect(row.textContent).toContain("2026/12/10 09:00");
   expect(within(row).getByRole("button", { name: "承認する" })).toBeTruthy();
   expect(within(row).getByRole("button", { name: "非承認にする" })).toBeTruthy();
+  // 上限で切っていなければ、案内は出さない
+  expect(screen.queryByText(/件までを表示しています/)).toBeNull();
+});
+
+test("承認待ちを上限で切ったときは、一覧の下に古い順で切ったことを出す", async () => {
+  server.submissions = [submission("p1", "桃 花子", "写真を撮る")];
+  server.submissionsTruncated = true;
+  await renderPage();
+
+  const note = screen.getByText("依頼が古い順に 200 件までを表示しています。");
+  // 承認待ちの一覧と同じ枠の中の、一覧のあとに置く
+  const list = rowOf("桃 花子").closest("ul")!;
+  expect(list.parentElement!.contains(note)).toBe(true);
+  expect(list.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
 test("一覧が空なら、そのことを伝える", async () => {
