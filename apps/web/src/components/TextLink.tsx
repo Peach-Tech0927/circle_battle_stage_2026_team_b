@@ -10,7 +10,7 @@ export function TextLink({ className, ...props }: ComponentProps<typeof Link>) {
   return (
     <Link
       className={[
-        `rounded-sm font-bold text-pink-700 underline decoration-pink-300 decoration-2 underline-offset-4 hover:text-pink-800 hover:decoration-pink-700 ${focusRing}`,
+        `rounded-sm font-bold text-pink-700 underline decoration-pink-700 decoration-2 underline-offset-4 hover:text-pink-800 hover:decoration-pink-800 ${focusRing}`,
         className,
       ]
         .filter(Boolean)
