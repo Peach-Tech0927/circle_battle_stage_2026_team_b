@@ -31,6 +31,15 @@ export function recruitmentTone(task: Pick<MemberTask, "closedReasons">): BadgeT
   return "neutral";
 }
 
+/**
+ * 一覧で控えめ（灰色の地・影なし・薄い文字）に出すか。募集していないうえに、自分が参加中・承認待ちでないとき。
+ * 自分が取り組んでいるタスクは、満員や募集終了でも、目立つまま出す（灰色にすると、終わったタスクに見えるため）
+ */
+export function isSubdued(task: Pick<MemberTask, "recruitmentStatus" | "myProgress">): boolean {
+  if (task.recruitmentStatus === "open") return false;
+  return task.myProgress === null || task.myProgress.status === "completed";
+}
+
 /** 進捗の状態の名前 */
 const progressStatusLabels: Record<ProgressStatus, string> = {
   in_progress: "参加中",

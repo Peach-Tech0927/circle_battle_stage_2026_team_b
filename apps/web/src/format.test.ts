@@ -6,6 +6,7 @@ import {
   formatRank,
   formatSignedPoints,
   formatWeekRange,
+  pointsSpeech,
 } from "./format";
 
 test("日時は日本時間で出す（UTC では前の日でも、日本時間の日付になる）", () => {
@@ -28,9 +29,18 @@ test("ポイントは増減の符号を付けて出せる", () => {
   expect(formatSignedPoints(0)).toBe("0pt");
 });
 
-test("順位がないときは「—」を出す", () => {
+test("ポイントの読み上げの文は、記号を言葉にする", () => {
+  expect(pointsSpeech(120)).toBe("120ポイント");
+  expect(pointsSpeech(-10)).toBe("マイナス10ポイント");
+  expect(pointsSpeech(0)).toBe("0ポイント");
+  expect(pointsSpeech(10, true)).toBe("プラス10ポイント");
+  expect(pointsSpeech(-10, true)).toBe("マイナス10ポイント");
+  expect(pointsSpeech(0, true)).toBe("0ポイント");
+});
+
+test("順位がないときは「なし」を出す", () => {
   expect(formatRank(3)).toBe("3位");
-  expect(formatRank(null)).toBe("—");
+  expect(formatRank(null)).toBe("なし");
 });
 
 test("表示名がない人は、GitHub のユーザー名を出す", () => {

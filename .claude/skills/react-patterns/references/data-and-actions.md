@@ -66,7 +66,7 @@ SKILL.md の「データの読み込み」「操作」の補足。新しく書�
 5. それ以外は例外にして `catch` で `console.error` に残し、決まった文（「処理に失敗しました。もう一度お試しください。」）を出す。
 6. `finally` で ref と state を下ろす。
 
-結果は `<ActionResult result={result} />` で出す。結果が出るとその囲みへフォーカスが移る。
+結果は `<ActionResult result={result} />` で出す。結果が出るとその囲みへフォーカスが移り、囲みの名前（結果の見出し）と説明（本文）が読まれる。結果の表示に `role="alert"`・`role="status"` を重ねない。
 
 `reload` は世代番号（`generation`）を増やしてから読み、戻ったときに番号が最新のときだけ `setLoad` する。表示中の内容は読み終わるまで残す（ちらつかせない）。
 
@@ -75,5 +75,5 @@ SKILL.md の「データの読み込み」「操作」の補足。新しく書�
 手本: `apps/web/src/pages/adminApproval.tsx` の `useAdminAction`、`ActionButton`、`RowConfirm`（中で共通の `components/ConfirmAction.tsx` を使う）と、結果の `components/ActionResult.tsx`
 
 - 承認・非承認・取り消しを足すときはこれらを使う。二重送信の防止（`pending`）、行の中の確認、Esc でやめる、やめたら開いたボタンへフォーカスを戻す、結果へフォーカスを移す、401 を「ログインし直す」にする、を引き受けている。
-- 一覧の読み込みは同じファイルの `useLatestLoad`（読み直しのあいだ前の一覧を出したまま）。表記の `formatJst`・`UserBadge` は残っていても使わず、`format.ts`・`UserLink`/`Avatar` を使う。
+- 一覧の読み込みは同じファイルの `useLatestLoad`（読み直しのあいだ前の一覧を出したまま。失敗の表示からやり直したときは読み込み中に戻す）。日時・ポイント・名前は `format.ts`・`Points`・`UserLink` を使う。
 - 承認以外の確認（辞退、入力の途中の「戻る」など）も、同じ `ConfirmAction` を使う。使い方と使う側の決まりは SKILL.md の「操作」。

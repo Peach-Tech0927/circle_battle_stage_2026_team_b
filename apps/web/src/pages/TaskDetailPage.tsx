@@ -10,8 +10,8 @@ import { Card } from "../components/Card";
 import { ConfirmAction } from "../components/ConfirmAction";
 import { LoadError, Loading } from "../components/LoadState";
 import { PageTitle } from "../components/PageTitle";
+import { Points } from "../components/Points";
 import { TextLink } from "../components/TextLink";
-import { formatPoints } from "../format";
 import { isId } from "../ids";
 import {
   closesAtLabel,
@@ -105,7 +105,9 @@ function TaskFacts({ task }: { task: MemberTask }) {
     <dl className="grid w-full grid-cols-2 gap-2 sm:grid-cols-3">
       <Fact label="種類">{TASK_TYPE_LABELS[task.type]}</Fact>
       <Fact label="ポイント">
-        <span className="font-num text-xl font-semibold">{formatPoints(task.rewardPoints)}</span>
+        <span className="font-num text-xl font-semibold">
+          <Points value={task.rewardPoints} />
+        </span>
       </Fact>
       <Fact label="募集">
         <Badge tone={recruitmentTone(task)}>{recruitmentLabel(task)}</Badge>
@@ -163,13 +165,20 @@ function BackToTasks() {
   );
 }
 
+/** 見つからないときの見出し */
+function notFoundTitle() {
+  return (
+    <PageTitle title="タスクが見つかりません">
+      削除されたか、URL が間違っている可能性があります。
+    </PageTitle>
+  );
+}
+
 function TaskNotFound() {
   return (
     <>
       <BackToTasks />
-      <PageTitle title="タスクが見つかりません">
-        削除されたか、URL が間違っている可能性があります。
-      </PageTitle>
+      {notFoundTitle()}
     </>
   );
 }
@@ -298,19 +307,31 @@ function TaskDetail({ taskId }: { taskId: string }) {
 
   const back = <BackToTasks />;
 
+  // どの表示でも、見出し（PageTitle）を戻るボタンのすぐ後ろの同じ位置に置く。
+  // 位置がそろっていると、読み込み中 → 表示・失敗 → やり直しのあいだも同じ h1 のまま中身だけが変わり、
+  // h1 にあるフォーカスが外れない（作り直されると、フォーカスが body に落ちる）
   if (load.state === "loading") {
     return (
       <>
         {back}
+        <PageTitle title="タスク" />
         <Loading />
       </>
     );
   }
-  if (load.state === "not_found") return <TaskNotFound />;
+  if (load.state === "not_found") {
+    return (
+      <>
+        {back}
+        {notFoundTitle()}
+      </>
+    );
+  }
   if (load.state === "error") {
     return (
       <>
         {back}
+        <PageTitle title="タスク" />
         <LoadError
           title="タスクを読み込めませんでした"
           reason={load.state === "error" ? load.reason : "failed"}
@@ -361,7 +382,8 @@ function TaskDetail({ taskId }: { taskId: string }) {
             <p>{cannotJoinMessage(task)}</p>
           ))}
 
-        {my !== null && my.status !== "completed" && (
+        {/* 判定の依頼の前（参加中）だけに出す。承認待ちでは、下の「運営の確認を待っています。」だけにする */}
+        {my?.status === "in_progress" && (
           <p>
             取り組んだ成果は Discord
             で提出してください。提出したら「判定をお願いする」を押すと、運営が確認します。

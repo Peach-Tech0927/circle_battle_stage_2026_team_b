@@ -20,7 +20,12 @@ export function AdminHomePage() {
       </Card>
 
       <Card title="タスク">
-        <p>メンバーが取り組むタスクを作成します。</p>
+        <p>
+          タスクの一覧から、タスクごとの参加者を確かめられます。新しいタスクもここから作成します。
+        </p>
+        <ButtonLink to="/admin/tasks" variant="outline">
+          タスクの一覧を見る
+        </ButtonLink>
         <ButtonLink to="/admin/tasks/new">タスクを作成する</ButtonLink>
       </Card>
 

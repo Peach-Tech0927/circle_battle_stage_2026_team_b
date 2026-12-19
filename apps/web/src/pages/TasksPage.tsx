@@ -1,47 +1,41 @@
 import {
   LIST_LIMIT,
   type MemberTask,
-  type MemberTaskList,
   TASK_TYPE_LABELS,
   TASK_TYPES,
   type TaskType,
-  memberTaskListSchema,
 } from "@app/shared";
 import { Link, useSearchParams } from "react-router";
-import { client, responseError } from "../api";
 import { Badge } from "../components/Badge";
 import { LoadError, Loading } from "../components/LoadState";
 import { PageTitle } from "../components/PageTitle";
 import { PillNav } from "../components/PillNav";
 import { WeekRankingPanel } from "../components/WeekRankingPanel";
+import { pointsSpeech } from "../format";
 import {
   closesAtLabel,
+  isSubdued,
   myStatusLabel,
   myStatusTone,
   participantLabel,
   recruitmentLabel,
   recruitmentTone,
 } from "../taskDisplay";
+import { fetchTasks } from "../tasksApi";
 import { useLoad } from "../useLoad";
 
 // タスク一覧（/tasks）。種類ごとに分けて並べ、上のタブで 1 つの種類に絞れる。
 // 絞り込みは URL のクエリ（?type=growth）に持たせ、「戻る」や URL の共有で同じ表示に戻れるようにする。
 // 満員・募集終了のタスクも開けるよう、一覧には残す。
 
-async function fetchTasks(): Promise<MemberTaskList> {
-  const res = await client.api.tasks.$get();
-  if (!res.ok) throw responseError(res.status);
-  return memberTaskListSchema.parse(await res.json());
-}
-
 /** URL のクエリから絞り込む種類を読む。指定がないか、知らない値ならすべて（null） */
 function typeFrom(value: string | null): TaskType | null {
   return TASK_TYPES.find((type) => type === value) ?? null;
 }
 
-/** ポイントの丸い札。成長タスクは緑、それ以外はピンク。募集していないタスクは灰色にして控えめにする */
+/** ポイントの丸い札。成長タスクは緑、それ以外はピンク。控えめに出すタスク（isSubdued）は灰色にする */
 function PointBubble({ task }: { task: MemberTask }) {
-  const closed = task.recruitmentStatus !== "open";
+  const closed = isSubdued(task);
   const color = closed
     ? "bg-sand-200 text-ink-muted"
     : task.type === "growth"
@@ -51,15 +45,20 @@ function PointBubble({ task }: { task: MemberTask }) {
     <span
       className={`row-span-2 flex h-14 min-w-14 shrink-0 flex-col items-center justify-center rounded-2xl px-1.5 sm:row-span-1 sm:h-16 sm:min-w-16 ${color}`}
     >
-      {/* 4 桁以上（最大 10000）は、札からはみ出さないよう文字を小さくする */}
+      {/* 4 桁以上（最大 10000）は、札からはみ出さないよう文字を小さくする。
+          数字と単位は見た目のためだけに分けているので隠し、読み上げ用の文を札の中に置く */}
       <span
+        aria-hidden="true"
         className={`font-num leading-none font-bold ${
           task.rewardPoints >= 1000 ? "text-lg" : "text-xl sm:text-2xl"
         }`}
       >
         {task.rewardPoints}
       </span>
-      <span className="font-num text-xs font-semibold">pt</span>
+      <span aria-hidden="true" className="font-num text-xs font-semibold">
+        pt
+      </span>
+      <span className="sr-only">{pointsSpeech(task.rewardPoints)}</span>
     </span>
   );
 }
@@ -69,7 +68,7 @@ function PointBubble({ task }: { task: MemberTask }) {
  * （読み上げでは、リンクの名前はタイトルだけになる）
  */
 function TaskRow({ task }: { task: MemberTask }) {
-  const closed = task.recruitmentStatus !== "open";
+  const closed = isSubdued(task);
   return (
     <li
       className={`relative grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-2 rounded-3xl p-4 transition-shadow sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:gap-x-5 sm:pr-5 ${

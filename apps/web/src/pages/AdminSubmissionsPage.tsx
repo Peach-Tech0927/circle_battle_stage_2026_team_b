@@ -12,14 +12,14 @@ import { ActionResult } from "../components/ActionResult";
 import { Card } from "../components/Card";
 import { LoadError, Loading } from "../components/LoadState";
 import { PageTitle } from "../components/PageTitle";
+import { Points } from "../components/Points";
 import { TextLink } from "../components/TextLink";
-import { displayName } from "../format";
+import { UserLink } from "../components/UserLink";
+import { displayName, formatDateTime } from "../format";
 import {
   ActionButton,
   RowConfirm,
   type RowActions,
-  UserBadge,
-  formatJst,
   useAdminAction,
   useLatestLoad,
 } from "./adminApproval";
@@ -153,7 +153,7 @@ function SubmissionRow({ item, mine, actions }: RowProps<AdminSubmission>) {
   const label = `${displayName(item.user)} さんの「${item.task.title}」`;
   return (
     <li className="flex flex-col gap-3 rounded-2xl bg-sand-50 p-4">
-      <UserBadge user={item.user} />
+      <UserLink user={item.user} />
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
         <dt className="font-bold text-ink-muted">タスク</dt>
         <dd className="break-all">
@@ -162,9 +162,11 @@ function SubmissionRow({ item, mine, actions }: RowProps<AdminSubmission>) {
         <dt className="font-bold text-ink-muted">種類</dt>
         <dd>{TASK_TYPE_LABELS[item.task.type]}</dd>
         <dt className="font-bold text-ink-muted">配点</dt>
-        <dd>{item.task.rewardPoints} ポイント</dd>
+        <dd>
+          <Points value={item.task.rewardPoints} />
+        </dd>
         <dt className="font-bold text-ink-muted">依頼の日時</dt>
-        <dd>{formatJst(item.submittedAt)}</dd>
+        <dd>{formatDateTime(item.submittedAt)}</dd>
       </dl>
       {mine ? (
         <p className="text-sm text-ink-muted">
@@ -204,16 +206,18 @@ function RecentGrantRow({ item, mine, actions }: RowProps<AdminRecentGrant>) {
   const label = `${displayName(item.user)} さんの「${item.taskTitle}」`;
   return (
     <li className="flex flex-col gap-3 rounded-2xl bg-sand-50 p-4">
-      <UserBadge user={item.user} />
+      <UserLink user={item.user} />
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
         <dt className="font-bold text-ink-muted">タスク</dt>
         <dd className="break-all">
           <TextLink to={`/admin/tasks/${item.taskId}/participants`}>{item.taskTitle}</TextLink>
         </dd>
         <dt className="font-bold text-ink-muted">付けたポイント</dt>
-        <dd>{item.points} ポイント</dd>
+        <dd>
+          <Points value={item.points} />
+        </dd>
         <dt className="font-bold text-ink-muted">承認の日時</dt>
-        <dd>{formatJst(item.createdAt)}</dd>
+        <dd>{formatDateTime(item.createdAt)}</dd>
       </dl>
       {mine ? (
         <p className="text-sm text-ink-muted">自分の分は取り消せません。</p>

@@ -1,7 +1,8 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { describedText, findResult } from "../../test/result";
 import { AuthProvider } from "../auth";
 import { AdminTaskNewPage } from "./AdminTaskNewPage";
 
@@ -20,12 +21,13 @@ afterEach(() => {
 });
 
 function renderPage() {
-  // useNavigate などを使うので、ルーターの中に置く。「戻る」の行き先を確かめるため、ホームも置く
+  // useNavigate などを使うので、ルーターの中に置く。「戻る」の行き先を確かめるため、運営画面とメンバー画面のホームも置く
   render(
     <MemoryRouter initialEntries={["/admin/tasks/new"]}>
       <Routes>
         <Route path="/admin/tasks/new" element={<AdminTaskNewPage />} />
-        <Route path="/" element={<p>ホームの画面</p>} />
+        <Route path="/admin" element={<p>運営画面のホーム</p>} />
+        <Route path="/" element={<p>メンバー画面のホーム</p>} />
       </Routes>
     </MemoryRouter>,
   );
@@ -58,7 +60,9 @@ test("空のまま投稿すると、必須の項目にエラーが出て、API �
   renderPage();
   await userEvent.click(screen.getByRole("button", { name: "投稿" }));
 
-  expect(screen.getByRole("alert").textContent).toContain("入力内容を確認してください");
+  expect(describedText(await findResult("タスクを作成できませんでした"))).toContain(
+    "入力内容を確認してください",
+  );
   expect(screen.getByText("＊タイトルを入力してください")).toBeTruthy();
   expect(screen.getByText("＊説明を入力してください")).toBeTruthy();
   expect(screen.getByText("＊種類は成長タスクか貢献タスクを選んでください")).toBeTruthy();
@@ -187,10 +191,10 @@ describe("エラーの要約とフォーカス", () => {
     renderPage();
     await userEvent.click(screen.getByRole("button", { name: "投稿" }));
 
-    const alert = screen.getByRole("alert");
-    expect(alert.parentElement).toBe(document.activeElement);
+    // 要約の囲みにフォーカスが移る（findResult が確かめる）
+    const summary = await findResult("タスクを作成できませんでした");
     expect(
-      within(alert)
+      within(summary)
         .getAllByRole("link")
         .map((link) => link.textContent),
     ).toEqual([
@@ -204,14 +208,16 @@ describe("エラーの要約とフォーカス", () => {
   test("要約のリンクを押すと、その項目の入力欄へフォーカスが移る", async () => {
     renderPage();
     await userEvent.click(screen.getByRole("button", { name: "投稿" }));
-    const alert = screen.getByRole("alert");
+    const summary = await findResult("タスクを作成できませんでした");
 
-    await userEvent.click(within(alert).getByRole("link", { name: "タイトルを入力してください" }));
+    await userEvent.click(
+      within(summary).getByRole("link", { name: "タイトルを入力してください" }),
+    );
     expect(document.activeElement).toBe(screen.getByLabelText(/タイトル/));
 
     // 種類はラジオボタンのまとまりなので、最初の選択肢へ移る
     await userEvent.click(
-      within(alert).getByRole("link", { name: "種類は成長タスクか貢献タスクを選んでください" }),
+      within(summary).getByRole("link", { name: "種類は成長タスクか貢献タスクを選んでください" }),
     );
     expect(document.activeElement).toBe(screen.getByRole("radio", { name: "成長タスク" }));
   });
@@ -222,7 +228,7 @@ describe("エラーの要約とフォーカス", () => {
     await userEvent.click(within(group(/定員/)!).getByRole("radio", { name: "あり" }));
     await userEvent.click(screen.getByRole("button", { name: "投稿" }));
     const links = () =>
-      within(screen.getByRole("alert"))
+      within(screen.getByRole("group", { name: "タスクを作成できませんでした" }))
         .getAllByRole("link")
         .map((link) => link.textContent);
     expect(links()).toContain("定員を整数で入力してください");
@@ -236,11 +242,11 @@ describe("エラーの要約とフォーカス", () => {
     renderPage();
     const submitButton = screen.getByRole("button", { name: "投稿" });
     await userEvent.click(submitButton);
-    expect(screen.getByRole("alert").parentElement).toBe(document.activeElement);
+    const summary = await findResult("タスクを作成できませんでした");
 
     await userEvent.click(submitButton);
     expect(document.activeElement).not.toBe(submitButton);
-    expect(screen.getByRole("alert").parentElement).toBe(document.activeElement);
+    expect(document.activeElement).toBe(summary);
   });
 
   test("API が項目のエラーを返したときも、要約と項目の下に出す", async () => {
@@ -266,10 +272,9 @@ describe("エラーの要約とフォーカス", () => {
     await userEvent.type(screen.getByLabelText("締め切り日時"), jstInputDaysLater(1));
     await userEvent.click(screen.getByRole("button", { name: "投稿" }));
 
-    const alert = await screen.findByRole("alert");
-    await waitFor(() => expect(alert.parentElement).toBe(document.activeElement));
+    const summary = await findResult("タスクを作成できませんでした");
     expect(
-      within(alert).getByRole("link", { name: "締め切りは現在より後の日時にしてください" }),
+      within(summary).getByRole("link", { name: "締め切りは現在より後の日時にしてください" }),
     ).toBeTruthy();
     expect(screen.getByText("＊締め切りは現在より後の日時にしてください")).toBeTruthy();
   });
@@ -384,11 +389,10 @@ describe("成功したとき", () => {
     await fillContribution();
     await userEvent.click(screen.getByRole("button", { name: "投稿" }));
 
-    const status = await screen.findByRole("status");
-    expect(status.textContent).toContain("タスクを作成しました");
-    await waitFor(() => expect(status.parentElement).toBe(document.activeElement));
+    const result = await findResult("タスクを作成しました");
+    expect(describedText(result)).toContain("「部室の掃除」を作成しました。");
     expect(
-      within(status).getByRole("link", { name: "作成したタスクを見る" }).getAttribute("href"),
+      within(result).getByRole("link", { name: "作成したタスクを見る" }).getAttribute("href"),
     ).toBe("/tasks/task-1");
   });
 });
@@ -421,10 +425,10 @@ describe("残りの文字数", () => {
 });
 
 describe("戻る", () => {
-  test("何も入力していなければ、確かめずに戻る", async () => {
+  test("何も入力していなければ、確かめずに戻る。URL を直接開いていたら、運営画面のホームへ戻る", async () => {
     renderPage();
     await userEvent.click(screen.getByRole("button", { name: "戻る" }));
-    expect(screen.getByText("ホームの画面")).toBeTruthy();
+    expect(screen.getByText("運営画面のホーム")).toBeTruthy();
   });
 
   test("入力の途中なら確認を出し、問いかけの文に初期フォーカス。Esc で閉じて「戻る」へフォーカスを戻す", async () => {
@@ -456,7 +460,7 @@ describe("戻る", () => {
     await userEvent.type(screen.getByLabelText(/タイトル/), "部室");
     await userEvent.click(screen.getByRole("button", { name: "戻る" }));
     await userEvent.click(screen.getByRole("button", { name: "内容を消して戻る" }));
-    expect(screen.getByText("ホームの画面")).toBeTruthy();
+    expect(screen.getByText("運営画面のホーム")).toBeTruthy();
   });
 });
 
@@ -490,8 +494,10 @@ test("ログインの期限が切れていたら（401）、ログインし直�
   await userEvent.type(screen.getByLabelText(/説明/), "自分のリポジトリに README を足す");
   await userEvent.click(screen.getByRole("button", { name: "投稿" }));
 
-  const alert = await screen.findByRole("alert");
-  expect(alert.textContent).toContain("ログインの期限が切れました");
-  const relogin = screen.getByRole("button", { name: "ログインし直す" });
-  await waitFor(() => expect(document.activeElement?.contains(relogin)).toBe(true));
+  const result = await findResult("ログインの期限が切れました");
+  // ログインし直すと、ログイン状態を確かめ直すあいだにこのページが外れて入力が消えるので、先に伝える
+  expect(describedText(result)).toBe(
+    "ログインし直してください。ログインし直すと、入力した内容は消えます。必要な内容は、先に控えてください。",
+  );
+  expect(within(result).getByRole("button", { name: "ログインし直す" })).toBeTruthy();
 });

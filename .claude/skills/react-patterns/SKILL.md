@@ -11,29 +11,31 @@ description: "apps/web（React 19 + react-router + Tailwind v4 + index.css の�
 
 このリポジトリには、読み込み・エラー・表記・見た目の道具がすでに揃っている。新しく作る前に必ず探し、あれば使う。似たものを作ると、表記や 401 の扱いが画面ごとにずれていく（実際に運営画面で起きた）。
 
-| 用途                                          | 使うもの                                                                                     | 場所                                                                    |
-| --------------------------------------------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| 画面を開いたときの読み込み                    | `useLoad`                                                                                    | `apps/web/src/useLoad.ts`                                               |
-| 「もっと見る」で続きを足す一覧                | `usePagedList` と `LoadMore`                                                                 | `apps/web/src/usePagedList.ts`、`apps/web/src/components/LoadState.tsx` |
-| 読み込み中・失敗・401 の表示                  | `Loading`、`LoadError`（`reason="unauthorized"` で再ログインの案内になる）、`SessionExpired` | `apps/web/src/components/LoadState.tsx`                                 |
-| API の失敗を例外にする                        | `responseError`、`failureOf`、`UnauthorizedError`                                            | `apps/web/src/api.ts`                                                   |
-| URL から来た ID の形                          | `isId`                                                                                       | `apps/web/src/ids.ts`                                                   |
-| 取り消せない操作の前の確認                    | `ConfirmAction`                                                                              | `apps/web/src/components/ConfirmAction.tsx`                             |
-| ボタンで行った操作の結果（成功・失敗・401）   | `ActionResult`（値の型は `ActionResultValue`）                                               | `apps/web/src/components/ActionResult.tsx`                              |
-| 日時・ポイント・順位・名前                    | `formatDateTime`、`formatPoints`、`formatSignedPoints`、`formatRank`、`displayName`          | `apps/web/src/format.ts`                                                |
-| タイトル・説明の文字数（「残り◯文字」）       | `taskTextLength`、`TASK_TITLE_MAX`、`TASK_DESCRIPTION_MAX`                                   | `packages/shared/src/index.ts`                                          |
-| タスクの状態の言葉                            | `recruitmentLabel`、`myStatusLabel`、`conflictMessage` など                                  | `apps/web/src/taskDisplay.ts`                                           |
-| ボタン・リンク                                | `Button`、`ButtonLink`、`ButtonAnchor`、`TextLink`、`focusRing`                              | `apps/web/src/components/Button.tsx`、`TextLink.tsx`                    |
-| 枠・結果表示・見出し                          | `Card`、`Notice`、`PageTitle`、`Badge`                                                       | `apps/web/src/components/`                                              |
-| ユーザーの表示                                | `UserLink`（アイコン + ページへのリンク）、`Avatar`                                          | `apps/web/src/components/`                                              |
-| ログイン中の人                                | `useMe`（ログイン必須のページ）、`useAuth`                                                   | `apps/web/src/auth.tsx`                                                 |
-| 画面と API で共有する型・zod スキーマ・ラベル | `createTaskSchema`、`TASK_TYPE_LABELS` など                                                  | `packages/shared/src/index.ts`                                          |
+| 用途                                                       | 使うもの                                                                                      | 場所                                                                    |
+| ---------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| 画面を開いたときの読み込み                                 | `useLoad`                                                                                     | `apps/web/src/useLoad.ts`                                               |
+| 「もっと見る」で続きを足す一覧                             | `usePagedList` と `LoadMore`                                                                  | `apps/web/src/usePagedList.ts`、`apps/web/src/components/LoadState.tsx` |
+| 読み込み中・失敗・401 の表示                               | `Loading`、`LoadError`（`reason="unauthorized"` で再ログインの案内になる）、`SessionExpired`  | `apps/web/src/components/LoadState.tsx`                                 |
+| API の失敗を例外にする                                     | `responseError`、`failureOf`、`UnauthorizedError`                                             | `apps/web/src/api.ts`                                                   |
+| URL から来た ID の形                                       | `isId`                                                                                        | `apps/web/src/ids.ts`                                                   |
+| 取り消せない操作の前の確認                                 | `ConfirmAction`                                                                               | `apps/web/src/components/ConfirmAction.tsx`                             |
+| ボタンで行った操作の結果（成功・失敗・401）                | `ActionResult`（値の型は `ActionResultValue`）                                                | `apps/web/src/components/ActionResult.tsx`                              |
+| 日時・ポイント・順位・名前                                 | `formatDateTime`、`formatPoints`、`formatSignedPoints`、`formatRank`、`displayName`           | `apps/web/src/format.ts`                                                |
+| ポイントの表示（見える「10pt」と読み上げの「10ポイント」） | `Points`（`signed` で「+10pt」）。数字と単位を分けて書く箇所の読み上げ用の文は `pointsSpeech` | `apps/web/src/components/Points.tsx`、`apps/web/src/format.ts`          |
+| タイトル・説明の文字数（「残り◯文字」）                    | `taskTextLength`、`TASK_TITLE_MAX`、`TASK_DESCRIPTION_MAX`                                    | `packages/shared/src/index.ts`                                          |
+| タスクの状態の言葉                                         | `recruitmentLabel`、`myStatusLabel`、`conflictMessage`、`isSubdued` など                      | `apps/web/src/taskDisplay.ts`                                           |
+| 押すと消えるボタンのあとのフォーカス                       | `focusPageTitle`（いまのページの h1 へ移す）                                                  | `apps/web/src/components/PageTitle.tsx`                                 |
+| ボタン・リンク                                             | `Button`、`ButtonLink`、`ButtonAnchor`、`TextLink`、`focusRing`                               | `apps/web/src/components/Button.tsx`、`TextLink.tsx`                    |
+| 枠・結果表示・見出し                                       | `Card`、`Notice`、`PageTitle`、`Badge`                                                        | `apps/web/src/components/`                                              |
+| ユーザーの表示                                             | `UserLink`（アイコン + ページへのリンク）、`Avatar`                                           | `apps/web/src/components/`                                              |
+| ログイン中の人                                             | `useMe`（ログイン必須のページ）、`useAuth`                                                    | `apps/web/src/auth.tsx`                                                 |
+| 画面と API で共有する型・zod スキーマ・ラベル              | `createTaskSchema`、`TASK_TYPE_LABELS` など                                                   | `packages/shared/src/index.ts`                                          |
 
 部品が足りないときは、README の「見た目の作り方」の色・形の決まりに沿って `apps/web/src/components/` に足す。使えない理由があって既存のものを使わないときは、その理由をユーザーに伝える。
 
 ### 手本にしないもの
 
-運営画面では、共通の道具と役割が重なる独自版を作ったために、メンバー画面と表記や 401 の扱いがずれたことがある。表示名・確認・結果の表示・401 の扱いは共通の部品に寄せたが、`apps/web/src/pages/adminApproval.tsx` の `formatJst`（`formatDateTime` と書式が違う）と `UserBadge`（`UserLink` / `Avatar` と見た目が違う）は残っていて、運営の画面が使っている。新しいコードではまねせず `format.ts` と `UserLink` / `Avatar` を使う。名前は `me.name ?? me.githubUsername` をその場で書かず、必ず `displayName` を通す（空・見えない文字だけの名前と、向きの制御文字を扱っている）。直す作業を頼まれたときは、共通の道具に寄せる。
+運営画面では、共通の道具と役割が重なる独自版（日時の `formatJst`、名前の `UserBadge`）を作ったために、メンバー画面と表記や見た目がずれたことがある。いまは運営の画面も `format.ts`・`Points`・`UserLink` を使っている。運営用だからといって、日時・ポイント・名前を出す関数や部品を別に作らない。名前は `me.name ?? me.githubUsername` をその場で書かず、必ず `displayName` を通す（空・見えない文字だけの名前と、向きの制御文字を扱っている）。
 
 同じファイルの `useLatestLoad` は、読み直しのあいだも前の一覧を出したままにする運営画面用の読み込みで、401 も `failureOf` で分けている。運営の一覧で使うのはよいが、メンバー画面の読み込みは `useLoad` を使い、3 つ目の読み込みの仕組みを作らない。
 
@@ -86,11 +88,12 @@ description: "apps/web（React 19 + react-router + Tailwind v4 + index.css の�
 - **処理中は文言でも示す**（「送信中…」「投稿中…」）。
 - **成功したら、サーバーの最新を読み直す**。応答が一部の項目だけのことがある（参加の API は自分の進捗だけを返す）。読み直しが終わるまで操作を受け付けない。
 - **409 は「状態が変わっていた」なので、理由を伝えて読み直す**（`conflictMessage`）。404 も読み直して「見つかりません」に任せる。
-- **結果は `ActionResult`（`components/ActionResult.tsx`）で出す**。`ActionResultValue`（`{ kind: "success" | "error", title, message? }` か `{ kind: "unauthorized" }`）を state に持って渡すと、結果が出たときにその囲みへフォーカスを移す。押したボタンが消える操作（行が一覧から消える、「やります」が「判定をお願いする」に替わる）でも、フォーカスが `body` に落ちない。`TaskDetailPage`、`AdminSubmissionsPage`、`AdminParticipantsPage` が使っている。
+- **結果は `ActionResult`（`components/ActionResult.tsx`）で出す**。`ActionResultValue`（`{ kind: "success" | "error", title, message? }` か `{ kind: "unauthorized" }`）を state に持って渡すと、結果が出たときにその囲みへフォーカスを移す。押したボタンが消える操作（行が一覧から消える、「やります」が「判定をお願いする」に替わる）でも、フォーカスが `body` に落ちない。囲みは `role="group"` で、結果の見出しを名前（`aria-labelledby`）、本文を説明（`aria-describedby`）にしてある。読み上げはこのフォーカスの移動の 1 回だけにするため、中の `Notice`・`SessionExpired` は `live={false}` にしている。結果の表示に `role="alert"`・`role="status"` を重ねない。`TaskDetailPage`、`AdminSubmissionsPage`、`AdminParticipantsPage` が使っている。
+- **押すと読み込み中に替わって消えるボタン**（「もう一度読み込む」など）は、押したら先に `focusPageTitle()` でページの h1 へフォーカスを移す（`LoadError` は中でそうしている）。読み込み中と結果のあいだで h1 を作り直さない（`TaskDetailPage` は読み込み中・失敗・見つからないでも同じ位置に `PageTitle` を置いている）。
 - **401 はログインし直す案内にする**。読み込みなら `LoadError` に `reason="unauthorized"`、操作なら `ActionResult` に `{ kind: "unauthorized" }` を渡すと、共通の `SessionExpired`（「ログインし直す」）が出る。「ログインしてください」の一文だけで終わらせない。
 - **利用者には決まった文だけを見せ、例外の中身は `console.error` に残す**。`e.message` や「API が 500 を返しました」を画面に出さない。
-- 運営の承認系の操作を足すときは `adminApproval.tsx` の `useAdminAction`・`ActionButton`・`RowConfirm` を使う。ただし、残っている `formatJst`・`UserBadge` は上のとおり手本にしない。
-- **確認の表示は `components/ConfirmAction.tsx` を使う。画面ごとに作らない。** 問いかけ（`question`）・補足（`detail`）・確定ボタンの名前（`confirmLabel`。「辞退を確定する」のように操作名にする）・やめるボタンの名前（`cancelLabel`、既定は「やめる」）・確認を開いたボタン（`opener`）・応答待ち（`busy`）を渡す。この部品が次を引き受けているので、使う側で同じことを書かない。
+- 運営の承認系の操作を足すときは `adminApproval.tsx` の `useAdminAction`・`ActionButton`・`RowConfirm` を使う。`ActionButton` は、行ごとに同じ名前のボタンが並んでも区別できるよう、読み上げ用に相手（「桃 花子 さんの『写真を撮る』」）を添えている。
+- **確認の表示は `components/ConfirmAction.tsx` を使う。画面ごとに作らない。** 問いかけ（`question`）・補足（`detail`。元に戻せるか、戻すにはどうするかを書く）・確定ボタンの名前（`confirmLabel`。「辞退を確定する」のように操作名にする）・取り消せない操作なら確定ボタンを赤くする `danger`・やめるボタンの名前（`cancelLabel`、既定は「やめる」）・確認を開いたボタン（`opener`）・応答待ち（`busy`）を渡す。この部品が次を引き受けているので、使う側で同じことを書かない。
   - 開いたら問いかけの文にフォーカスを移す（確定ボタンには移さない）
   - `role="group"` で問いかけを名前にし、`role="status"` の中には置かない
   - Esc か「やめる」でやめ、`opener` へフォーカスを戻す
@@ -101,7 +104,7 @@ description: "apps/web（React 19 + react-router + Tailwind v4 + index.css の�
 
 `apps/web/src/pages/AdminTaskNewPage.tsx` が手本。2 つ目のフォームを作るときは、そこにある `Field`、`RadioOptions`、`describedBy`、`toFieldErrors`、`RemainingCount`、`SubmitResult`、`toInteger` を `components/` などに切り出して共有する。コピーして増やさない。どれもそのファイルの中だけの関数で export されていないので、切り出すところから始める。
 
-`SubmitResult` と `ActionResult` の使い分け: ボタン 1 つで行う操作の結果は `ActionResult`。フォームの送信の結果は `SubmitResult` の形（成功なら作ったものへのリンク、失敗なら項目ごとのエラーへのリンクを並べた要約、401 なら `SessionExpired`。出たらフォーカスを移し、フォームの上にあるのでページの先頭までスクロールする）。
+`SubmitResult` と `ActionResult` の使い分け: ボタン 1 つで行う操作の結果は `ActionResult`。フォームの送信の結果は `SubmitResult` の形（成功なら作ったものへのリンク、失敗なら項目ごとのエラーへのリンクを並べた要約、401 なら `SessionExpired` に、ログインし直すと入力が消えることを添える。出たらフォーカスを移し、フォームの上にあるのでページの先頭までスクロールする）。囲みの作り（`role="group"`、見出しを名前・本文を説明、中は live にしない）は `ActionResult` と同じ。
 
 - **送る前に、API と同じ zod スキーマ（`packages/shared`）で `safeParse` する**。決まりを画面とサーバーで二重に書かないため。「いま」で決まる決まり（締め切りは未来だけ）は、API と同じ `closesAtPastIssues(input, new Date())` も呼ぶ。スキーマに何を確かめさせるか（長さ・範囲・日時・Unicode）は `validation-checks` を見る。
 - 整数の欄は `type="text"` + `inputMode="numeric"` にし、`toInteger` で直す（全角数字を半角に、数字だけの文字列のときだけ数値）。文字数の上限がある欄には「残り◯文字」を `taskTextLength` で出し、`aria-describedby` に含める（`RemainingCount`）。
@@ -131,7 +134,7 @@ effect は「React の外のものと同期する」ときだけ使う（`docume
 - **色は `apps/web/src/index.css` の `@theme` で決めたものだけを使い、色コードを直書きしない**（`text-ink`、`text-ink-muted`、`bg-cream`、`bg-sand-50`、`bg-pink-300`、`text-pink-700` など）。Tailwind 既定の色（`gray-*`・`blue-*` など）は消してあり、書いても CSS が出ない（エラーにもならないので見落としやすい）。
 - 白い面は `rounded-3xl bg-white shadow-soft`（`Card`）、ボタンや小さなラベルは `rounded-full`。数字は `font-num`（Fredoka）。
 - ロゴのピンク `#F09DC1` は `pink-300`。白い文字を載せない（コントラスト比 2.04）。上の文字は `pink-900`。色の組み合わせを新しく作るときは `a11y-checks` の表で確かめる。
-- ボタンは `solid`（そのページで一番大事な操作 1 つ）→ `outline` → `text` の順に使い分ける。
+- ボタンは `solid`（そのページで一番大事な操作 1 つ）→ `outline` → `text` の順に使い分ける。`danger`（赤）は、確認の中の、取り消せない操作の確定ボタンだけに使う（`ConfirmAction` の `danger`）。
 - 長い英数字（GitHub のユーザー名、タスク名、URL）が入る要素には `min-w-0 break-all` を付ける（既存の `UserLink`、`TaskDetailPage` の説明と同じ）。
 - 新しいクラスを付けたら `pnpm fmt` でクラスの順番を揃える。
 

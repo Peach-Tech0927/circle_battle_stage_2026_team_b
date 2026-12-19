@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { callsTo, deferred, me, mockApi, publicUser, renderApp } from "../../test/fake-api";
 import { callsOf } from "../../test/tasks";
+import { spokenText, visibleText } from "../../test/text";
 
 /** テストで使うユーザーの ID。本番と同じく UUID の形にする */
 const U1 = "00000000-0000-4000-8000-0000000000b1";
@@ -36,15 +37,16 @@ test("名前・アイコン・GitHub のユーザー名・ポイントと順位�
   ).toBeTruthy();
   expect(screen.getByText(`@${U1}-gh`)).toBeTruthy();
   expect(document.querySelector('img[src="https://example.com/a.png"]')).not.toBeNull();
-  expect(screen.getByText("累計", { selector: "dt" }).nextElementSibling?.textContent).toBe(
-    "120pt順位: 2位",
-  );
-  expect(screen.getByText("今週", { selector: "dt" }).nextElementSibling?.textContent).toBe(
-    "20pt順位: —",
-  );
+  const standing = (label: string) =>
+    screen.getByText(label, { selector: "dt" }).nextElementSibling;
+  expect(visibleText(standing("累計"))).toBe("120pt順位: 2位");
+  expect(spokenText(standing("累計"))).toBe("120ポイント順位: 2位");
+  expect(visibleText(standing("今週"))).toBe("20pt順位: なし");
+  expect(spokenText(standing("今週"))).toBe("20ポイント順位: なし");
   const row = within(screen.getByRole("list", { name: "獲得履歴" })).getByRole("listitem");
   expect(row.textContent).toContain("『README を書く』をクリア");
-  expect(row.textContent).toContain("+20pt");
+  expect(visibleText(row)).toContain("+20pt");
+  expect(spokenText(row)).toContain("プラス20ポイント");
   expect(row.textContent).toContain("2026年12月19日 18:30");
   // ほかの人のページでは、マイページへの案内は出さない
   expect(screen.queryByText("あなたのページです")).toBeNull();

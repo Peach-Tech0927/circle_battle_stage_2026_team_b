@@ -1,39 +1,14 @@
-import { type PublicUser, adminApproveResponseSchema } from "@app/shared";
+import { adminApproveResponseSchema } from "@app/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { client, failureOf, type LoadFailure } from "../api";
 import type { ActionResultValue } from "../components/ActionResult";
-import { Avatar } from "../components/Avatar";
 import { Button } from "../components/Button";
 import { ConfirmAction } from "../components/ConfirmAction";
-import { displayName } from "../format";
+import { formatPoints, formatSignedPoints } from "../format";
 
 // 運営画面（承認画面 AdminSubmissionsPage、参加者の画面 AdminParticipantsPage、メンバーの画面 AdminMembersPage）で共通の道具。
-// 承認・非承認・取り消し・メンバーの無効化と解除の呼び出しと結果の文、読み直しの世代管理、日時とメンバーの表示をまとめる。
-// 結果の表示（ActionResult）と確認（ConfirmAction）は、メンバーの画面と共通の部品を使う。
-
-const jstFormat = new Intl.DateTimeFormat("ja-JP", {
-  timeZone: "Asia/Tokyo",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-});
-
-/** ISO 8601（UTC）を日本時間で出す。端末のタイムゾーンには左右されない */
-export function formatJst(iso: string): string {
-  return jstFormat.format(new Date(iso));
-}
-
-/** メンバーのアイコンと名前 */
-export function UserBadge({ user }: { user: PublicUser }) {
-  return (
-    <span className="flex min-w-0 items-center gap-2">
-      <Avatar url={user.avatarUrl} name={displayName(user)} />
-      <span className="min-w-0 font-bold break-all">{displayName(user)}</span>
-    </span>
-  );
-}
+// 承認・非承認・取り消し・メンバーの無効化と解除の呼び出しと結果の文、読み直しの世代管理をまとめる。
+// 結果の表示（ActionResult）と確認（ConfirmAction）、日時とポイントの書き方（format.ts）、名前（UserLink）は、メンバーの画面と共通のものを使う。
 
 /**
  * 一覧を読み、reload で読み直す。読み直しのたびに前の読み込みの結果を捨てる（effect の後片付けで ignore を立てる）。
@@ -64,15 +39,33 @@ export function useLatestLoad<T>(fetcher: () => Promise<T>) {
     };
   }, [fetcher, reloadCount]);
 
-  const reload = useCallback(() => setReloadCount((n) => n + 1), []);
+  // 失敗の表示からやり直すときは「読み込み中」に戻す（失敗のままだと、押しても何も変わらないように見える）。
+  // 一覧が出ているあいだの読み直し（操作のあと）は、今までどおり一覧を残す
+  const reload = useCallback(() => {
+    setState((current) => (current.status === "error" ? { status: "loading" } : current));
+    setReloadCount((n) => n + 1);
+  }, []);
 
   return { state, setState, reload };
 }
 
 export type ActionKind = "approve" | "reject" | "reverse" | "disable" | "enable";
 
-/** 操作の対象。label は結果の文に使う（例: 「◯◯ さんの『タスク名』」、メンバーの無効化・解除では「◯◯ さん」） */
-export type ActionTarget = { kind: ActionKind; id: string; label: string; points?: number };
+/**
+ * 操作の対象。label は結果の文に使う（例: 「◯◯ さんの『タスク名』」、メンバーの無効化・解除では「◯◯ さん」）。
+ * wording が "remove" のときは、非承認（reject）を「参加から外す」という言葉で出す。
+ * 判定の依頼が来ていない参加中の人に「非承認」と言うと、何を判定したのか分かりにくいため。呼ぶ API は非承認と同じ
+ */
+export type ActionTarget = {
+  kind: ActionKind;
+  id: string;
+  label: string;
+  points?: number;
+  wording?: "remove";
+};
+
+/** 参加から外す（参加中の人への非承認）か */
+const isRemove = (target: ActionTarget) => target.kind === "reject" && target.wording === "remove";
 
 const successTitles: Record<ActionKind, string> = {
   approve: "承認しました",
@@ -82,9 +75,14 @@ const successTitles: Record<ActionKind, string> = {
   enable: "有効に戻しました",
 };
 
+function successTitle(target: ActionTarget): string {
+  return isRemove(target) ? "参加から外しました" : successTitles[target.kind];
+}
+
 function successMessage(target: ActionTarget): string {
+  if (isRemove(target)) return `${target.label}を参加から外しました。`;
   if (target.kind === "approve") {
-    const points = target.points === undefined ? "" : `（+${target.points} ポイント）`;
+    const points = target.points === undefined ? "" : `（${formatSignedPoints(target.points)}）`;
     return `${target.label}を承認しました${points}。`;
   }
   if (target.kind === "reject") return `${target.label}を非承認にしました。`;
@@ -103,6 +101,10 @@ const failureTitles: Record<ActionKind, string> = {
   disable: "無効にできませんでした",
   enable: "有効に戻せませんでした",
 };
+
+function failureTitle(target: ActionTarget): string {
+  return isRemove(target) ? "参加から外せませんでした" : failureTitles[target.kind];
+}
 
 /** API が返した error を、利用者に伝える文にする */
 function failureMessage(status: number, error: string | undefined): string {
@@ -146,7 +148,11 @@ function callApi(kind: ActionKind, id: string) {
   }
 }
 
-/** 確認を挟む操作の、問いかけ・補足・確定ボタンの文。承認とメンバーの解除はあとで取り消せるので確認しない */
+/**
+ * 確認を挟む操作の、問いかけ・補足・確定ボタンの文。承認とメンバーの解除はあとで取り消せるので確認しない。
+ * 確認を挟む 3 つはどれも運営の画面からは元に戻せないか、戻しても元どおりにならないので、確定ボタンを赤くする（danger）。
+ * 補足には、元に戻せるかどうかを書く
+ */
 function confirmTexts(target: ActionTarget) {
   if (target.kind === "disable") {
     return {
@@ -154,21 +160,30 @@ function confirmTexts(target: ActionTarget) {
       detail:
         "ログイン中のセッションは切れ、参加中・承認待ちのタスクから外れます。獲得済みのポイントは残ります。有効に戻しても、外れたタスクは戻りません。",
       confirmLabel: "無効化を確定する",
+      danger: true,
     };
   }
   if (target.kind === "reject") {
+    const remove = isRemove(target);
     return {
-      question: `${target.label}を非承認にしますか？`,
-      detail: "参加が取り消されます。",
-      confirmLabel: "非承認を確定する",
+      question: remove
+        ? `${target.label}を参加から外しますか？`
+        : `${target.label}を非承認にしますか？`,
+      // 非承認の進捗は外れ（released）になり、運営の API では戻せない。メンバーは募集中なら参加し直せる
+      detail:
+        "参加が取り消されます。運営からは元に戻せません。続けるには、メンバーが参加し直す必要があります。",
+      confirmLabel: remove ? "参加から外す" : "非承認を確定する",
+      danger: true,
     };
   }
   if (target.kind === "reverse") {
-    const points = target.points === undefined ? "" : `${target.points} ポイントを差し引き、`;
+    const points = target.points === undefined ? "" : `${formatPoints(target.points)} を差し引き、`;
     return {
       question: `${target.label}の承認を取り消しますか？`,
-      detail: `${points}承認待ちに戻します。`,
+      // 取り消すと承認待ちに戻るので、もう一度承認できる（そのときの配点で付け直す）
+      detail: `${points}承認待ちに戻します。もう一度承認すれば、ポイントを付け直せます。`,
       confirmLabel: "取り消しを確定する",
+      danger: true,
     };
   }
   return null;
@@ -204,7 +219,7 @@ export function useAdminAction(onDone: (target: ActionTarget, ok: boolean) => vo
             : target.points;
         setResult({
           kind: "success",
-          title: successTitles[target.kind],
+          title: successTitle(target),
           message: successMessage({ ...target, points }),
         });
         onDone(target, true);
@@ -224,7 +239,7 @@ export function useAdminAction(onDone: (target: ActionTarget, ok: boolean) => vo
       }
       setResult({
         kind: "error",
-        title: failureTitles[target.kind],
+        title: failureTitle(target),
         message: failureMessage(status, error),
       });
       if (status === 409 || status === 404) onDone(target, false);
@@ -232,7 +247,7 @@ export function useAdminAction(onDone: (target: ActionTarget, ok: boolean) => vo
       console.error("運営の操作に失敗しました", e);
       setResult({
         kind: "error",
-        title: failureTitles[target.kind],
+        title: failureTitle(target),
         message: failureMessage(0, undefined),
       });
     } finally {
@@ -286,7 +301,10 @@ export type RowActions = Pick<
   "busy" | "locked" | "confirming" | "confirmingOpener" | "request" | "confirm" | "cancel"
 >;
 
-/** 行の中の操作ボタン 1 つ。押したボタンを控えて、確認をやめたときにフォーカスを戻せるようにする */
+/**
+ * 行の中の操作ボタン 1 つ。押したボタンを控えて、確認をやめたときにフォーカスを戻せるようにする。
+ * 同じ名前のボタンが行の数だけ並ぶので、読み上げでは誰の何への操作かを添える（「承認する（◯◯ さんの『タスク名』）」）
+ */
 export function ActionButton({
   target,
   actions,
@@ -306,6 +324,7 @@ export function ActionButton({
       onClick={(e) => actions.request(target, e.currentTarget)}
     >
       {children}
+      <span className="sr-only">（{target.label}）</span>
     </Button>
   );
 }
@@ -321,6 +340,7 @@ export function RowConfirm({ ids, actions }: { ids: string[]; actions: RowAction
       question={texts.question}
       detail={<p>{texts.detail}</p>}
       confirmLabel={texts.confirmLabel}
+      danger={texts.danger}
       opener={actions.confirmingOpener}
       busy={actions.busy}
       onConfirm={actions.confirm}

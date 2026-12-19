@@ -60,9 +60,20 @@ export function formatSignedPoints(points: number): string {
   return `${points > 0 ? "+" : ""}${points}pt`;
 }
 
-/** 順位を「3位」の形にする。合計が 0 以下で順位がない（null）ときは「—」 */
+/**
+ * ポイントを読み上げ用の文にする（「120ポイント」「マイナス10ポイント」、signed なら「プラス10ポイント」）。
+ * 「pt」「-」「+」は、読み上げソフトによって「ピーティー」「ハイフン」と読まれたり、読まれなかったりするため、
+ * 見える文字（formatPoints・formatSignedPoints）は隠し、代わりにこの文を読ませる（components/Points.tsx）
+ */
+export function pointsSpeech(points: number, signed = false): string {
+  if (points < 0) return `マイナス${-points}ポイント`;
+  if (signed && points > 0) return `プラス${points}ポイント`;
+  return `${points}ポイント`;
+}
+
+/** 順位を「3位」の形にする。合計が 0 以下で順位がない（null）ときは「なし」（記号の「—」は読み上げで読まれないことがあるため） */
 export function formatRank(rank: number | null): string {
-  return rank === null ? "—" : `${rank}位`;
+  return rank === null ? "なし" : `${rank}位`;
 }
 
 /**

@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { callsTo, me, mockApi, publicUser, renderApp } from "../../test/fake-api";
@@ -63,6 +63,22 @@ test("「もっと見る」で 401 なら、ボタンの代わりにログイン
   await userEvent.click(await screen.findByRole("button", { name: "もっと見る" }));
   expect(await screen.findByText("ログインの期限が切れました")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "もっと見る" })).toBeNull();
+  // 押した「もっと見る」が消えるので、フォーカスは body に落とさず案内の囲みへ移す
+  const relogin = screen.getByRole("button", { name: "ログインし直す" });
+  await waitFor(() => {
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement?.contains(relogin)).toBe(true);
+  });
+  // フォーカスを移す囲みは、名前と説明で読ませる。中に live region を重ねない（通知とフォーカスで二重に読まれないように）
+  const box = document.activeElement;
+  expect(box?.getAttribute("role")).toBe("group");
+  expect(document.getElementById(box?.getAttribute("aria-labelledby") ?? "")?.textContent).toBe(
+    "ログインの期限が切れました",
+  );
+  expect(document.getElementById(box?.getAttribute("aria-describedby") ?? "")?.textContent).toBe(
+    "ログインし直してください。",
+  );
+  expect(box?.querySelector('[role="alert"], [role="status"]')).toBeNull();
   expect(screen.queryByText("続きを読み込めませんでした")).toBeNull();
 
   auth.expire();

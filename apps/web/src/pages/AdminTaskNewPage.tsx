@@ -433,7 +433,8 @@ function RemainingCount({ id, value, max }: { id: string; value: string; max: nu
 /**
  * 送信の結果（成功・失敗）。結果が出るたびにここへフォーカスを移し、読み上げソフトにも伝える。
  * 失敗が 2 回続いて中身が同じでも、送信ボタンなどからフォーカスが移るので読み上げられる。
- * 失敗の中身は、項目ごとのエラーへのリンクの一覧（エラーの要約）
+ * 失敗の中身は、項目ごとのエラーへのリンクの一覧（エラーの要約）。
+ * ActionResult と同じく、読み上げはフォーカスの移動の 1 つだけにする（囲みを role="group" にして見出しを名前、本文を説明にし、中の Notice は live region にしない）
  */
 function SubmitResult({
   submit,
@@ -447,6 +448,17 @@ function SubmitResult({
   onJump: (name: FieldName) => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  const bodyId = useId();
+  /** 結果の囲み。フォーカスを移す先で、見出しを名前、本文を説明にする */
+  const boxProps = {
+    ref: box,
+    tabIndex: -1,
+    role: "group",
+    "aria-labelledby": titleId,
+    "aria-describedby": bodyId,
+    className: `rounded-2xl ${focusRing}`,
+  } as const;
 
   useEffect(() => {
     if (submit.status === "idle" || submit.status === "loading") return;
@@ -457,8 +469,14 @@ function SubmitResult({
 
   if (submit.status === "ok") {
     return (
-      <div ref={box} tabIndex={-1} className={`rounded-2xl ${focusRing}`}>
-        <Notice kind="success" title="タスクを作成しました">
+      <div {...boxProps}>
+        <Notice
+          kind="success"
+          title="タスクを作成しました"
+          live={false}
+          titleId={titleId}
+          bodyId={bodyId}
+        >
           <p>
             「{submit.title}」を作成しました。
             <TextLink to={`/tasks/${encodeURIComponent(submit.taskId)}`}>
@@ -472,16 +490,25 @@ function SubmitResult({
   }
   if (submit.status === "unauthorized") {
     return (
-      <div ref={box} tabIndex={-1} className={`rounded-2xl ${focusRing}`}>
-        <SessionExpired />
+      <div {...boxProps}>
+        {/* ログインし直すとログイン状態を確かめ直すあいだ、このページごと外れるので、入力した内容は消える */}
+        <SessionExpired live={false} titleId={titleId} bodyId={bodyId}>
+          ログインし直すと、入力した内容は消えます。必要な内容は、先に控えてください。
+        </SessionExpired>
       </div>
     );
   }
   if (submit.status === "error") {
     const items = (submit.items ?? []).filter((item) => errors[item.name]);
     return (
-      <div ref={box} tabIndex={-1} className={`rounded-2xl ${focusRing}`}>
-        <Notice kind="error" title="タスクを作成できませんでした">
+      <div {...boxProps}>
+        <Notice
+          kind="error"
+          title="タスクを作成できませんでした"
+          live={false}
+          titleId={titleId}
+          bodyId={bodyId}
+        >
           <p>{submit.message}</p>
           {items.length > 0 && (
             <ul className="mt-2 list-disc pl-6">
@@ -546,8 +573,8 @@ export function AdminTaskNewPage() {
   }
 
   function leave() {
-    // URL を直接開いたときは戻る先がないので、ホームへ移る
-    if (location.key === "default") navigate("/");
+    // URL を直接開いたときは戻る先がないので、運営画面のホームへ移る
+    if (location.key === "default") navigate("/admin");
     else navigate(-1);
   }
 

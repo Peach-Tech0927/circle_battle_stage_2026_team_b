@@ -3,6 +3,7 @@ import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { callsTo, me, mockApi, publicUser, renderApp } from "../../test/fake-api";
+import { spokenText, visibleText } from "../../test/text";
 
 // ホーム（/）の、あいさつの帯と今週のランキングの小窓。みんなの獲得は TimelineSection.test.tsx で確かめる。
 
@@ -65,11 +66,14 @@ test("あいさつに今週の順位と、今週・累計のポイント、参�
   const greeting = await screen.findByRole("region", { name: "あいさつ" });
   expect(await within(greeting).findByText("自分 さん、今週は 2位 です")).toBeTruthy();
   const stat = (label: string) =>
-    within(greeting).getByText(label, { selector: "dt" }).nextElementSibling?.textContent;
-  expect(stat("今週")).toBe("35pt");
-  expect(stat("累計")).toBe("120pt");
-  expect(stat("参加中")).toBe("1件");
-  expect(stat("承認待ち")).toBe("2件");
+    within(greeting).getByText(label, { selector: "dt" }).nextElementSibling;
+  // ポイントは、見える文字は「35pt」、読み上げでは「35ポイント」。件数はそのまま
+  expect(visibleText(stat("今週"))).toBe("35pt");
+  expect(spokenText(stat("今週"))).toBe("35ポイント");
+  expect(visibleText(stat("累計"))).toBe("120pt");
+  expect(spokenText(stat("累計"))).toBe("120ポイント");
+  expect(stat("参加中")?.textContent).toBe("1件");
+  expect(stat("承認待ち")?.textContent).toBe("2件");
   expect(within(greeting).getByRole("link", { name: "タスクを見る" }).getAttribute("href")).toBe(
     "/tasks",
   );
@@ -142,8 +146,11 @@ test("今週のランキングの小窓に上位 3 人を出し、自分の行�
   const rows = within(list).getAllByRole("listitem");
   expect(rows).toHaveLength(3);
   // 名前の前には、アイコン代わりの 1 文字目も入る
-  expect(rows[0]!.textContent).toMatch(/^1位.*あおい50pt$/);
-  expect(rows[1]!.textContent).toMatch(/^2位.*自分（あなた）30pt$/);
+  // 順位の「位」は読み上げ用にだけ置いている
+  expect(visibleText(rows[0])).toMatch(/^1.*あおい50pt$/);
+  expect(spokenText(rows[0])).toMatch(/^1位.*あおい50ポイント$/);
+  expect(visibleText(rows[1])).toMatch(/^2.*自分（あなた）30pt$/);
+  expect(spokenText(rows[1])).toMatch(/^2位.*自分（あなた）30ポイント$/);
   expect(screen.queryByText("だいち")).toBeNull();
   expect(screen.getByRole("link", { name: "ランキングを見る" }).getAttribute("href")).toBe(
     "/ranking",
@@ -195,7 +202,7 @@ test("数字の読み込みに失敗したあと「もう一度読み込む」�
 
   const greeting = screen.getByRole("region", { name: "あいさつ" });
   expect(
-    (await within(greeting).findByText("今週", { selector: "dt" })).nextElementSibling?.textContent,
+    visibleText((await within(greeting).findByText("今週", { selector: "dt" })).nextElementSibling),
   ).toBe("15pt");
   expect(callsTo(fetchMock, "/api/me/summary")).toHaveLength(2);
 });

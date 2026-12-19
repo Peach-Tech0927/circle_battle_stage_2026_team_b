@@ -9,7 +9,8 @@ import { Button, focusRing } from "./Button";
  *   - Esc か「やめる」でやめる。やめたら、確認を開いたボタン（opener）へフォーカスを戻す
  *   - 確定したら、応答が返るまで確認を開いたまま「送信中…」と出す（busy）。そのあいだはやめられない。
  *     結果が出たら呼び出し側が確認を閉じ、結果の表示（ActionResult）へフォーカスを移す
- * 確定のボタンは、操作の名前（「辞退を確定する」など）で何が起きるかが分かるようにする
+ * 確定のボタンは、操作の名前（「辞退を確定する」など）で何が起きるかが分かるようにする。
+ * danger を付けると、確定のボタンを赤くし、取り消せない操作だと見た目でも分かるようにする（運営の非承認・承認の取り消し・メンバーの無効化）
  */
 export function ConfirmAction({
   question,
@@ -19,6 +20,7 @@ export function ConfirmAction({
   opener,
   busy = false,
   size = "sm",
+  danger = false,
   onConfirm,
   onCancel,
 }: {
@@ -32,6 +34,8 @@ export function ConfirmAction({
   /** 確定して応答を待っているあいだ。確定のボタンを「送信中…」にし、やめられないようにする。送信の二重防止は呼び出し側で行う */
   busy?: boolean;
   size?: "sm" | "md";
+  /** 確定のボタンを危険の見た目（赤）にする */
+  danger?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
@@ -69,7 +73,12 @@ export function ConfirmAction({
       {detail && <div className="mt-1 text-sm text-ink-muted">{detail}</div>}
       <div className="mt-3 flex flex-wrap items-center gap-4">
         {/* 押せない状態にしても、フォーカスが外れないよう同じボタンのまま文だけ替える */}
-        <Button variant="outline" size={size} onClick={onConfirm} aria-disabled={busy}>
+        <Button
+          variant={danger ? "danger" : "outline"}
+          size={size}
+          onClick={onConfirm}
+          aria-disabled={busy}
+        >
           {busy ? "送信中…" : confirmLabel}
         </Button>
         <Button variant="text" size={size} onClick={cancel} aria-disabled={busy}>

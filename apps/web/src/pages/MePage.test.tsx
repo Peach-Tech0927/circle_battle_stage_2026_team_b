@@ -3,6 +3,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import { callsTo, deferred, me, mockApi, renderApp } from "../../test/fake-api";
+import { spokenText, visibleText } from "../../test/text";
 
 function entry(id: string, fields: Partial<MyHistoryItem> = {}): MyHistoryItem {
   return {
@@ -65,17 +66,22 @@ test("取り消しの行と、あとで取り消された獲得を、言葉で�
   expect(rows).toHaveLength(3);
   // 取り消しの行: 「取り消し」のラベルとマイナスの点数
   expect(within(rows[0]!).getByText("取り消し")).toBeTruthy();
-  expect(rows[0]!.textContent).toContain("-20pt");
+  expect(visibleText(rows[0])).toContain("-20pt");
+  expect(spokenText(rows[0])).toContain("マイナス20ポイント");
   // ふつうの獲得には、取り消しのラベルが付かない
   expect(within(rows[1]!).queryByText(/取り消し/)).toBeNull();
-  expect(rows[1]!.textContent).toContain("+10pt");
+  expect(visibleText(rows[1])).toContain("+10pt");
+  expect(spokenText(rows[1])).toContain("プラス10ポイント");
   // あとで取り消された獲得: 「取り消し済み」のラベルと説明
   expect(within(rows[2]!).getByText("取り消し済み")).toBeTruthy();
   expect(within(rows[2]!).getByText("この獲得は、あとで承認が取り消されました。")).toBeTruthy();
 
-  expect(standing("累計")?.textContent).toBe("10pt順位: 4位");
-  // 今週の合計はマイナスになりうる。順位がなければ「—」
-  expect(standing("今週")?.textContent).toBe("-10pt順位: —");
+  // 見える文字は「10pt」、読み上げでは「10ポイント」。順位は隠さない
+  expect(visibleText(standing("累計"))).toBe("10pt順位: 4位");
+  expect(spokenText(standing("累計"))).toBe("10ポイント順位: 4位");
+  // 今週の合計はマイナスになりうる。順位がなければ「なし」
+  expect(visibleText(standing("今週"))).toBe("-10pt順位: なし");
+  expect(spokenText(standing("今週"))).toBe("マイナス10ポイント順位: なし");
 });
 
 test("取り組み中のタスクは、タイトル（タスク詳細へのリンク）・種類・配点・状態を出す", async () => {
@@ -131,13 +137,14 @@ test("取り組み中のタスクは、タイトル（タスク詳細へのリ�
   expect(screen.getByText("まだ、ポイントを獲得していません。")).toBeTruthy();
 });
 
-test("順位がなければ「—」を出し、取り組み中のタスクがなければその旨を出す", async () => {
+test("順位がなければ「なし」を出し、取り組み中のタスクがなければその旨を出す", async () => {
   mockApi({ "GET /api/me/summary": () => Response.json(summary()) });
   renderApp("/me");
 
   expect(await screen.findByText("取り組み中のタスクはありません。")).toBeTruthy();
-  expect(standing("累計")?.textContent).toBe("0pt順位: —");
-  expect(standing("今週")?.textContent).toBe("0pt順位: —");
+  expect(visibleText(standing("累計"))).toBe("0pt順位: なし");
+  expect(visibleText(standing("今週"))).toBe("0pt順位: なし");
+  expect(spokenText(standing("今週"))).toBe("0ポイント順位: なし");
 });
 
 test("履歴の「もっと見る」は /api/me/history に nextCursor を渡す", async () => {
