@@ -11,6 +11,13 @@ export function randomToken(): string {
   return toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
 }
 
+/** 推測できない乱数を、小文字の 16 進で書いたもの（byteLength バイト = 2 × byteLength 文字）。デバイスの beacon_id に使う */
+export function randomHex(byteLength: number): string {
+  return [...crypto.getRandomValues(new Uint8Array(byteLength))]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
 async function sha256(input: string): Promise<Uint8Array> {
   return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input)));
 }

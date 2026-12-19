@@ -150,6 +150,8 @@ describe("行が入った DB に 0007 を流す", () => {
     expect(await fksOf("progress")).toEqual(["task_id->tasks:RESTRICT", "user_id->users:RESTRICT"]);
     expect(await fksOf("point_entries")).toEqual([
       "created_by->users:SET NULL",
+      // 0011 で足した外部キー。このテストは beforeAll の最後で残りのマイグレーションも流すので、ここに出る
+      "encounter_id->encounters:RESTRICT",
       "progress_id->progress:RESTRICT",
       "reverses_entry_id->point_entries:RESTRICT",
       "user_id->users:RESTRICT",

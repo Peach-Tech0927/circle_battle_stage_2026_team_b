@@ -1,4 +1,6 @@
 import {
+  encounterGrantsQuerySchema,
+  encounterGrantsResponseSchema,
   myHistoryResponseSchema,
   mySummaryResponseSchema,
   userHistoryResponseSchema,
@@ -9,16 +11,18 @@ import { drizzle } from "drizzle-orm/d1";
 import { Hono } from "hono";
 import { requireUser } from "../auth/session";
 import { users } from "../db/schema";
+import { selectEncounterGrants } from "../encounters/queries";
 import { adminReleaseSince, selectAdminReleasedTasks } from "../tasks/admin-release";
 import type { AppEnv } from "../env";
 import {
+  decodeCursor,
   selectActiveTasks,
   selectMyHistory,
   selectPublicHistory,
   selectStanding,
   toPage,
 } from "../points/queries";
-import { cursorOf, validPageQuery } from "../points/validate";
+import { cursorOf, validPageQuery, validQuery } from "../points/validate";
 import { weekRange } from "../points/week";
 
 /**
@@ -62,6 +66,21 @@ export const meRoutes = new Hono<AppEnv>()
     const rows = await selectMyHistory(drizzle(c.env.DB), user.id, cursorOf(c.req.valid("query")));
     const response = myHistoryResponseSchema.parse(toPage(rows));
     return c.json(response, 200);
+  })
+
+  // お祝い。本人の、出会いの付与のうち after より後に付いて、取り消されていないもの。古い順に 20 件まで。
+  // ホームが 5 秒おきに呼ぶので、本人の行だけを索引で読む（encounters/queries.ts の selectEncounterGrants）
+  .get("/encounter-grants", validQuery(encounterGrantsQuerySchema, "invalid_cursor"), async (c) => {
+    const user = c.var.user;
+    if (!user) return c.json({ ok: false, error: "unauthorized" }, 401);
+    const { after } = c.req.valid("query");
+    const page = await selectEncounterGrants(
+      c.env.DB,
+      user.id,
+      after === undefined ? undefined : decodeCursor(after),
+      new Date(),
+    );
+    return c.json(encounterGrantsResponseSchema.parse(page), 200);
   });
 
 /**

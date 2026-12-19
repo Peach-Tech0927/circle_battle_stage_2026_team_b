@@ -10,6 +10,8 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import {
+  DEVICE_LABEL_MAX,
+  DEVICE_STATUSES,
   NOTIFICATION_KINDS,
   POINT_ENTRY_REASONS,
   PROGRESS_RELEASED_REASONS,
@@ -93,7 +95,7 @@ export const tasks = sqliteTable(
     type: text("type", { enum: TASK_TYPES }).notNull().default("contribution"),
     /**
      * 提出と判定の方式（#75）。作成後は変えない。成長タスクだけが discord 以外を持てる。
-     * 既定値の discord は、方式を足す前からある行のため。ADD COLUMN で足した（0011）ので、最後の列に置く
+     * 既定値の discord は、方式を足す前からある行のため。ADD COLUMN で足した（0012）ので、最後の列に置く
      */
     submissionMethod: text("submission_method", { enum: SUBMISSION_METHODS })
       .notNull()
@@ -233,9 +235,120 @@ export const submissions = sqliteTable(
 );
 
 /**
+ * 名札デバイス。1 台につき 1 行で、行は消さない（無効にするだけ）。
+ * 鍵はハッシュだけを持つ。持ち主は今の 1 人だけで、貸し回しの履歴は持たない（docs/encounter-design.html の「DB」）
+ */
+export const devices = sqliteTable(
+  "devices",
+  {
+    /** UUID。サーバーが作る */
+    id: text("id").primaryKey(),
+    /** 運営が見分けるための名前（例: StickC 1 号機） */
+    label: text("label").notNull(),
+    /** 電波で名乗る ID。小文字の 16 進 12 文字の乱数で、サーバーが作る */
+    beaconId: text("beacon_id").notNull().unique(),
+    /** 鍵の SHA-256（16 進）。鍵は 256 ビットの乱数なので、ハッシュから元の鍵は探せない。鍵そのものは保存しない */
+    apiKeyHash: text("api_key_hash").notNull().unique(),
+    /** 今の持ち主。割り当てていなければ null。1 人が持てるのは 1 台まで（下の部分一意索引） */
+    userId: text("user_id").references(() => users.id, { onDelete: "restrict" }),
+    status: text("status", { enum: DEVICE_STATUSES }).notNull(),
+    /** ISO 8601, UTC（ミリ秒付き） */
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    // 1 人 1 台。持ち主のいないデバイスは何台あってもよいので、空でない行だけを対象にする
+    uniqueIndex("devices_user_id_unique")
+      .on(table.userId)
+      .where(sql`${table.userId} is not null`),
+    check(
+      "devices_label_length",
+      sql`length(${table.label}) between 1 and ${sql.raw(String(DEVICE_LABEL_MAX))}`,
+    ),
+    // GLOB は大文字と小文字を分けるので、小文字の 16 進以外が 1 文字でもあれば当たる
+    check(
+      "devices_beacon_id_format",
+      sql`length(${table.beaconId}) = 12 and ${table.beaconId} not glob '*[^0-9a-f]*'`,
+    ),
+    check("devices_status_values", sql`${table.status} in (${sqlStringList(DEVICE_STATUSES)})`),
+  ],
+);
+
+/**
+ * デバイスが記録した出会い。「会った」2 人 1 組につき 1 行（3 人なら組ごとに 3 行）。
+ * 行は消さず、取り消しは cancelled_at を入れる。ポイントは運営が付与したときに point_entries に入る。
+ * 状態は granted_at と cancelled_at から決まる（両方空 = 未付与、granted_at だけ = 付与済み、cancelled_at あり = 取り消し済み）
+ */
+export const encounters = sqliteTable(
+  "encounters",
+  {
+    /** UUID */
+    id: text("id").primaryKey(),
+    /** 2 人のうち、ID が文字の順で先の人。A と B、B と A を同じ組として扱うために順番を決めて入れる */
+    userLowId: text("user_low_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    /** 2 人のうち、ID が文字の順で後の人 */
+    userHighId: text("user_high_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    /** 会った日（日本時間、2026-12-19 の形）。met_at に 9 時間を足した日付で、サーバーのコードで作る */
+    metOn: text("met_on").notNull(),
+    /** 会った日時（ISO 8601, UTC、ミリ秒付き）。受け取った日時から「何秒前」を引いたもの */
+    metAt: text("met_at").notNull(),
+    /** サーバーが受け取った日時 */
+    receivedAt: text("received_at").notNull(),
+    /** 送ってきたデバイス */
+    observerDeviceId: text("observer_device_id")
+      .notNull()
+      .references(() => devices.id, { onDelete: "restrict" }),
+    /** 相手のデバイス */
+    peerDeviceId: text("peer_device_id")
+      .notNull()
+      .references(() => devices.id, { onDelete: "restrict" }),
+    /** 判定したときの電波の強さ。調整とおかしな記録の確認に使う */
+    rssi: integer("rssi"),
+    /** 近くにいた秒数 */
+    durationSec: integer("duration_sec"),
+    /** ポイントを付けた日時。まだなら null */
+    grantedAt: text("granted_at"),
+    /** ボタンを押した運営。その人が削除されたら null */
+    grantedBy: text("granted_by").references(() => users.id, { onDelete: "set null" }),
+    /** 取り消した日時。取り消していなければ null */
+    cancelledAt: text("cancelled_at"),
+    /** 取り消した運営。その人が削除されたら null */
+    cancelledBy: text("cancelled_by").references(() => users.id, { onDelete: "set null" }),
+  },
+  (table) => [
+    // 同じ日の同じ 2 人は 1 行まで。取り消した行は数えないので、取り消したあとは記録し直せる
+    uniqueIndex("encounters_pair_day_unique")
+      .on(table.userLowId, table.userHighId, table.metOn)
+      .where(sql`${table.cancelledAt} is null`),
+    // 運営の一覧（新しい順）に使う。続きは met_at と id のカーソルで取るので id も含める
+    index("encounters_met_at_id_idx").on(table.metAt, table.id),
+    // 未付与の件数と、付与の対象を読むのに使う。問い合わせの条件は、この WHERE と同じ文字列で書く
+    // （値をバインドすると、SQLite が部分索引を使えると判断できないため）
+    index("encounters_pending_idx")
+      .on(table.id)
+      .where(sql`${table.grantedAt} is null and ${table.cancelledAt} is null`),
+    // 自分自身との出会いと、順番が逆の行を防ぐ
+    check("encounters_user_order", sql`${table.userLowId} < ${table.userHighId}`),
+    // 「両方空」か「日時がある」のどちらか。_by が空で日時があるのは、操作した運営が消えたときだけ（set null）
+    check(
+      "encounters_granted_pair",
+      sql`${table.grantedAt} is not null or ${table.grantedBy} is null`,
+    ),
+    check(
+      "encounters_cancelled_pair",
+      sql`${table.cancelledAt} is not null or ${table.cancelledBy} is null`,
+    ),
+  ],
+);
+
+/**
  * ポイントの台帳。合計・獲得履歴・ランキング・タイムラインはすべてここから毎回集計する。
- * 行は消さず、書き換えない。承認の取り消しは、元の付与の符号を反転したマイナスの行を足す。
- * 記録が消えないよう、参照先のユーザー・進捗・付与の行は削除できない（restrict）。
+ * 行は消さず、書き換えない。承認や出会いの付与の取り消しは、元の付与の符号を反転したマイナスの行を足す。
+ * 記録が消えないよう、参照先のユーザー・進捗・出会い・付与の行は削除できない（restrict）。
  */
 export const pointEntries = sqliteTable(
   "point_entries",
@@ -248,20 +361,23 @@ export const pointEntries = sqliteTable(
     /** 点数。取り消しはマイナス */
     points: integer("points").notNull(),
     reason: text("reason", { enum: POINT_ENTRY_REASONS }).notNull(),
-    /** どの進捗の分か。adjustment では null になりうる */
+    /** どの進捗の分か。task と、タスクの付与の取り消しだけが持つ。adjustment では null になりうる */
     progressId: text("progress_id").references(() => progress.id, { onDelete: "restrict" }),
+    /** どの出会いの分か。encounter と、出会いの付与の取り消しだけが持つ */
+    encounterId: text("encounter_id").references(() => encounters.id, { onDelete: "restrict" }),
     /** 取り消した付与の行の ID。reversal の行だけが持つ */
     reversesEntryId: text("reverses_entry_id").references((): AnySQLiteColumn => pointEntries.id, {
       onDelete: "restrict",
     }),
     /**
      * 付与した時点のタスク名。あとでタスク名を編集しても履歴の表示を変えないために残す。
+     * 出会いの付与では「◯◯ さんと会った」（◯◯ は付与した時点の相手の表示名）。
      * adjustment はタスクに結び付かないことがあるので、そのときは空文字を入れる（NULL にすると表示側の分岐が増えるため）
      */
     taskTitle: text("task_title").notNull(),
     /**
-     * 同じ操作の二重記録を防ぐ鍵。付与は grant:<進捗の ID>:<その進捗で何回目の付与か>、
-     * 取り消しは reverse:<取り消す付与の行の ID>
+     * 同じ操作の二重記録を防ぐ鍵。タスクの付与は grant:<進捗の ID>:<その進捗で何回目の付与か>、
+     * 出会いの付与は encounter:<出会いの ID>:<ユーザーの ID>、取り消しは reverse:<取り消す付与の行の ID>
      */
     dedupeKey: text("dedupe_key").notNull(),
     /** 操作した運営。リクエストの本文ではなく、ログイン中の運営から入れる。その人が削除されたら null */
@@ -279,15 +395,18 @@ export const pointEntries = sqliteTable(
     index("point_entries_user_id_created_at_id_idx").on(table.userId, table.createdAt, table.id),
     // タスクを削除できるか（台帳に記録があるか）の判定に使う
     index("point_entries_progress_id_idx").on(table.progressId),
+    // 出会いの取り消しで、その出会いの付与の行を探すのに使う
+    index("point_entries_encounter_id_idx").on(table.encounterId),
     check(
       "point_entries_reason_values",
       sql`${table.reason} in (${sqlStringList(POINT_ENTRY_REASONS)})`,
     ),
     check("point_entries_points_integer", sql`typeof(${table.points}) = 'integer'`),
-    // 理由ごとの決まり。行をまたぐ条件（元の付与と同じ人・同じ進捗か）は書けないので、API 側で元の行から値を引く
+    // 理由ごとの決まり。行をまたぐ条件（元の付与と同じ人・同じ進捗か・同じ出会いか）は書けないので、
+    // 取り消しの行は API が元の行から値を写して作る。取り消しは、取り消す付与と同じ側（進捗か出会いのどちらか片方）だけを持つ
     check(
       "point_entries_reason_fields",
-      sql`(${table.reason} = 'task' and ${table.points} >= 1 and ${table.progressId} is not null and ${table.reversesEntryId} is null) or (${table.reason} = 'reversal' and ${table.points} <= -1 and ${table.progressId} is not null and ${table.reversesEntryId} is not null) or (${table.reason} = 'adjustment' and ${table.points} != 0 and ${table.reversesEntryId} is null)`,
+      sql`(${table.reason} = 'task' and ${table.points} >= 1 and ${table.progressId} is not null and ${table.encounterId} is null and ${table.reversesEntryId} is null) or (${table.reason} = 'encounter' and ${table.points} >= 1 and ${table.progressId} is null and ${table.encounterId} is not null and ${table.reversesEntryId} is null) or (${table.reason} = 'reversal' and ${table.points} <= -1 and ((${table.progressId} is not null and ${table.encounterId} is null) or (${table.progressId} is null and ${table.encounterId} is not null)) and ${table.reversesEntryId} is not null) or (${table.reason} = 'adjustment' and ${table.points} != 0 and ${table.encounterId} is null and ${table.reversesEntryId} is null)`,
     ),
     // タスクに結び付く行は、表示するタスク名を必ず持つ
     check(
@@ -385,4 +504,6 @@ export type TaskRow = typeof tasks.$inferSelect;
 export type ProgressRow = typeof progress.$inferSelect;
 export type SubmissionRow = typeof submissions.$inferSelect;
 export type PointEntryRow = typeof pointEntries.$inferSelect;
+export type DeviceRow = typeof devices.$inferSelect;
+export type EncounterRow = typeof encounters.$inferSelect;
 export type NotificationRow = typeof notifications.$inferSelect;

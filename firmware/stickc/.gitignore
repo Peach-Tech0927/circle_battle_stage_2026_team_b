@@ -1,0 +1,4 @@
+# PlatformIO のビルド結果と取得したライブラリ
+.pio/
+# scripts/test.sh のビルド結果
+build/

@@ -14,6 +14,7 @@ function entry(id: string, fields: Partial<MyHistoryItem> = {}): MyHistoryItem {
     reason: "task",
     reversed: false,
     reversesEntryId: null,
+    reversedReason: null,
     ...fields,
   };
 }
@@ -50,6 +51,7 @@ test("取り消しの行と、あとで取り消された獲得を、言葉で�
                 points: -20,
                 reason: "reversal",
                 reversesEntryId: "g1",
+                reversedReason: "task",
               }),
               entry("g2", { taskTitle: "README を書く", points: 10 }),
               entry("g1", { taskTitle: "部室の掃除", points: 20, reversed: true }),
@@ -162,6 +164,95 @@ test("履歴の「もっと見る」は /api/me/history に nextCursor を渡す
     callsTo(fetchMock, "/api/me/history").map((url) => url.searchParams.get("cursor")),
   ).toEqual(["cursor-1"]);
   expect(screen.queryByRole("button", { name: "もっと見る" })).toBeNull();
+});
+
+test("出会いの獲得は『』で囲まずに出し、取り消されたものは出会いの言い方で説明する", async () => {
+  mockApi({
+    "GET /api/me/summary": () =>
+      Response.json(
+        summary({
+          history: {
+            items: [
+              entry("r1", {
+                taskTitle: "りんご さんと会った",
+                points: -10,
+                reason: "reversal",
+                reversesEntryId: "g1",
+                reversedReason: "encounter",
+              }),
+              entry("g2", { taskTitle: "みかん さんと会った", reason: "encounter" }),
+              entry("g1", {
+                taskTitle: "りんご さんと会った",
+                reason: "encounter",
+                reversed: true,
+              }),
+            ],
+            nextCursor: null,
+          },
+        }),
+      ),
+  });
+  renderApp("/me");
+
+  const rows = within(await screen.findByRole("list", { name: "獲得履歴" })).getAllByRole(
+    "listitem",
+  );
+  // 取り消しの行: 取り消した付与が出会いなので、出会いの言い方で説明する
+  expect(within(rows[0]!).getByText("取り消し")).toBeTruthy();
+  expect(within(rows[0]!).getByText("りんご さんと会った")).toBeTruthy();
+  expect(
+    within(rows[0]!).getByText("出会いの記録が取り消されたため、ポイントを差し引きました。"),
+  ).toBeTruthy();
+  // ふつうの出会いの獲得
+  expect(within(rows[1]!).getByText("みかん さんと会った")).toBeTruthy();
+  expect(within(rows[1]!).queryByText(/取り消し/)).toBeNull();
+  // あとで取り消された出会いの獲得
+  expect(within(rows[2]!).getByText("取り消し済み")).toBeTruthy();
+  expect(
+    within(rows[2]!).getByText("この獲得は、あとで出会いの記録が取り消されました。"),
+  ).toBeTruthy();
+  expect(rows[2]!.textContent).not.toContain("『");
+});
+
+test("取り消した付与が次のページにあっても、取り消しの行は API の reversedReason で出会いの言い方にする", async () => {
+  mockApi({
+    "GET /api/me/summary": () =>
+      Response.json(
+        summary({
+          history: {
+            items: [
+              entry("r1", {
+                taskTitle: "りんご さんと会った",
+                points: -10,
+                reason: "reversal",
+                reversesEntryId: "g1",
+                reversedReason: "encounter",
+              }),
+            ],
+            nextCursor: "cursor-1",
+          },
+        }),
+      ),
+    "GET /api/me/history": () =>
+      Response.json({
+        items: [
+          entry("g1", { taskTitle: "りんご さんと会った", reason: "encounter", reversed: true }),
+        ],
+        nextCursor: null,
+      }),
+  });
+  renderApp("/me");
+
+  const [row] = within(await screen.findByRole("list", { name: "獲得履歴" })).getAllByRole(
+    "listitem",
+  );
+  // 元の付与（g1）はまだ読み込んでいないが、タスクの言い方（『』・承認の取り消し）にはしない
+  expect(within(row!).getByText("りんご さんと会った")).toBeTruthy();
+  expect(
+    within(row!).getByText("出会いの記録が取り消されたため、ポイントを差し引きました。"),
+  ).toBeTruthy();
+  expect(row!.textContent).not.toContain("『");
+  expect(row!.textContent).not.toContain("承認が取り消された");
 });
 
 describe("すべての端末からログアウト", () => {
