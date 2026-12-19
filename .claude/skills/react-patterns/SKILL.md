@@ -94,7 +94,7 @@ description: "apps/web（React 19 + react-router + Tailwind v4 + index.css の�
 - **押すと読み込み中に替わって消えるボタン**（「もう一度読み込む」など）は、押したら先に `focusPageTitle()` でページの h1 へフォーカスを移す（`LoadError` は中でそうしている）。読み込み中と結果のあいだで h1 を作り直さない（`TaskDetailPage` は読み込み中・失敗・見つからないでも同じ位置に `PageTitle` を置いている）。
 - **401 はログインし直す案内にする**。読み込みなら `LoadError` に `reason="unauthorized"`、操作なら `ActionResult` に `{ kind: "unauthorized" }` を渡すと、共通の `SessionExpired`（「ログインし直す」）が出る。「ログインしてください」の一文だけで終わらせない。
 - **利用者には決まった文だけを見せ、例外の中身は `console.error` に残す**。`e.message` や「API が 500 を返しました」を画面に出さない。
-- 運営の承認系の操作を足すときは `adminApproval.tsx` の `useAdminAction`・`ActionButton`・`RowConfirm` を使う。`ActionButton` は、行ごとに同じ名前のボタンが並んでも区別できるよう、読み上げ用に相手（「桃 花子 さんの『写真を撮る』」）を添えている。
+- 運営の承認系の操作を足すときは `adminApproval.tsx` の `useAdminAction`・`ActionButton`・`RowConfirm` を使う。`ActionButton` は、行ごとに同じ名前のボタンが並んでも区別できるよう、読み上げ用に相手（「桃 花子 さんの『写真を撮る』」）を添えている。確認を挟まない操作で処理中の文言を出すときは `sendingLabel` を渡す。`useAdminAction` は、`onDone` が返した Promise が終わるまで次の操作を受け付けないので、`useLatestLoad` の `reload()` をそのまま返す（`AdminSubmissionsPage` は、成功した行を先に一覧から外して続けて承認できるようにするため、あえて返していない）。
 - **確認の表示は `components/ConfirmAction.tsx` を使う。画面ごとに作らない。** 問いかけ（`question`）・補足（`detail`。元に戻せるか、戻すにはどうするかを書く）・確定ボタンの名前（`confirmLabel`。「辞退を確定する」のように操作名にする）・取り消せない操作なら確定ボタンを赤くする `danger`・やめるボタンの名前（`cancelLabel`、既定は「やめる」）・確認を開いたボタン（`opener`）・応答待ち（`busy`）を渡す。この部品が次を引き受けているので、使う側で同じことを書かない。
   - 開いたら問いかけの文にフォーカスを移す（確定ボタンには移さない）
   - `role="group"` で問いかけを名前にし、`role="status"` の中には置かない
@@ -112,7 +112,8 @@ description: "apps/web（React 19 + react-router + Tailwind v4 + index.css の�
 - 整数の欄は `type="text"` + `inputMode="numeric"` にし、`toInteger` で直す（全角数字を半角に、数字だけの文字列のときだけ数値）。文字数の上限がある欄には「残り◯文字」を `taskTextLength` で出し、`aria-describedby` に含める（`RemainingCount`）。
 - **API が 400 で返す `issues` を、同じ関数で項目のエラーに割り当てる**。どの欄にも結び付かないエラーは、直しようがないので「処理に失敗しました」側に倒し、中身は `console.error` に残す。
 - 直し始めた項目のエラーは消す。隠れた欄にエラーを残さない。
-- 成功したら、送った時点から変わっていない欄だけを空に戻す（`clearSent`）。送った内容が残ったままだと、もう一度押して同じものを作ってしまう。
+- 成功したら、送った時点から変わっていない欄だけを空に戻す（`settleSent`。編集では、空の代わりに保存された内容にする）。作成で送った内容が残ったままだと、もう一度押して同じものを作ってしまう。
+- 作成と編集は 1 つのフォームで共用する（`AdminTaskNewPage.tsx` の `TaskForm`、`AdminNotificationFormPage.tsx`）。変わったかどうかは、保存されている内容（`baseline`）と入力欄の値を比べて決める。部分更新の API には、変えた項目だけを送る（`changedInput`）。
 - 入力の途中で「戻る」を押したら、`ConfirmAction` で消えてよいかを確かめる（`isDirty`、`goBack`）。`alert` / `confirm` は使わない。
 - `<form noValidate onSubmit>` にして、ブラウザの検証の吹き出しではなく、自前のエラー表示に揃える。
 - エラー時のフォーカス移動とエラーの要約、ラベルの関連付けは `a11y-checks` を見る。

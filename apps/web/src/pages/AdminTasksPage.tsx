@@ -9,7 +9,7 @@ import { closesAtLabel, participantLabel, recruitmentLabel, recruitmentTone } fr
 import { fetchTasks } from "../tasksApi";
 import { useLoad } from "../useLoad";
 
-// 運営用のタスク一覧（/admin/tasks）。タスクごとの参加者の画面と、タスクの作成への入口。
+// 運営用のタスク一覧（/admin/tasks）。タスクごとの参加者の画面と、タスクの作成・編集への入口。
 // 読み込むのはメンバーのタスク一覧と同じ API（GET /api/tasks）。並びは API の順（新しい順）のままにし、絞り込みは付けない。
 // メンバー用の「あなたの状態」とポイントの丸い札は、運営の作業には要らないので出さない。
 // API は新しい LIST_LIMIT 件までを返すので、切ったときはメンバーの一覧と同じ文で知らせる。
@@ -20,7 +20,7 @@ export function AdminTasksPage() {
   return (
     <>
       <PageTitle title="タスク">
-        タスクごとの参加者を確かめられます。承認の取り消しは、参加者の画面から行います。
+        タスクごとの参加者の確認と、タスクの編集ができます。募集の終了・タスクの削除・承認の取り消しは、参加者の画面から行います。
       </PageTitle>
       <div>
         <ButtonLink to="/admin/tasks/new">タスクを作成する</ButtonLink>
@@ -79,7 +79,7 @@ function TaskRow({ task }: { task: MemberTask }) {
           </>
         )}
       </dl>
-      <div>
+      <div className="flex flex-wrap gap-4">
         {/* 同じ名前のリンクが行の数だけ並ぶので、読み上げではタスク名も添えて見分けられるようにする */}
         <ButtonLink
           to={`/admin/tasks/${encodeURIComponent(task.id)}/participants`}
@@ -87,6 +87,13 @@ function TaskRow({ task }: { task: MemberTask }) {
           size="sm"
         >
           参加者を見る<span className="sr-only">（{task.title}）</span>
+        </ButtonLink>
+        <ButtonLink
+          to={`/admin/tasks/${encodeURIComponent(task.id)}/edit`}
+          variant="outline"
+          size="sm"
+        >
+          編集<span className="sr-only">（{task.title}）</span>
         </ButtonLink>
       </div>
     </li>

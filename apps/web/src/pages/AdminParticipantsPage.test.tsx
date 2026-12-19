@@ -1,9 +1,10 @@
 import type { AdminParticipant, AdminParticipantsResponse } from "@app/shared";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { beforeEach, expect, test, vi } from "vitest";
+import { deferred } from "../../test/fake-api";
 import { describedText, findResult } from "../../test/result";
 import { spokenText, visibleText } from "../../test/text";
 import { AuthProvider, useAuth } from "../auth";
@@ -94,6 +95,7 @@ function renderPage(taskId = TASK_ID) {
         <WhenLoggedIn>
           <Routes>
             <Route path="/admin/tasks/:taskId/participants" element={<AdminParticipantsPage />} />
+            <Route path="/admin/tasks" element={<p>タスクの一覧</p>} />
           </Routes>
         </WhenLoggedIn>
       </AuthProvider>
@@ -320,4 +322,126 @@ test("一覧の読み込みで 401 なら、ログインし直す案内を出す
   expect((await screen.findByRole("alert")).textContent).toContain("ログインの期限が切れました");
   expect(screen.getByRole("button", { name: "ログインし直す" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "もう一度読み込む" })).toBeNull();
+});
+
+// タスクそのものの操作（#78）
+
+/** タスクの操作のボタン。行の操作と同じく、読み上げ用にタスク名を添えている */
+const taskButton = (name: string) =>
+  screen.findByRole("button", { name: `${name}（「紹介文を書く」）` });
+
+/** 送った本文（PATCH の 1 回目） */
+function patchBody() {
+  const call = vi
+    .mocked(globalThis.fetch)
+    .mock.calls.find(([, init]) => init?.method?.toUpperCase() === "PATCH");
+  return JSON.parse(String(call?.[1]?.body));
+}
+
+test("タスクの編集へ移るリンクを出す", async () => {
+  renderPage();
+  const link = await screen.findByRole("link", { name: "編集（「紹介文を書く」）" });
+  expect(link.getAttribute("href")).toBe(`/admin/tasks/${TASK_ID}/edit`);
+});
+
+test("募集中なら確認なしで終了でき、読み直すと「再開する」に替わる", async () => {
+  handler = (path, method) => {
+    if (method === "PATCH" && path === `/api/admin/tasks/${TASK_ID}`) {
+      server!.task = { ...server!.task, status: "closed", closedReasons: ["manual"] };
+      return Response.json({ ok: true });
+    }
+    return defaultHandler(path, method);
+  };
+  renderPage();
+  await userEvent.click(await taskButton("募集を終了する"));
+  const result = await findResult("募集を終了しました");
+  expect(describedText(result)).toContain("参加している人は、続けて判定をお願いできます");
+  expect(patchBody()).toEqual({ status: "closed" });
+  expect(await taskButton("募集を再開する")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /募集を終了する/ })).toBeNull();
+});
+
+test("応答と読み直しを待つあいだは、処理中と分かる文字にし、重ねて操作できない", async () => {
+  const patch = deferred<Response>();
+  const reloaded = deferred<Response>();
+  renderPage();
+  await taskButton("募集を終了する");
+  handler = (_path, method) => (method === "PATCH" ? patch.promise : reloaded.promise);
+  await userEvent.click(await taskButton("募集を終了する"));
+  expect((await taskButton("募集を終了中…")).getAttribute("aria-disabled")).toBe("true");
+
+  await act(async () => patch.resolve(Response.json({ ok: true })));
+  await findResult("募集を終了しました");
+  // 読み直しが終わるまで、古い状態のボタンは押しても送らない
+  await userEvent.click(await taskButton("募集を終了する"));
+  expect(calls.filter((call) => call.startsWith("PATCH"))).toHaveLength(1);
+
+  server!.task = { ...server!.task, status: "closed", closedReasons: ["manual"] };
+  await act(async () => reloaded.resolve(Response.json(server)));
+  expect((await taskButton("募集を再開する")).getAttribute("aria-disabled")).toBe("false");
+});
+
+test("読み直しに失敗しても、操作を受け付けられる状態に戻る", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  renderPage();
+  await taskButton("募集を終了する");
+  handler = (_path, method) =>
+    method === "PATCH" ? Response.json({ ok: true }) : new Response(null, { status: 500 });
+  await userEvent.click(await taskButton("募集を終了する"));
+  await screen.findByText("一覧を読み込めませんでした");
+  handler = defaultHandler;
+  await userEvent.click(screen.getByRole("button", { name: "もう一度読み込む" }));
+  expect((await taskButton("募集を終了する")).getAttribute("aria-disabled")).toBe("false");
+});
+
+test("再開しても締め切り・定員で参加できないままなら、読み直した状態から、次にすることを伝える", async () => {
+  // 開いたときは手動の終了だけ。再開するまでに締め切りを過ぎた
+  server!.task = { ...server!.task, status: "closed", closedReasons: ["manual"] };
+  handler = (path, method) => {
+    if (method === "PATCH") {
+      server!.task = { ...server!.task, status: "open", closedReasons: ["deadline_passed"] };
+      return Response.json({ ok: true });
+    }
+    return defaultHandler(path, method);
+  };
+  renderPage();
+  await taskButton("募集を再開する");
+  expect(screen.queryByText(/新しく参加できません/)).toBeNull();
+  await userEvent.click(await taskButton("募集を再開する"));
+  await findResult("募集を再開しました");
+  expect(patchBody()).toEqual({ status: "open" });
+  expect(await screen.findByText(/「編集」で締め切りを変えてください/)).toBeTruthy();
+});
+
+test("手動では終了していないタスク（満員など）には「終了する」を出す", async () => {
+  server!.task = { ...server!.task, closedReasons: ["capacity_reached"] };
+  renderPage();
+  expect(await taskButton("募集を終了する")).toBeTruthy();
+  expect(screen.getByText(/「編集」で定員を増やしてください/)).toBeTruthy();
+});
+
+test("削除は確認してから行い、終わったらタスクの一覧へ移る", async () => {
+  handler = (path, method) =>
+    method === "DELETE" ? new Response(null, { status: 204 }) : defaultHandler(path, method);
+  renderPage();
+  await userEvent.click(await taskButton("削除する"));
+  expect(screen.getByRole("group", { name: "「紹介文を書く」を削除しますか？" })).toBeTruthy();
+  expect(calls.filter((call) => call.startsWith("DELETE"))).toHaveLength(0);
+  await userEvent.click(screen.getByRole("button", { name: "削除を確定する" }));
+  expect(await screen.findByText("タスクの一覧")).toBeTruthy();
+  expect(calls.at(-1)).toBe(`DELETE /api/admin/tasks/${TASK_ID}`);
+});
+
+test("ポイントの記録があって削除できなければ、理由と代わりの操作を伝える", async () => {
+  handler = (path, method) =>
+    method === "DELETE"
+      ? Response.json({ ok: false, error: "has_point_entries" }, { status: 409 })
+      : defaultHandler(path, method);
+  renderPage();
+  await userEvent.click(await taskButton("削除する"));
+  await userEvent.click(screen.getByRole("button", { name: "削除を確定する" }));
+  const result = await findResult("タスクを削除できませんでした");
+  expect(describedText(result)).toContain(
+    "ポイントの記録があるため削除できません。代わりに、募集を終了してください。",
+  );
 });

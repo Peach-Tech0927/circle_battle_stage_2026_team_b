@@ -17,8 +17,8 @@ import { formatPoints, formatSignedPoints } from "../format";
 
 // 運営画面（承認画面 AdminSubmissionsPage、参加者の画面 AdminParticipantsPage、メンバーの画面 AdminMembersPage、
 // デバイスの画面 AdminDevicesPage、出会いの画面 AdminEncountersPage）で共通の道具。
-// 承認・非承認・取り消し・メンバーの無効化と解除・デバイスの無効化と有効化・出会いの付与と取り消しの呼び出しと結果の文、
-// 読み直しの世代管理をまとめる。
+// 承認・非承認・取り消し・メンバーの無効化と解除・タスクの募集の終了と再開と削除・デバイスの無効化と有効化・
+// 出会いの付与と取り消しの呼び出しと結果の文、読み直しの世代管理をまとめる。
 // 結果の表示（ActionResult）と確認（ConfirmAction）、日時とポイントの書き方（format.ts）、名前（UserLink）は、メンバーの画面と共通のものを使う。
 
 /**
@@ -34,6 +34,8 @@ export function useLatestLoad<T>(fetcher: () => Promise<T>) {
   >({ status: "loading" });
   /** 数字を変えると、下の useEffect がもう一度動いて読み直す */
   const [reloadCount, setReloadCount] = useState(0);
+  /** reload() を呼んだ側へ、読み直しが終わったことを伝える関数 */
+  const waiting = useRef<(() => void)[]>([]);
 
   useEffect(() => {
     let ignore = false;
@@ -44,6 +46,10 @@ export function useLatestLoad<T>(fetcher: () => Promise<T>) {
       .catch((e: unknown) => {
         console.error("一覧を読み込めませんでした", e);
         if (!ignore) setState({ status: "error", reason: failureOf(e) });
+      })
+      .finally(() => {
+        // 途中でもう一度読み直したときは、最後の読み込みが終わるまで待たせる
+        if (!ignore) for (const done of waiting.current.splice(0)) done();
       });
     return () => {
       ignore = true;
@@ -52,9 +58,11 @@ export function useLatestLoad<T>(fetcher: () => Promise<T>) {
 
   // 失敗の表示からやり直すときは「読み込み中」に戻す（失敗のままだと、押しても何も変わらないように見える）。
   // 一覧が出ているあいだの読み直し（操作のあと）は、今までどおり一覧を残す
+  // 返す Promise は、成功でも失敗でも、読み直しが終わったら解決する
   const reload = useCallback(() => {
     setState((current) => (current.status === "error" ? { status: "loading" } : current));
     setReloadCount((n) => n + 1);
+    return new Promise<void>((resolve) => waiting.current.push(resolve));
   }, []);
 
   return { state, setState, reload };
@@ -66,6 +74,9 @@ export type ActionKind =
   | "reverse"
   | "disable"
   | "enable"
+  | "closeTask"
+  | "reopenTask"
+  | "deleteTask"
   | "disableDevice"
   | "enableDevice"
   | "cancelEncounter"
@@ -73,7 +84,7 @@ export type ActionKind =
 
 /**
  * 操作の対象。label は結果の文に使う（例: 「◯◯ さんの『タスク名』」、メンバーの無効化・解除では「◯◯ さん」、
- * デバイスでは「『名前』」、出会いでは「◯◯ さんと △△ さんの出会い」）。
+ * タスクの操作では「「タスク名」」、デバイスでは「『名前』」、出会いでは「◯◯ さんと △△ さんの出会い」）。
  * points は、出会いの取り消しでは「付与済みなら 1 人あたりに戻す点数」（未付与なら省く）。
  * count は、出会いの付与では確認のときは未付与の件数、結果のときは付けた件数。
  * wording が "remove" のときは、非承認（reject）を「参加から外す」という言葉で出す。
@@ -100,6 +111,9 @@ const successTitles: Record<ActionKind, string> = {
   reverse: "承認を取り消しました",
   disable: "無効にしました",
   enable: "有効に戻しました",
+  closeTask: "募集を終了しました",
+  reopenTask: "募集を再開しました",
+  deleteTask: "タスクを削除しました",
   disableDevice: "デバイスを無効にしました",
   enableDevice: "デバイスを有効に戻しました",
   cancelEncounter: "出会いを取り消しました",
@@ -141,6 +155,11 @@ function successMessage(target: ActionTarget): string | undefined {
   }
   if (target.kind === "enable")
     return `${target.label}を有効に戻しました。次からログインできます。`;
+  if (target.kind === "closeTask") {
+    return `${target.label}の募集を終了しました。参加している人は、続けて判定をお願いできます。`;
+  }
+  if (target.kind === "reopenTask") return `${target.label}の募集を再開しました。`;
+  if (target.kind === "deleteTask") return `${target.label}を削除しました。`;
   return `${target.label}の承認を取り消し、承認待ちに戻しました。`;
 }
 
@@ -150,6 +169,9 @@ const failureTitles: Record<ActionKind, string> = {
   reverse: "承認を取り消せませんでした",
   disable: "無効にできませんでした",
   enable: "有効に戻せませんでした",
+  closeTask: "募集を終了できませんでした",
+  reopenTask: "募集を再開できませんでした",
+  deleteTask: "タスクを削除できませんでした",
   disableDevice: "デバイスを無効にできませんでした",
   enableDevice: "デバイスを有効に戻せませんでした",
   cancelEncounter: "出会いを取り消せませんでした",
@@ -179,6 +201,10 @@ function failureMessage(status: number, error: string | undefined): string {
       return "ほかの運営が先に無効にしています。最新の一覧を読み込み直しました。";
     case "not_disabled":
       return "ほかの運営が先に有効に戻しています。最新の一覧を読み込み直しました。";
+    case "has_point_entries":
+      return "ポイントの記録があるため削除できません。代わりに、募集を終了してください。";
+    case "edit_conflict":
+      return "ほかの運営が同時に編集しました。もう一度お試しください。";
     case "already_cancelled":
       return "この出会いはすでに取り消されています。最新の一覧を読み込み直しました。";
     case "invalid_input":
@@ -209,6 +235,14 @@ function callApi(kind: ActionKind, id: string, reason: string | null) {
       return client.api.admin.members[":userId"].disable.$post({ param: { userId: id } });
     case "enable":
       return client.api.admin.members[":userId"].enable.$post({ param: { userId: id } });
+    case "closeTask":
+    case "reopenTask":
+      return client.api.admin.tasks[":taskId"].$patch({
+        param: { taskId: id },
+        json: { status: kind === "closeTask" ? "closed" : "open" },
+      });
+    case "deleteTask":
+      return client.api.admin.tasks[":taskId"].$delete({ param: { taskId: id } });
     case "disableDevice":
       return client.api.admin.devices[":deviceId"].disable.$post({ param: { deviceId: id } });
     case "enableDevice":
@@ -224,11 +258,20 @@ function callApi(kind: ActionKind, id: string, reason: string | null) {
 
 /**
  * 確認を挟む操作の、問いかけ・補足・確定ボタンの文。
- * 承認・メンバーの解除・デバイスを有効に戻す は、あとで取り消せるので確認しない。
- * メンバーの無効化・非承認・承認の取り消し・出会いの取り消しの 4 つは、運営の画面からは元に戻せないか、戻しても元どおりにならないので、
- * 確定ボタンを赤くする（danger）。補足には、元に戻せるかどうかを書く
+ * 承認・メンバーの解除・募集の終了と再開・デバイスを有効に戻す は、あとで取り消せるので確認しない。
+ * メンバーの無効化・非承認・承認の取り消し・タスクの削除・出会いの取り消しの 5 つは、運営の画面からは元に戻せないか、
+ * 戻しても元どおりにならないので、確定ボタンを赤くする（danger）。補足には、元に戻せるかどうかを書く
  */
 function confirmTexts(target: ActionTarget) {
+  if (target.kind === "deleteTask") {
+    return {
+      question: `${target.label}を削除しますか？`,
+      detail:
+        "参加中・承認待ちの参加と、このタスクのお知らせも消えます。元に戻せません。新しい参加を止めるだけなら、募集を終了してください。",
+      confirmLabel: "削除を確定する",
+      danger: true,
+    };
+  }
   if (target.kind === "disableDevice") {
     return {
       question: `${target.label}を無効にしますか？`,
@@ -297,12 +340,15 @@ type Confirming = { target: ActionTarget; opener: HTMLElement | null };
  * 承認・非承認・取り消しを行う。非承認と取り消しは、押した行の中に確認を出してから送る。
  * 確認を開いているあいだと応答を待つあいだは、ほかの操作を受け付けない（locked）。
  * onDone は、成功したときと、状態が変わっていた（409・404）ときに呼ばれる。画面はそこで一覧を読み直す。
- * 成功したときは、応答の本文（JSON）も渡す（出会いの取り消しは、取り消したあとの出会いを返すので、画面がその行に反映する）
+ * 成功したときは、応答の本文（JSON）も渡す（出会いの取り消しは、取り消したあとの出会いを返すので、画面がその行に反映する）。
+ * onDone が Promise を返したら、それが終わるまでほかの操作を受け付けない（古い状態のボタンをもう一度押せないように）
  */
 export function useAdminAction(
-  onDone: (target: ActionTarget, ok: boolean, body?: unknown) => void,
+  onDone: (target: ActionTarget, ok: boolean, body?: unknown) => void | Promise<void>,
 ) {
   const [busy, setBusy] = useState(false);
+  /** 応答を待っている操作。結果が出たら null（読み直しを待つあいだは、busy だけが残る） */
+  const [sending, setSending] = useState<ActionTarget | null>(null);
   const [result, setResult] = useState<ActionResultValue | null>(null);
   const [confirming, setConfirming] = useState<Confirming | null>(null);
   // 同じ描画のうちに 2 回押されても止められるよう、state ではなく ref で見る
@@ -312,7 +358,14 @@ export function useAdminAction(
     if (pending.current) return;
     pending.current = true;
     setBusy(true);
+    setSending(target);
     setResult(null);
+    /** 結果を出す。確認を開いたまま待っていたなら閉じる（フォーカスは ActionResult へ移る） */
+    const finish = (value: ActionResultValue) => {
+      setResult(value);
+      setSending(null);
+      setConfirming(null);
+    };
     try {
       const res = await callApi(target.kind, target.id, reason);
       if (res.ok) {
@@ -333,8 +386,8 @@ export function useAdminAction(
             ? adminEncounterGrantResponseSchema.parse(body).grantedCount
             : target.count;
         const done = { ...target, points, count };
-        setResult({ kind: "success", title: successTitle(done), message: successMessage(done) });
-        onDone(target, true, body);
+        finish({ kind: "success", title: successTitle(done), message: successMessage(done) });
+        await onDone(target, true, body);
         return;
       }
       // エラーの本文は { ok: false, error } の形。読めなくても、状態コードで文を決める
@@ -346,18 +399,18 @@ export function useAdminAction(
       const status: number = res.status;
       // ログインの期限が切れていたら、ほかの画面と同じくログインし直す案内にする。読み直しても 401 なので読み直さない
       if (status === 401) {
-        setResult({ kind: "unauthorized" });
+        finish({ kind: "unauthorized" });
         return;
       }
-      setResult({
+      finish({
         kind: "error",
         title: failureTitle(target),
         message: failureMessage(status, error),
       });
-      if (status === 409 || status === 404) onDone(target, false);
+      if (status === 409 || status === 404) await onDone(target, false);
     } catch (e) {
       console.error("運営の操作に失敗しました", e);
-      setResult({
+      finish({
         kind: "error",
         title: failureTitle(target),
         message: failureMessage(0, undefined),
@@ -365,8 +418,6 @@ export function useAdminAction(
     } finally {
       pending.current = false;
       setBusy(false);
-      // 確認を開いたまま待っていたなら、結果が出たので閉じる（フォーカスは ActionResult へ移る）
-      setConfirming(null);
     }
   }
 
@@ -401,6 +452,7 @@ export function useAdminAction(
 
   return {
     busy,
+    sending,
     clearResult,
     /** 行のボタンを押せない状態か（応答待ちか、確認を開いている） */
     locked: busy || confirming !== null,
@@ -417,7 +469,14 @@ export function useAdminAction(
 /** 行に渡す操作の道具。useAdminAction の戻り値をそのまま渡す */
 export type RowActions = Pick<
   ReturnType<typeof useAdminAction>,
-  "busy" | "locked" | "confirming" | "confirmingOpener" | "request" | "confirm" | "cancel"
+  | "busy"
+  | "sending"
+  | "locked"
+  | "confirming"
+  | "confirmingOpener"
+  | "request"
+  | "confirm"
+  | "cancel"
 >;
 
 /**
@@ -428,13 +487,17 @@ export function ActionButton({
   target,
   actions,
   variant,
+  sendingLabel,
   children,
 }: {
   target: ActionTarget;
   actions: RowActions;
   variant: "outline" | "text";
+  /** 応答を待つあいだの文字。確認を挟む操作では、確認のほうに「送信中…」が出るので要らない */
+  sendingLabel?: string;
   children: string;
 }) {
+  const sending = actions.sending?.kind === target.kind && actions.sending.id === target.id;
   return (
     <Button
       variant={variant}
@@ -442,7 +505,7 @@ export function ActionButton({
       aria-disabled={actions.locked}
       onClick={(e) => actions.request(target, e.currentTarget)}
     >
-      {children}
+      {sending && sendingLabel ? sendingLabel : children}
       <span className="sr-only">（{target.label}）</span>
     </Button>
   );

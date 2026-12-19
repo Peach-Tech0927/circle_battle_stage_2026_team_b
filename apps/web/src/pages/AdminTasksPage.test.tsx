@@ -57,6 +57,9 @@ test("タスクを API の順に並べ、種類・募集・参加人数・配点
       .getByRole("link", { name: "参加者を見る（イベントの写真）" })
       .getAttribute("href"),
   ).toBe(`/admin/tasks/${T2}/participants`);
+  expect(
+    within(photo).getByRole("link", { name: "編集（イベントの写真）" }).getAttribute("href"),
+  ).toBe(`/admin/tasks/${T2}/edit`);
   // メンバー用の「あなたの状態」は出さない
   expect(within(photo).queryByText("未参加")).toBeNull();
 

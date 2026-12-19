@@ -14,7 +14,7 @@ import { AdminMembersPage } from "./pages/AdminMembersPage";
 import { AdminNotificationFormPage } from "./pages/AdminNotificationFormPage";
 import { AdminParticipantsPage } from "./pages/AdminParticipantsPage";
 import { AdminSubmissionsPage } from "./pages/AdminSubmissionsPage";
-import { AdminTaskNewPage } from "./pages/AdminTaskNewPage";
+import { AdminTaskEditPage, AdminTaskNewPage } from "./pages/AdminTaskNewPage";
 import { AdminTasksPage } from "./pages/AdminTasksPage";
 import { LoginPage } from "./pages/LoginPage";
 import { MePage } from "./pages/MePage";
@@ -122,6 +122,7 @@ export function App() {
                 <Route index element={<AdminHomePage />} />
                 <Route path="tasks" element={<AdminTasksPage />} />
                 <Route path="tasks/new" element={<AdminTaskNewPage />} />
+                <Route path="tasks/:taskId/edit" element={<AdminTaskEditPage />} />
                 <Route path="submissions" element={<AdminSubmissionsPage />} />
                 <Route path="tasks/:taskId/participants" element={<AdminParticipantsPage />} />
                 <Route path="members" element={<AdminMembersPage />} />
