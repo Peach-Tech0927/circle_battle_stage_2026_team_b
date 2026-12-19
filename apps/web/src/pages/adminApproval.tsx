@@ -357,7 +357,7 @@ export function RowConfirm({ ids, actions }: { ids: string[]; actions: RowAction
       danger={texts.danger}
       opener={actions.confirmingOpener}
       busy={actions.busy}
-      onConfirm={actions.confirm}
+      onConfirm={() => actions.confirm()}
       onCancel={actions.cancel}
     />
   );
