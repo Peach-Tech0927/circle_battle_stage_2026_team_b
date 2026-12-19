@@ -296,12 +296,6 @@
         font-weight: 700;
         color: var(--m-pink700);
       }
-      .mock .m-greet {
-        background: var(--m-pink100);
-        border-radius: 32px;
-        padding: 20px 24px;
-        margin-top: 14px;
-      }
       .mock .dot {
         position: absolute;
         width: 10px;
@@ -1502,14 +1496,20 @@
             <span class="pt">+20<span style="font-size: 16px"> pt</span></span>
             <span class="m-btn outline">閉じる</span>
           </div>
-          <div class="m-greet">
-            <p class="m-sub" style="font-weight: 700; color: var(--m-pink800)">おかえりなさい</p>
-            <p class="big" style="font-size: 20px; font-weight: 900; margin: 4px 0 0">
-              もも さん、今週は 2 位です
-            </p>
+          <div style="display: flex; gap: 14px; align-items: flex-start">
+            <div class="m-card m-grow">
+              <p style="font-size: 18px; font-weight: 900; margin: 0">みんなの獲得</p>
+              <p class="m-sub" style="margin: 6px 0 0">りんご さんが もも さんと会った</p>
+            </div>
+            <div class="m-card" style="width: 180px">
+              <p style="font-size: 18px; font-weight: 900; margin: 0">今週のランキング</p>
+              <p class="m-sub" style="margin: 6px 0 0">1 りんご</p>
+            </div>
           </div>
         </div>
-        <figcaption>あいさつの上に、黄色のカードを出す。四角い点は紙吹雪の位置の目安。</figcaption>
+        <figcaption>
+          みんなの獲得と今週のランキングの上に、黄色のカードを出す。四角い点は紙吹雪の位置の目安。
+        </figcaption>
       </figure>
       <ul>
         <li>
@@ -1524,7 +1524,7 @@
         <li>
           閉じるまでは見た位置が進まないので、同じ行が 5
           秒ごとに返る。「新しく届いた」かどうかは、いま出している行の ID と比べて決める。行の ID
-          の組が変わったとき（増えたときと、運営の取り消しで減ったとき）だけ、あいさつの数字・みんなの獲得・今週のランキングを読み直す。読み直しのあいだは前の内容を出したままにし、「読み込み中」には戻さない。取り消された獲得の行は、みんなの獲得からはその場では消えず、開き直すと消える。
+          の組が変わったとき（増えたときと、運営の取り消しで減ったとき）だけ、みんなの獲得と今週のランキングを読み直す。読み直しのあいだは前の内容を出したままにし、「読み込み中」には戻さない。取り消された獲得の行は、みんなの獲得からはその場では消えず、開き直すと消える。
         </li>
         <li>
           相手が 1 人なら「◯◯ さんと会いました」、2 人以上なら名前を読点でつなぐ。4 人以上は「◯◯

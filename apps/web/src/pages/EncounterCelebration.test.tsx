@@ -47,17 +47,6 @@ function serve(grants: { current: EncounterGrantsResponse | (() => Promise<Respo
         truncated: false,
         me: { rank: null, points: 0 },
       }),
-    "GET /api/me/summary": () =>
-      Response.json({
-        user: me,
-        totalPoints: 0,
-        weekPoints: 0,
-        totalRank: null,
-        weekRank: null,
-        activeTasks: [],
-        adminReleasedTasks: [],
-        history: { items: [], nextCursor: null },
-      }),
     "GET /api/me/encounter-grants": () => {
       const current = grants.current;
       return typeof current === "function" ? current() : Response.json(current);
@@ -76,6 +65,14 @@ function returnToTab() {
   act(() => {
     document.dispatchEvent(new Event("visibilitychange"));
   });
+}
+
+/** ページの見出し（ホームでは画面に出さず、読み上げとタブの名前にだけ使う h1）。カードが消えたときのフォーカスの移り先 */
+const pageTitle = () => screen.getByRole("heading", { level: 1, name: "ホーム" });
+
+/** みんなの獲得と今週のランキングを、それぞれ何回読んだか */
+function refreshCounts(fetchMock: ReturnType<typeof mockApi>) {
+  return ["/api/timeline", "/api/ranking"].map((path) => callsTo(fetchMock, path).length);
 }
 
 /** お祝いのカードの通知（role="status"）。見出しの文で探す */
@@ -148,7 +145,7 @@ test("お祝いがなければカードを出さない。通知の場所は先�
   expect(await findCelebration()).toBe(empty[0]);
 });
 
-test("閉じると、最後の行の位置をユーザーごとのキーで覚え、次からはそれより後だけを聞く。フォーカスはあいさつへ移す", async () => {
+test("閉じると、最後の行の位置をユーザーごとのキーで覚え、次からはそれより後だけを聞く。フォーカスはページの見出しへ移す", async () => {
   const grants: { current: EncounterGrantsResponse } = {
     current: {
       items: [grant("g1", ringo), grant("g2", mikan, "2026-12-19T09:40:00.000Z")],
@@ -172,10 +169,8 @@ test("閉じると、最後の行の位置をユーザーごとのキーで覚�
       "2026-12-19T09:40:00.000Z_g2",
     ),
   );
-  // 押したボタンが消えても、フォーカスは body に落とさず、すぐ下のあいさつへ移す
-  await waitFor(() =>
-    expect(document.activeElement).toBe(screen.getByRole("region", { name: "あいさつ" })),
-  );
+  // 押したボタンが消えても、フォーカスは body に落とさず、ページの見出し（画面には出さない h1）へ移す
+  await waitFor(() => expect(document.activeElement).toBe(pageTitle()));
 });
 
 test("閉じる前に始めた問い合わせの応答が遅れて届いても、閉じたカードを出し直さない", async () => {
@@ -216,7 +211,7 @@ test("覚えた位置があれば after に付けて聞く。形の合わない�
   expect(callsTo(second, "/api/me/encounter-grants")[0]!.searchParams.has("after")).toBe(false);
 });
 
-test("いま出していない行が届いたときだけ、あいさつの数字・みんなの獲得・今週のランキングを読み直す", async () => {
+test("いま出していない行が届いたときだけ、みんなの獲得と今週のランキングを読み直す", async () => {
   const grants: { current: EncounterGrantsResponse } = {
     current: { items: [grant("g1", ringo)], hasMore: false },
   };
@@ -224,24 +219,23 @@ test("いま出していない行が届いたときだけ、あいさつの数�
   renderApp("/");
   const status = await findCelebration();
 
-  const counts = () =>
-    ["/api/me/summary", "/api/timeline", "/api/ranking"].map(
-      (path) => callsTo(fetchMock, path).length,
-    );
+  const counts = () => refreshCounts(fetchMock);
   // 開いたときの 1 回と、カードに出していない行が届いたときの 1 回
-  await waitFor(() => expect(counts()).toEqual([2, 2, 2]));
+  await waitFor(() => expect(counts()).toEqual([2, 2]));
 
   // 閉じるまでは同じ行が返るので、読み直さない
   returnToTab();
   await waitFor(() => expect(callsTo(fetchMock, "/api/me/encounter-grants")).toHaveLength(2));
   await new Promise((r) => setTimeout(r, 0));
-  expect(counts()).toEqual([2, 2, 2]);
+  expect(counts()).toEqual([2, 2]);
 
   // 新しい行が足されたら、文と点数を変え、読み直す
   grants.current = { items: [grant("g1", ringo), grant("g2", mikan)], hasMore: false };
   returnToTab();
   expect(await within(status).findByText("りんご さん、みかん さんと会いました")).toBeTruthy();
-  await waitFor(() => expect(counts()).toEqual([3, 3, 3]));
+  await waitFor(() => expect(counts()).toEqual([3, 3]));
+  // ホームは自分の数字（/api/me/summary）を読まない
+  expect(callsTo(fetchMock, "/api/me/summary")).toHaveLength(0);
 });
 
 test("応答が空になったら（運営が取り消したなど）カードを消す", async () => {
@@ -336,9 +330,6 @@ test("localStorage が使えなくても、閉じたカードは開いている�
   );
 });
 
-/** あいさつの「今週」の数字の欄（dd）。読み込み中なら null */
-const weekStat = () => screen.queryByText("今週", { selector: "dt" })?.nextElementSibling ?? null;
-
 /** みんなの獲得の 1 行 */
 function timelineItem(id: string, createdAt = "2026-12-19T09:30:00.000Z"): TimelineItem {
   return {
@@ -351,50 +342,59 @@ function timelineItem(id: string, createdAt = "2026-12-19T09:30:00.000Z"): Timel
   };
 }
 
-test("お祝いで読み直すあいだも、あいさつの数字・みんなの獲得・ランキングを読み込み中に戻さない", async () => {
+test("お祝いで読み直すあいだも、みんなの獲得とランキングを読み込み中に戻さない", async () => {
   const grants: { current: EncounterGrantsResponse } = { current: { items: [], hasMore: false } };
-  const slow = deferred<Response>();
-  let summaries = 0;
+  const slowTimeline = deferred<Response>();
+  const slowRanking = deferred<Response>();
+  let timelines = 0;
+  let rankings = 0;
   mockApi({
     ...serve(grants),
-    "GET /api/timeline": () => Response.json({ items: [timelineItem("t1")], nextCursor: null }),
-    "GET /api/me/summary": () => {
-      summaries += 1;
-      if (summaries > 1) return slow.promise;
+    "GET /api/timeline": () => {
+      timelines += 1;
+      if (timelines > 1) return slowTimeline.promise;
+      return Response.json({ items: [timelineItem("t1")], nextCursor: null });
+    },
+    "GET /api/ranking": () => {
+      rankings += 1;
+      if (rankings > 1) return slowRanking.promise;
       return Response.json({
-        user: me,
-        totalPoints: 120,
-        weekPoints: 35,
-        totalRank: null,
-        weekRank: null,
-        activeTasks: [],
-        adminReleasedTasks: [],
-        history: { items: [], nextCursor: null },
+        period: "week",
+        weekStart: "2026-12-13T15:00:00.000Z",
+        nextWeekStart: "2026-12-20T15:00:00.000Z",
+        entries: [{ rank: 1, user: ringo, points: 35 }],
+        truncated: false,
+        me: { rank: null, points: 0 },
       });
     },
   });
   renderApp("/");
-  await waitFor(() => expect(visibleText(weekStat())).toBe("35pt"));
-  const numbers = weekStat();
-  await screen.findByText("今週はまだ、ポイントを獲得した人がいません。");
-  await screen.findByRole("list", { name: "みんなの獲得" });
+  const timeline = await screen.findByRole("list", { name: "みんなの獲得" });
+  const ranking = await screen.findByRole("list", { name: "今週のランキングの上位" });
   await waitFor(() => expect(screen.queryByText("読み込み中…")).toBeNull());
 
   grants.current = { items: [grant("g1", ringo)], hasMore: false };
   returnToTab();
   await findCelebration();
-  await waitFor(() => expect(summaries).toBe(2));
-  // 数字は応答を待っているあいだも前の値のまま。読み込み中の表示（role="status"）は出ない
+  await waitFor(() => expect([timelines, rankings]).toEqual([2, 2]));
+  // 応答を待っているあいだも前の内容のまま。読み込み中の表示（role="status"）は出ない
   expect(screen.queryByText("読み込み中…")).toBeNull();
-  expect(weekStat()).toBe(numbers);
-  expect(visibleText(numbers)).toBe("35pt");
+  expect(screen.getByRole("list", { name: "みんなの獲得" })).toBe(timeline);
+  expect(screen.getByRole("list", { name: "今週のランキングの上位" })).toBe(ranking);
+  expect(visibleText(within(ranking).getByRole("listitem"))).toMatch(/りんご35pt$/);
 
-  // 読み直しに失敗しても、前の値を残す
+  // 読み直しに失敗しても、前の内容を残す
   vi.spyOn(console, "error").mockImplementation(() => {});
-  slow.resolve(Response.json({ ok: false, error: "internal_server_error" }, { status: 500 }));
+  const failure = () =>
+    Response.json({ ok: false, error: "internal_server_error" }, { status: 500 });
+  slowTimeline.resolve(failure());
+  slowRanking.resolve(failure());
   await new Promise((r) => setTimeout(r, 0));
-  expect(visibleText(weekStat())).toBe("35pt");
-  expect(screen.queryByText("あなたのポイントを読み込めませんでした。")).toBeNull();
+  expect(screen.getByRole("list", { name: "みんなの獲得" })).toBe(timeline);
+  expect(within(timeline).getAllByRole("listitem")).toHaveLength(1);
+  expect(screen.getByRole("list", { name: "今週のランキングの上位" })).toBe(ranking);
+  expect(screen.queryByText("みんなの獲得を読み込めませんでした")).toBeNull();
+  expect(screen.queryByText("ランキングを読み込めませんでした。")).toBeNull();
 });
 
 test("お祝いで読み直しても、「もっと見る」で足したみんなの獲得の行とフォーカスは残し、新しい行を先頭に足す", async () => {
@@ -439,23 +439,20 @@ test("お祝いで読み直しても、「もっと見る」で足したみん�
   expect(document.activeElement).toBe(more);
 });
 
-test("運営の取り消しでお祝いの行が減ったときも、数字・みんなの獲得・ランキングを読み直す", async () => {
+test("運営の取り消しでお祝いの行が減ったときも、みんなの獲得とランキングを読み直す", async () => {
   const grants: { current: EncounterGrantsResponse } = {
     current: { items: [grant("g1", ringo), grant("g2", mikan)], hasMore: false },
   };
   const fetchMock = mockApi(serve(grants));
   renderApp("/");
   const status = await findCelebration();
-  const counts = () =>
-    ["/api/me/summary", "/api/timeline", "/api/ranking"].map(
-      (path) => callsTo(fetchMock, path).length,
-    );
-  await waitFor(() => expect(counts()).toEqual([2, 2, 2]));
+  const counts = () => refreshCounts(fetchMock);
+  await waitFor(() => expect(counts()).toEqual([2, 2]));
 
   grants.current = { items: [grant("g1", ringo)], hasMore: false };
   returnToTab();
   expect(await within(status).findByText("りんご さんと会いました")).toBeTruthy();
-  await waitFor(() => expect(counts()).toEqual([3, 3, 3]));
+  await waitFor(() => expect(counts()).toEqual([3, 3]));
 
   // 全部取り消されてカードが消えたときも読み直す
   grants.current = { items: [], hasMore: false };
@@ -463,7 +460,7 @@ test("運営の取り消しでお祝いの行が減ったときも、数字・�
   await waitFor(() =>
     expect(screen.queryByRole("heading", { name: "出会いのポイントが届きました" })).toBeNull(),
   );
-  await waitFor(() => expect(counts()).toEqual([4, 4, 4]));
+  await waitFor(() => expect(counts()).toEqual([4, 4]));
 });
 
 test("閉じた・ほかのタブで閉じたときは、行が返らなくなっても「減った」として読み直さない", async () => {
@@ -473,11 +470,8 @@ test("閉じた・ほかのタブで閉じたときは、行が返らなくな�
   const fetchMock = mockApi(serve(grants));
   renderApp("/");
   await findCelebration();
-  const counts = () =>
-    ["/api/me/summary", "/api/timeline", "/api/ranking"].map(
-      (path) => callsTo(fetchMock, path).length,
-    );
-  await waitFor(() => expect(counts()).toEqual([2, 2, 2]));
+  const counts = () => refreshCounts(fetchMock);
+  await waitFor(() => expect(counts()).toEqual([2, 2]));
 
   grants.current = { items: [], hasMore: false };
   await userEvent.click(screen.getByRole("button", { name: "閉じる" }));
@@ -487,10 +481,10 @@ test("閉じた・ほかのタブで閉じたときは、行が返らなくな�
     ),
   );
   await new Promise((r) => setTimeout(r, 0));
-  expect(counts()).toEqual([2, 2, 2]);
+  expect(counts()).toEqual([2, 2]);
 });
 
-test("「閉じる」にフォーカスがあるまま、操作以外でカードが消えたら、フォーカスをあいさつへ移す", async () => {
+test("「閉じる」にフォーカスがあるまま、操作以外でカードが消えたら、フォーカスをページの見出しへ移す", async () => {
   const grants: { current: EncounterGrantsResponse } = {
     current: { items: [grant("g1", ringo)], hasMore: false },
   };
@@ -507,12 +501,10 @@ test("「閉じる」にフォーカスがあるまま、操作以外でカー�
   await waitFor(() =>
     expect(screen.queryByRole("heading", { name: "出会いのポイントが届きました" })).toBeNull(),
   );
-  await waitFor(() =>
-    expect(document.activeElement).toBe(screen.getByRole("region", { name: "あいさつ" })),
-  );
+  await waitFor(() => expect(document.activeElement).toBe(pageTitle()));
 });
 
-test("ほかのタブで閉じてカードが消えたときも、「閉じる」にあったフォーカスはあいさつへ移す。カードの外にあれば動かさない", async () => {
+test("ほかのタブで閉じてカードが消えたときも、「閉じる」にあったフォーカスはページの見出しへ移す。カードの外にあれば動かさない", async () => {
   const grants: { current: EncounterGrantsResponse } = {
     current: { items: [grant("g1", ringo)], hasMore: false },
   };
@@ -527,15 +519,13 @@ test("ほかのタブで閉じてカードが消えたときも、「閉じる�
       new StorageEvent("storage", { key: KEY, newValue: "2026-12-19T09:30:00.000Z_g1" }),
     );
   });
-  await waitFor(() =>
-    expect(document.activeElement).toBe(screen.getByRole("region", { name: "あいさつ" })),
-  );
+  await waitFor(() => expect(document.activeElement).toBe(pageTitle()));
 
-  // もう一度出たカードが、フォーカスがカードの外（タスクを見る）にあるまま消えても、フォーカスは動かさない
+  // もう一度出たカードが、フォーカスがカードの外（ランキングを見る）にあるまま消えても、フォーカスは動かさない
   grants.current = { items: [grant("g2", mikan, "2026-12-19T09:40:00.000Z")], hasMore: false };
   returnToTab();
   await findCelebration();
-  const link = screen.getByRole("link", { name: "タスクを見る" });
+  const link = screen.getByRole("link", { name: "ランキングを見る" });
   act(() => link.focus());
   grants.current = { items: [], hasMore: false };
   returnToTab();
@@ -583,11 +573,12 @@ test("お祝いの問い合わせが 401 なら、カードもお祝いの欄の
   );
   renderApp("/");
   await waitFor(() => expect(callsTo(fetchMock, "/api/me/encounter-grants")).toHaveLength(1));
-  await waitFor(() => expect(visibleText(weekStat())).toBe("0pt"));
+  expect(await screen.findByText("今週はまだ、ポイントを獲得した人がいません。")).toBeTruthy();
+  expect(await screen.findByText(/まだ、だれもポイントを獲得していません。/)).toBeTruthy();
   await new Promise((r) => setTimeout(r, 0));
   expect(screen.queryByRole("heading", { name: "出会いのポイントが届きました" })).toBeNull();
   expect(screen.queryByRole("button", { name: "閉じる" })).toBeNull();
-  // ログインの期限切れは、お祝いの欄では知らせない（数字やみんなの獲得の欄の読み込みが知らせる）
+  // ログインの期限切れは、お祝いの欄では知らせない（みんなの獲得の欄の読み込みが知らせる）
   expect(screen.queryByText("ログインの期限が切れました")).toBeNull();
   expect(callsTo(fetchMock, "/api/me/encounter-grants")).toHaveLength(1);
 });

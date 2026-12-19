@@ -48,6 +48,17 @@ type Case = {
 
 test.each<Case>([
   {
+    page: "ホーム（みんなの獲得）",
+    path: "/",
+    key: "GET /api/timeline",
+    success: () => Response.json({ items: [], nextCursor: null }),
+    others: { "GET /api/ranking": emptyRanking },
+    before: "ホーム",
+    after: "ホーム",
+    loaded:
+      "まだ、だれもポイントを獲得していません。タスクをクリアしたり、メンバーと会ったりすると、ここに表示されます。",
+  },
+  {
     page: "タスク一覧",
     path: "/tasks",
     key: "GET /api/tasks",
@@ -117,32 +128,3 @@ test.each<Case>([
     expect(document.activeElement).toBe(heading);
   },
 );
-
-test("ホームのあいさつの数字のやり直しも、押したら h1 へフォーカスを移す", async () => {
-  vi.spyOn(console, "error").mockImplementation(() => {});
-  const api = failThenHold(() =>
-    Response.json({
-      user: me,
-      totalPoints: 0,
-      weekPoints: 15,
-      totalRank: null,
-      weekRank: null,
-      activeTasks: [],
-      adminReleasedTasks: [],
-      history: { items: [], nextCursor: null },
-    }),
-  );
-  mockApi({
-    "GET /api/me/summary": api.handler,
-    "GET /api/timeline": () => Response.json({ items: [], nextCursor: null }),
-    "GET /api/ranking": emptyRanking,
-  });
-  renderApp("/");
-
-  await userEvent.click(await screen.findByRole("button", { name: "もう一度読み込む" }));
-  const heading = screen.getByRole("heading", { level: 1, name: "ホーム" });
-  expect(document.activeElement).toBe(heading);
-  await act(async () => api.release());
-  expect(await screen.findByText("今週", { selector: "dt" })).toBeTruthy();
-  expect(document.activeElement).toBe(heading);
-});

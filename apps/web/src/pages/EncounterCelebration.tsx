@@ -12,7 +12,7 @@ import { Points } from "../components/Points";
 import { displayName } from "../format";
 import { usePolling } from "../usePolling";
 
-// ホームのお祝いのカード。運営が出会いのポイントを付けたら、5 秒以内にあいさつの上へ出す（docs/encounter-design.html の「メンバー: ホームのお祝い」）。
+// ホームのお祝いのカード。運営が出会いのポイントを付けたら、5 秒以内にホームのみんなの獲得とランキングの上へ出す（docs/encounter-design.html の「メンバー: ホームのお祝い」）。
 // どこまで見たかは「閉じる」を押したときの最後の行の cursor で表し、ブラウザ（localStorage）にユーザーごとに覚える。
 
 /** 見た位置を覚えるキー。同じブラウザで別の人がログインしても混ざらないよう、ユーザーの ID を入れる */
@@ -110,9 +110,9 @@ export function EncounterCelebration({
   onNewGrants,
   onFocusLost,
 }: {
-  /** 出している行の集合が変わったとき（新しい付与が届いた・運営が取り消した）。ホームの数字・みんなの獲得・今週のランキングを読み直す */
+  /** 出している行の集合が変わったとき（新しい付与が届いた・運営が取り消した）。ホームのみんなの獲得と今週のランキングを読み直す */
   onNewGrants: () => void;
-  /** カードの中にフォーカスがあるままカードが消え、フォーカスが行き場をなくしたとき。次の内容へフォーカスを移す */
+  /** カードの中にフォーカスがあるままカードが消え、フォーカスが行き場をなくしたとき。ホームでは、ページの見出しへフォーカスを移す */
   onFocusLost: () => void;
 }) {
   const me = useMe();
@@ -138,7 +138,7 @@ export function EncounterCelebration({
   }, []);
 
   // 閉じるまでは見た位置が進まず、同じ行が 5 秒ごとに返るので、変わったかはいま出している行の ID の集合と比べる。
-  // 増えた（新しい付与）ときだけでなく、減った（運営が取り消した）ときも、数字・みんなの獲得・ランキングが変わるので読み直す
+  // 増えた（新しい付与）ときだけでなく、減った（運営が取り消した）ときも、みんなの獲得とランキングが変わるので読み直す
   const shownIds = useRef(new Set<string>());
   const { state } = usePolling(fetchGrants, {
     onUpdate: (data) => {
@@ -179,7 +179,7 @@ export function EncounterCelebration({
   const items = state.status === "ok" ? state.data.items : [];
   const visible = items.length > 0;
 
-  // カードが消えると、「閉じる」にあったフォーカスは body に落ちるので、次の内容（あいさつ）へ移す。
+  // カードが消えると、「閉じる」にあったフォーカスは body に落ちるので、ページの見出しへ移す（onFocusLost）。
   // 「閉じる」を押したときだけでなく、運営の取り消しやほかのタブで閉じたときも同じ。
   // 消えた時点ではボタンがもう無いので、消える前に控えた場所（rememberFocus）で決める。
   // フォーカスがカードの外にあったときは動かさない

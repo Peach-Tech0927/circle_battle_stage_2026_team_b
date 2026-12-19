@@ -1,7 +1,12 @@
 import type { ReactNode } from "react";
 
-// フォームの入力欄の部品。タスクの作成（AdminTaskNewPage）とデバイスの登録（AdminDevicesPage）で同じ見た目・同じ読み上げにする。
-// 入力欄の形と枠（inputClass・borderFor）は formStyles.ts、「残り◯文字」は RemainingCount.tsx のものを使う。
+// フォームの入力欄の枠と、エラーの扱い。タスクの作成（AdminTaskNewPage）、お知らせの作成・編集（AdminNotificationFormPage）、デバイスの登録（AdminDevicesPage）で同じものを使う。
+// 入力欄そのものの見た目（inputClass・borderFor）は formStyles.ts、「残り◯文字」は RemainingCount.tsx にある。
+
+/** 入力内容に誤りがあったときの、要約の本文 */
+export const INVALID_INPUT_MESSAGE = "入力内容を確認してください";
+/** 利用者には直しようがない失敗（通信の失敗、どの欄にも結び付かないエラーなど）の文 */
+export const FAILED_MESSAGE = "処理に失敗しました。もう一度お試しください";
 
 /** 項目名の横に付ける「※必須 / 任意」の印 */
 export function RequirementMark({ required = false }: { required?: boolean }) {
@@ -61,4 +66,33 @@ export function describedBy(id: string, hint: boolean, error: string | undefined
     .filter(Boolean)
     .join(" ");
   return { "aria-describedby": ids || undefined, "aria-invalid": error ? true : undefined };
+}
+
+/**
+ * zod のエラー一覧から、項目ごとに最初の 1 つを取り出す。fieldNames は、画面に入力欄がある項目の名前。
+ * 画面のどの欄にも結び付かないエラーがあれば hasOther が true になる（利用者には直しようがない）
+ */
+export function toFieldErrors<N extends string>(
+  issues: readonly { path: readonly unknown[]; message: string }[],
+  fieldNames: ReadonlySet<string>,
+): { errors: Partial<Record<N, string>>; hasOther: boolean } {
+  const errors: Partial<Record<N, string>> = {};
+  let hasOther = false;
+  for (const issue of issues) {
+    const name = issue.path[0];
+    if (typeof name === "string" && fieldNames.has(name)) {
+      errors[name as N] ??= issue.message;
+    } else {
+      hasOther = true;
+    }
+  }
+  return { errors, hasOther };
+}
+
+/** 動きを減らす設定（prefers-reduced-motion）なら、スクロールを一瞬で済ませる */
+export function scrollBehavior(): ScrollBehavior {
+  const reduce =
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  return reduce ? "auto" : "smooth";
 }

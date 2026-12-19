@@ -126,17 +126,15 @@ test("0 件のときは、まだだれも獲得していないことを出す", 
   expect(screen.queryByRole("list", { name: "みんなの獲得" })).toBeNull();
 });
 
-test("ホームには、あいさつと今週のランキングと一緒にみんなの獲得が出る", async () => {
+test("ホームには、今週のランキングと一緒にみんなの獲得が出る", async () => {
   mockApi({
     "GET /api/timeline": () => Response.json({ items: [item("1")], nextCursor: null }),
-    "GET /api/me/summary": () => Response.json({ ok: false, error: "x" }, { status: 500 }),
     "GET /api/ranking": () => Response.json({ ok: false, error: "x" }, { status: 500 }),
   });
   vi.spyOn(console, "error").mockImplementation(() => {});
   renderApp("/");
 
   expect(await screen.findByRole("list", { name: "みんなの獲得" })).toBeTruthy();
-  expect(screen.getByRole("region", { name: "あいさつ" })).toBeTruthy();
   expect(screen.getByRole("heading", { name: "今週のランキング" })).toBeTruthy();
   // 開発中の確認用の枠は、もう出さない
   expect(screen.queryByRole("heading", { name: "DB との接続（確認用）" })).toBeNull();

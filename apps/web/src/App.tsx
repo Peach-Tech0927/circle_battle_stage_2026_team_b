@@ -11,6 +11,7 @@ import { AdminDevicesPage } from "./pages/AdminDevicesPage";
 import { AdminEncountersPage } from "./pages/AdminEncountersPage";
 import { AdminHomePage } from "./pages/AdminHomePage";
 import { AdminMembersPage } from "./pages/AdminMembersPage";
+import { AdminNotificationFormPage } from "./pages/AdminNotificationFormPage";
 import { AdminParticipantsPage } from "./pages/AdminParticipantsPage";
 import { AdminSubmissionsPage } from "./pages/AdminSubmissionsPage";
 import { AdminTaskNewPage } from "./pages/AdminTaskNewPage";
@@ -19,16 +20,20 @@ import { LoginPage } from "./pages/LoginPage";
 import { MePage } from "./pages/MePage";
 import { MemberHomePage } from "./pages/MemberHomePage";
 import { NotFoundPage } from "./pages/NotFoundPage";
+import { NotificationDetailPage } from "./pages/NotificationDetailPage";
+import { NotificationsPage } from "./pages/NotificationsPage";
 import { RankingPage } from "./pages/RankingPage";
 import { UserPage } from "./pages/UserPage";
 import { TaskDetailPage } from "./pages/TaskDetailPage";
 import { TasksPage } from "./pages/TasksPage";
+import { UnreadCountProvider } from "./unreadCount";
 
 // ページの一覧と、誰が開けるかの決まり。
 //   /login    … 誰でも
 //   /         … ログインした人（メンバー画面）
 //   /tasks/*  … ログインした人（タスクの一覧・詳細。運営も参加できる）
-//   /admin/*  … 運営の人（運営画面）
+//   /notifications/* … ログインした人（お知らせの一覧・詳細）
+//   /admin/*  … 運営の人（運営画面。お知らせの作成・編集もここ）
 // ここでの出し分けは見た目の整理で、本当の権限チェックは API 側（/api/admin/*）で行っている。
 
 /**
@@ -97,33 +102,40 @@ function RequireAdmin() {
 
 export function App() {
   return (
-    <Routes>
-      <Route element={<Layout />}>
-        <Route element={<WaitForAuth />}>
-          <Route path="/login" element={<LoginPage />} />
-          <Route element={<RequireUser />}>
-            <Route path="/" element={<MemberHomePage />} />
-            <Route path="/ranking" element={<RankingPage />} />
-            <Route path="/me" element={<MePage />} />
-            <Route path="/users/:userId" element={<UserPage />} />
-            <Route path="/tasks" element={<TasksPage />} />
-            <Route path="/tasks/:taskId" element={<TaskDetailPage />} />
-            {/* 運営用のページは、必ずこの中に足す（中に入れたものは、すべて運営チェックを通る） */}
-            <Route path="/admin" element={<RequireAdmin />}>
-              <Route index element={<AdminHomePage />} />
-              <Route path="tasks" element={<AdminTasksPage />} />
-              <Route path="tasks/new" element={<AdminTaskNewPage />} />
-              <Route path="submissions" element={<AdminSubmissionsPage />} />
-              <Route path="tasks/:taskId/participants" element={<AdminParticipantsPage />} />
-              <Route path="members" element={<AdminMembersPage />} />
-              <Route path="devices" element={<AdminDevicesPage />} />
-              <Route path="encounters" element={<AdminEncountersPage />} />
+    // 未読の件数は、ページを移っても捨てないよう、Layout の外側で 1 つだけ持つ
+    <UnreadCountProvider>
+      <Routes>
+        <Route element={<Layout />}>
+          <Route element={<WaitForAuth />}>
+            <Route path="/login" element={<LoginPage />} />
+            <Route element={<RequireUser />}>
+              <Route path="/" element={<MemberHomePage />} />
+              <Route path="/ranking" element={<RankingPage />} />
+              <Route path="/me" element={<MePage />} />
+              <Route path="/users/:userId" element={<UserPage />} />
+              <Route path="/tasks" element={<TasksPage />} />
+              <Route path="/tasks/:taskId" element={<TaskDetailPage />} />
+              <Route path="/notifications" element={<NotificationsPage />} />
+              <Route path="/notifications/:id" element={<NotificationDetailPage />} />
+              {/* 運営用のページは、必ずこの中に足す（中に入れたものは、すべて運営チェックを通る） */}
+              <Route path="/admin" element={<RequireAdmin />}>
+                <Route index element={<AdminHomePage />} />
+                <Route path="tasks" element={<AdminTasksPage />} />
+                <Route path="tasks/new" element={<AdminTaskNewPage />} />
+                <Route path="submissions" element={<AdminSubmissionsPage />} />
+                <Route path="tasks/:taskId/participants" element={<AdminParticipantsPage />} />
+                <Route path="members" element={<AdminMembersPage />} />
+                <Route path="notifications/new" element={<AdminNotificationFormPage />} />
+                <Route path="notifications/:id/edit" element={<AdminNotificationFormPage />} />
+                <Route path="devices" element={<AdminDevicesPage />} />
+                <Route path="encounters" element={<AdminEncountersPage />} />
+                <Route path="*" element={<NotFoundPage />} />
+              </Route>
               <Route path="*" element={<NotFoundPage />} />
             </Route>
-            <Route path="*" element={<NotFoundPage />} />
           </Route>
         </Route>
-      </Route>
-    </Routes>
+      </Routes>
+    </UnreadCountProvider>
   );
 }
