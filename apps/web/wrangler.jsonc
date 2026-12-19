@@ -1,7 +1,7 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   // Worker の名前。変えると *.workers.dev の URL も変わる
-  "name": "peachtech-app",
+  "name": "momopo",
   "main": "./worker/index.ts",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
@@ -15,7 +15,7 @@
     {
       // コードからは env.DB で使う
       "binding": "DB",
-      "database_name": "peachtech-app-db",
+      "database_name": "momopo-db",
       // ローカル開発ではこの値は使われない。本番の D1 を作ったら、その ID に置き換える
       "database_id": "00000000-0000-0000-0000-000000000000",
       "migrations_dir": "../api/drizzle",
