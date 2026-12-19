@@ -371,7 +371,7 @@ export const pointEntries = sqliteTable(
 );
 
 /**
- * ベルに入る通知（#61）。運営が手で書くお知らせ（announcement）と、自動で作る 5 種類。
+ * ベルに入る通知（#61）。運営が手で書くお知らせ（announcement）と、自動で作る 6 種類（タスクの 5 種類と、出会いの付与 encounter_granted）。
  * 並び・続きのカーソル・既読の境界には、作られた順の通し番号 seq を使う（日時は表示にだけ使う）。
  * AUTOINCREMENT にするのは、いちばん新しい行を消したあとに同じ番号が使い回され、
  * 「その番号まで既読」の人に新しい通知が既読に見えるのを防ぐため。
@@ -387,13 +387,16 @@ export const notifications = sqliteTable(
     kind: text("kind", { enum: NOTIFICATION_KINDS }).notNull(),
     /** 宛先。全員向けは null */
     recipientId: text("recipient_id").references(() => users.id, { onDelete: "cascade" }),
-    /** どのタスクの通知か。announcement は null。タスクを消すと通知も消える */
+    /** どのタスクの通知か。announcement・encounter_granted は null。タスクを消すと通知も消える */
     taskId: text("task_id").references(() => tasks.id, { onDelete: "cascade" }),
-    /** announcement はお知らせのタイトル。それ以外は、出来事の時点のタスク名の写し */
+    /**
+     * announcement はお知らせのタイトル。encounter_granted は、付与した時点の相手の表示名の写し（50 文字を超える名前は切る。encounters/grant.ts）。
+     * それ以外は、出来事の時点のタスク名の写し
+     */
     title: text("title").notNull(),
     /** announcement の本文。ほかは null */
     body: text("body"),
-    /** task_published は配点、approved は付与した点数、reversed は差し引いた点数（台帳と同じくマイナス）。ほかは null */
+    /** task_published は配点、approved・encounter_granted は付与した点数、reversed は差し引いた点数（台帳と同じくマイナス）。ほかは null */
     points: integer("points"),
     /** 操作した運営。メンバー向けの応答には出さない。その人が削除されたら null */
     createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
@@ -415,7 +418,7 @@ export const notifications = sqliteTable(
     // kind ごとの決まり。points の比較は NULL だと CHECK を通ってしまうので、is not null を必ず付ける
     check(
       "notifications_kind_fields",
-      sql`(${table.kind} = 'announcement' and ${table.recipientId} is null and ${table.taskId} is null and ${table.body} is not null and ${table.points} is null) or (${table.kind} = 'task_published' and ${table.recipientId} is null and ${table.taskId} is not null and ${table.body} is null and ${table.points} is not null and ${table.points} >= 1) or (${table.kind} = 'approved' and ${table.recipientId} is not null and ${table.taskId} is not null and ${table.body} is null and ${table.points} is not null and ${table.points} >= 1) or (${table.kind} = 'reversed' and ${table.recipientId} is not null and ${table.taskId} is not null and ${table.body} is null and ${table.points} is not null and ${table.points} <= -1) or (${table.kind} in ('rejected', 'removed') and ${table.recipientId} is not null and ${table.taskId} is not null and ${table.body} is null and ${table.points} is null)`,
+      sql`(${table.kind} = 'announcement' and ${table.recipientId} is null and ${table.taskId} is null and ${table.body} is not null and ${table.points} is null) or (${table.kind} = 'task_published' and ${table.recipientId} is null and ${table.taskId} is not null and ${table.body} is null and ${table.points} is not null and ${table.points} >= 1) or (${table.kind} = 'approved' and ${table.recipientId} is not null and ${table.taskId} is not null and ${table.body} is null and ${table.points} is not null and ${table.points} >= 1) or (${table.kind} = 'reversed' and ${table.recipientId} is not null and ${table.taskId} is not null and ${table.body} is null and ${table.points} is not null and ${table.points} <= -1) or (${table.kind} in ('rejected', 'removed') and ${table.recipientId} is not null and ${table.taskId} is not null and ${table.body} is null and ${table.points} is null) or (${table.kind} = 'encounter_granted' and ${table.recipientId} is not null and ${table.taskId} is null and ${table.body} is null and ${table.points} is not null and ${table.points} >= 1)`,
     ),
     check("notifications_title_length", sql`length(${table.title}) between 1 and 50`),
     check(

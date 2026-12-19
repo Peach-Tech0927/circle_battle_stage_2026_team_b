@@ -10,6 +10,7 @@ import { useMe } from "../auth";
 import { Button } from "../components/Button";
 import { Points } from "../components/Points";
 import { displayName } from "../format";
+import { useUnreadCount } from "../unreadCount";
 import { usePolling } from "../usePolling";
 
 // ホームのお祝いのカード。運営が出会いのポイントを付けたら、5 秒以内にホームのみんなの獲得とランキングの上へ出す（docs/encounter-design.html の「メンバー: ホームのお祝い」）。
@@ -140,15 +141,20 @@ export function EncounterCelebration({
   // 閉じるまでは見た位置が進まず、同じ行が 5 秒ごとに返るので、変わったかはいま出している行の ID の集合と比べる。
   // 増えた（新しい付与）ときだけでなく、減った（運営が取り消した）ときも、みんなの獲得とランキングが変わるので読み直す
   const shownIds = useRef(new Set<string>());
+  // 付与と同じときに、ベルの通知（出会いのポイントが付いた）も作られる。新しい付与が届いたら、ベルの未読の件数も取り直す。
+  // 最初の応答でも取り直す（ページを開いたときの未読の件数の読み込みと、お祝いの最初の読み込みのあいだに付与が入ると、
+  // お祝いは出るのに件数が古いままになるため）
+  const { refreshCount } = useUnreadCount();
   const { state } = usePolling(fetchGrants, {
     onUpdate: (data) => {
       // この応答でカードが消えるときに備え、描き替える前のフォーカスの場所を控える
       rememberFocus();
       const ids = new Set(data.items.map((item) => item.id));
-      const changed =
-        ids.size !== shownIds.current.size || [...ids].some((id) => !shownIds.current.has(id));
+      const added = [...ids].some((id) => !shownIds.current.has(id));
+      const changed = added || ids.size !== shownIds.current.size;
       shownIds.current = ids;
       if (changed) onNewGrants();
+      if (added) refreshCount();
     },
   });
 

@@ -17,6 +17,10 @@ export type Bindings = {
   WRITE_RATE_LIMITER?: RateLimit;
   /** ログインの開始と GitHub からの戻りのレート制限（IP ごと）。無ければ制限しない */
   AUTH_RATE_LIMITER?: RateLimit;
+  /** 名札デバイスの API の、鍵を確かめる前のレート制限（IP ごと）。無ければ制限しない */
+  DEVICE_IP_RATE_LIMITER?: RateLimit;
+  /** 名札デバイスの API の、鍵を確かめたあとのレート制限（デバイスごと）。無ければ制限しない */
+  DEVICE_RATE_LIMITER?: RateLimit;
 };
 
 export type AppEnv = {

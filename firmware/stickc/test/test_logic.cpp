@@ -305,6 +305,10 @@ void testClassify() {
     CHECK(r.status == code);
   }
   for (int code : {-1, 0, 301, 302, 500, 502, 503}) CHECK(classifyResponse(code, "").outcome == SendOutcome::RetryLater);
+  // 429（サーバーのレート制限）は 4xx でも列に残してやり直す
+  r = classifyResponse(429, "{\"ok\":false,\"error\":\"rate_limited\"}");
+  CHECK(r.outcome == SendOutcome::RetryLater);
+  CHECK(r.status == 429);
   // 長い名前は文字の境界で切る
   std::string longName;
   for (int i = 0; i < 100; ++i) longName += "も";  // 300 バイト

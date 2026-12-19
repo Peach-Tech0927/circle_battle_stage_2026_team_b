@@ -8,7 +8,15 @@ import type {
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
-import { callsTo, deferred, me, mockApi, publicUser, renderApp } from "../../test/fake-api";
+import {
+  UNREAD_COUNT_KEY,
+  callsTo,
+  deferred,
+  me,
+  mockApi,
+  publicUser,
+  renderApp,
+} from "../../test/fake-api";
 import { visibleText } from "../../test/text";
 import { encounterSeenKey } from "./EncounterCelebration";
 
@@ -626,4 +634,40 @@ test("「閉じる」からフォーカスを外した（body に戻した）あ
   );
   await new Promise((r) => setTimeout(r, 0));
   expect(document.activeElement).toBe(document.body);
+});
+
+test("新しい付与が届いたら、ベルの未読の件数も取り直す（最初の応答でも）。同じ行のままの読み直しでは取り直さない", async () => {
+  const grants: { current: EncounterGrantsResponse } = {
+    current: { items: [grant("g1", ringo)], hasMore: false },
+  };
+  const unread = { current: 1 };
+  const fetchMock = mockApi({
+    ...serve(grants),
+    [UNREAD_COUNT_KEY]: () => Response.json({ count: unread.current }),
+  });
+  renderApp("/");
+  await findCelebration();
+  await screen.findByRole("link", { name: "お知らせ（未読 1 件）" });
+  const unreadCalls = () => callsTo(fetchMock, "/api/notifications/unread-count").length;
+  const grantCalls = () => callsTo(fetchMock, "/api/me/encounter-grants").length;
+  // 最初の応答でも取り直す（開いたときの 1 回と、お祝いが届いたときの 1 回。
+  // 開いたときの件数の読み込みのあとに付与が入っていても、件数が古いままにならないように）
+  await waitFor(() => expect(unreadCalls()).toBe(2));
+
+  // 同じ行のまま読み直したときは、タブへ戻ったときの 1 回だけ
+  const before = grantCalls();
+  returnToTab();
+  await waitFor(() => expect(grantCalls()).toBe(before + 1));
+  await act(async () => {});
+  expect(unreadCalls()).toBe(3);
+
+  // 新しい付与が届いたら、タブへ戻ったときの 1 回に加えて、もう 1 回取り直す
+  grants.current = {
+    items: [grant("g1", ringo), grant("g2", mikan, "2026-12-19T09:31:00.000Z")],
+    hasMore: false,
+  };
+  unread.current = 2;
+  returnToTab();
+  await waitFor(() => expect(unreadCalls()).toBe(5));
+  expect(await screen.findByRole("link", { name: "お知らせ（未読 2 件）" })).toBeTruthy();
 });

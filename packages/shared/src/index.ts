@@ -1125,6 +1125,7 @@ export type EncounterGrantsResponse = z.infer<typeof encounterGrantsResponseSche
  *   rejected       … 承認待ちの参加が非承認になった（本人あて）
  *   removed        … 参加中の参加から運営に外された（本人あて）
  *   reversed       … 承認が取り消された（本人あて）
+ *   encounter_granted … 出会いのポイントが付いた（本人あて。運営が「ポイントを付ける」を押したとき、出会い 1 件につき 2 人へ 1 件ずつ）
  */
 export const NOTIFICATION_KINDS = [
   "announcement",
@@ -1133,6 +1134,7 @@ export const NOTIFICATION_KINDS = [
   "rejected",
   "removed",
   "reversed",
+  "encounter_granted",
 ] as const;
 export const notificationKindSchema = z.enum(NOTIFICATION_KINDS);
 export type NotificationKind = z.infer<typeof notificationKindSchema>;
@@ -1183,11 +1185,11 @@ export const notificationPageQuerySchema = z.strictObject({
 export const notificationItemSchema = z.object({
   id: z.string(),
   kind: notificationKindSchema,
-  /** announcement はお知らせのタイトル。それ以外は、出来事の時点のタスク名 */
+  /** announcement はお知らせのタイトル。encounter_granted は付与した時点の相手の表示名。それ以外は、出来事の時点のタスク名 */
   title: z.string(),
-  /** task_published は配点、approved は付与した点数、reversed は差し引いた点数（マイナス）。ほかは null */
+  /** task_published は配点、approved・encounter_granted は付与した点数、reversed は差し引いた点数（マイナス）。ほかは null */
   points: z.number().int().nullable(),
-  /** どのタスクの通知か。announcement は null */
+  /** どのタスクの通知か。announcement・encounter_granted は null */
   taskId: z.string().nullable(),
   createdAt: z.string(),
   read: z.boolean(),
