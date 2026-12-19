@@ -85,6 +85,13 @@
       "when": 1797665170210,
       "tag": "0011_encounters",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1797669785509,
+      "tag": "0012_notifications_encounter_granted",
+      "breakpoints": true
     }
   ]
 }
