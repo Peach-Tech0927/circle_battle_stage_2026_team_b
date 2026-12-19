@@ -9,7 +9,7 @@ import {
 } from "@app/shared";
 import { type FormEvent, type MouseEvent, useCallback, useId, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
-import { client, responseError } from "../api";
+import { client, RATE_LIMITED_MESSAGE, responseError } from "../api";
 import { Button, ButtonLink } from "../components/Button";
 import { ConfirmAction } from "../components/ConfirmAction";
 import {
@@ -143,9 +143,6 @@ function NotificationForm({ mode }: { mode: Mode }) {
   const [confirmingBack, setConfirmingBack] = useState<{ opener: HTMLElement } | null>(null);
 
   const f = (name: FieldName) => `${id}-${name}`;
-  const texts = editing
-    ? { ok: "お知らせを更新しました", failed: "お知らせを更新できませんでした" }
-    : { ok: "お知らせを作成しました", failed: "お知らせを作成できませんでした" };
 
   function update(name: FieldName, value: string) {
     setValues((prev) => ({ ...prev, [name]: value }));
@@ -220,11 +217,11 @@ function NotificationForm({ mode }: { mode: Mode }) {
           const next = { title: saved.title, body: saved.body };
           setBaseline(next);
           setValues((current) => settle(current, sent, next));
-        } else {
-          // 送った内容が残ったままだと、もう一度「投稿」を押したときに同じお知らせができるので、空に戻す
-          setValues((current) => settle(current, sent, emptyValues));
+          setSubmit({ status: "ok", title: saved.title, id: saved.id });
+          return;
         }
-        setSubmit({ status: "ok", title: saved.title, id: saved.id });
+        // 作成したら、できたお知らせの詳細へ移る（送り先は応答の ID）。移った先の見出しへフォーカスが移る（PageTitle）
+        navigate(detailPath(saved.id));
         return;
       }
       if (status === 400) {
@@ -248,6 +245,11 @@ function NotificationForm({ mode }: { mode: Mode }) {
       }
       if (status === 403) {
         setSubmit({ status: "error", message: "この操作は運営のみ利用できます" });
+        return;
+      }
+      // 操作が多すぎた（レート制限）。入力はそのまま残し、少し待ってから送り直してもらう
+      if (status === 429) {
+        setSubmit({ status: "error", message: RATE_LIMITED_MESSAGE });
         return;
       }
       if (status === 404) {
@@ -302,18 +304,14 @@ function NotificationForm({ mode }: { mode: Mode }) {
         submit={submit}
         errors={errors}
         onJump={jumpTo}
-        successTitle={texts.ok}
-        errorTitle={texts.failed}
+        // 成功の表示は編集だけで出る（作成は成功したら詳細へ移る）
+        successTitle="お知らせを更新しました"
+        errorTitle={editing ? "お知らせを更新できませんでした" : "お知らせを作成できませんでした"}
         successBody={(ok) => (
-          <>
-            <p>
-              「{ok.title}」を{editing ? "更新" : "作成"}しました。
-              <TextLink to={detailPath(ok.id)}>
-                {editing ? "お知らせを見る" : "作成したお知らせを見る"}
-              </TextLink>
-            </p>
-            {!editing && <p>続けて別のお知らせを作ることもできます。</p>}
-          </>
+          <p>
+            「{ok.title}」を更新しました。
+            <TextLink to={detailPath(ok.id)}>お知らせを見る</TextLink>
+          </p>
         )}
       />
 

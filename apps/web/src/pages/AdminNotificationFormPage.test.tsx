@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { callsTo, deferred, me, mockApi, renderApp } from "../../test/fake-api";
@@ -84,29 +84,63 @@ test("タイトルが 50 文字を超えると、残りの文字数とエラー�
   expect(await screen.findByText("＊タイトルは50文字以内にしてください")).toBeTruthy();
 });
 
-test("投稿すると、作ったお知らせへのリンクを出し、送った内容を空に戻す", async () => {
+/** 作成のあとに移る、できたお知らせの詳細が読む API（作成した本人には既読） */
+const createdDetailRoutes = {
+  [`GET /api/notifications/${N1}`]: () => Response.json({ ...saved(), read: true }),
+};
+
+test("投稿すると、応答の ID で、できたお知らせの詳細へ移り、見出しにフォーカスが移る", async () => {
   const fetchMock = mockApi({
     ...asAdmin,
+    ...createdDetailRoutes,
     "POST /api/admin/notifications": () => Response.json(saved(), { status: 201 }),
   });
-  renderApp("/admin/notifications/new");
+  const { location } = renderApp("/admin/notifications/new");
   await screen.findByRole("heading", { level: 1, name: "お知らせを作成" });
   await userEvent.type(screen.getByLabelText(/タイトル/), "  合宿のお知らせ ");
   await userEvent.type(screen.getByLabelText(/本文/), "3 月に合宿をします。");
   await userEvent.click(screen.getByRole("button", { name: "投稿" }));
 
-  const result = await findResult("お知らせを作成しました");
-  expect(describedText(result)).toContain("「合宿のお知らせ」を作成しました。");
-  expect(
-    within(result).getByRole("link", { name: "作成したお知らせを見る" }).getAttribute("href"),
-  ).toBe(`/notifications/${N1}`);
+  const heading = await screen.findByRole("heading", { level: 1, name: "合宿のお知らせ" });
+  expect(location()).toBe(`/notifications/${N1}`);
+  await waitFor(() => expect(document.activeElement).toBe(heading));
   // スキーマで整えた値を送る
   expect(sentBody(fetchMock, "POST", "/api/admin/notifications")).toEqual({
     title: "合宿のお知らせ",
     body: "3 月に合宿をします。",
   });
-  expect(screen.getByLabelText(/タイトル/)).toHaveProperty("value", "");
-  expect(screen.getByLabelText(/本文/)).toHaveProperty("value", "");
+});
+
+test("投稿が 429（操作が多すぎる）なら、少し待つよう案内し、入力は残す", async () => {
+  mockApi({
+    ...asAdmin,
+    "POST /api/admin/notifications": () => new Response(null, { status: 429 }),
+  });
+  renderApp("/admin/notifications/new");
+  await screen.findByRole("heading", { level: 1, name: "お知らせを作成" });
+  await userEvent.type(screen.getByLabelText(/タイトル/), "合宿");
+  await userEvent.type(screen.getByLabelText(/本文/), "本文");
+  await userEvent.click(screen.getByRole("button", { name: "投稿" }));
+  const result = await findResult("お知らせを作成できませんでした");
+  expect(describedText(result)).toContain(
+    "操作が多すぎます。少し待ってからもう一度お試しください。",
+  );
+  expect(screen.getByLabelText(/タイトル/)).toHaveProperty("value", "合宿");
+});
+
+test("編集の保存が 429 なら、少し待つよう案内する", async () => {
+  mockApi({
+    ...asAdmin,
+    [`GET /api/notifications/${N1}`]: () => Response.json({ ...saved(), read: true }),
+    [`PATCH /api/admin/notifications/${N1}`]: () => new Response(null, { status: 429 }),
+  });
+  renderApp(`/admin/notifications/${N1}/edit`);
+  await screen.findByLabelText(/タイトル/);
+  await userEvent.click(screen.getByRole("button", { name: "保存" }));
+  const result = await findResult("お知らせを更新できませんでした");
+  expect(describedText(result)).toContain(
+    "操作が多すぎます。少し待ってからもう一度お試しください。",
+  );
 });
 
 test("API が返した項目のエラー（400）を、同じ形で項目の下に出す", async () => {
@@ -228,7 +262,11 @@ test("編集するお知らせがない（404）・ID の形でないときは�
 
 test("同じ描画のうちに投稿が 2 回押されても、1 回しか送らない", async () => {
   const pending = deferred<Response>();
-  const fetchMock = mockApi({ ...asAdmin, "POST /api/admin/notifications": () => pending.promise });
+  const fetchMock = mockApi({
+    ...asAdmin,
+    ...createdDetailRoutes,
+    "POST /api/admin/notifications": () => pending.promise,
+  });
   renderApp("/admin/notifications/new");
   await screen.findByRole("heading", { level: 1, name: "お知らせを作成" });
   await userEvent.type(screen.getByLabelText(/タイトル/), "合宿");
@@ -241,5 +279,5 @@ test("同じ描画のうちに投稿が 2 回押されても、1 回しか送ら
   });
   expect(callsTo(fetchMock, "/api/admin/notifications")).toHaveLength(1);
   await act(async () => pending.resolve(Response.json(saved(), { status: 201 })));
-  await findResult("お知らせを作成しました");
+  await screen.findByRole("heading", { level: 1, name: "合宿のお知らせ" });
 });
