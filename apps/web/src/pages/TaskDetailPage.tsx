@@ -361,6 +361,8 @@ function TaskDetail({ taskId }: { taskId: string }) {
   const [fieldError, setFieldError] = useState<string | undefined>(undefined);
   /** 承認待ちで「内容を直す」を押し、入力欄を出しているか */
   const [editing, setEditing] = useState(false);
+  /** 直している途中に、ほかの画面で提出物が変わっていた（409 edit_conflict）。入力欄の上に、いま保存されている内容を出す */
+  const [editConflicted, setEditConflicted] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   // ---- 添付する画像（#75 の PR 2） ----
   const pickerId = useId();
@@ -441,9 +443,15 @@ function TaskDetail({ taskId }: { taskId: string }) {
         inputRef.current?.focus();
         return;
       }
+      // 残す画像は、いまサーバーにあるものだけにする（ほかの画面で外された画像の ID を送って、もう一度断られないように）
+      const selection = imageSelection ?? serverSelection(load.task);
+      const serverImageIds = new Set(load.task.submission?.images.map((image) => image.id));
       content = {
         body: parsed.data,
-        images: imageSelection ?? serverSelection(load.task),
+        images: {
+          files: selection.files,
+          keptIds: selection.keptIds.filter((id) => serverImageIds.has(id)),
+        },
         revision: action === "edit" ? load.task.submission?.revision : undefined,
       };
     }
@@ -470,6 +478,7 @@ function TaskDetail({ taskId }: { taskId: string }) {
         // 送った内容はサーバーに入ったので、入力欄は読み直した提出物から出す
         setDraft(null);
         setEditing(false);
+        setEditConflicted(false);
         setFieldError(undefined);
         setImageSelection(null);
         setImageError(undefined);
@@ -500,15 +509,23 @@ function TaskDetail({ taskId }: { taskId: string }) {
         return;
       }
       if (status === 409) {
-        // 状態が変わっていた（運営が先に承認した など）ので、直している途中の表示はやめ、最新の状態に合わせる
-        setEditing(false);
-        setImageSelection(null);
-        setImageError(undefined);
         const body: ConflictBody = await res.json();
+        // ほかの画面で提出物が変わっていただけ（edit_conflict）なら、状態は同じなので、入力中の内容と選んだ画像を残して送り直せるようにする。
+        // 捨ててしまうと、書いた文章を取り戻せない。次に送るときは、読み直した最新の版と画像に合わせて送る
+        const keepInput = body.error === "edit_conflict";
+        setEditConflicted(keepInput);
+        if (!keepInput) {
+          // 状態が変わっていた（運営が先に承認した など）ので、直している途中の表示はやめ、最新の状態に合わせる
+          setEditing(false);
+          setImageSelection(null);
+        }
+        setImageError(undefined);
         setResult({
           kind: "error",
           title: failed,
-          message: `${conflictMessage(body)}最新の状態を表示しています。`,
+          message: keepInput
+            ? `${conflictMessage(body)}入力中の内容と選んだ画像は残しています。確かめてから、もう一度送ってください。`
+            : `${conflictMessage(body)}最新の状態を表示しています。`,
         });
         // 状態が画面の表示と食い違っているので、最新の状態を読み直す
         await reload();
@@ -656,6 +673,12 @@ function TaskDetail({ taskId }: { taskId: string }) {
     if (my?.status === "submitted" && editing) {
       return (
         <>
+          {editConflicted && task.submission && (
+            <>
+              <p>いま保存されている内容は、次のとおりです。</p>
+              <SubmittedContent submission={task.submission} />
+            </>
+          )}
           {submissionField}
           {imagePicker}
           <div className="flex flex-wrap items-center gap-4">
@@ -668,6 +691,7 @@ function TaskDetail({ taskId }: { taskId: string }) {
                 if (runningRef.current) return;
                 focusAfterToggle.current = "editButton";
                 setEditing(false);
+                setEditConflicted(false);
                 setDraft(null);
                 setFieldError(undefined);
                 setImageSelection(null);
@@ -697,6 +721,7 @@ function TaskDetail({ taskId }: { taskId: string }) {
                 setDraft(task.submission?.body ?? "");
                 setImageSelection(null);
                 setImageError(undefined);
+                setEditConflicted(false);
                 setEditing(true);
               }}
               aria-disabled={busy || confirmingLeave !== null}
