@@ -1,4 +1,4 @@
-import { type MemberTask, TASK_TYPE_LABELS } from "@app/shared";
+import { LIST_LIMIT, type MemberTask, TASK_TYPE_LABELS } from "@app/shared";
 import { Badge } from "../components/Badge";
 import { ButtonLink } from "../components/Button";
 import { Card } from "../components/Card";
@@ -12,6 +12,7 @@ import { useLoad } from "../useLoad";
 // 運営用のタスク一覧（/admin/tasks）。タスクごとの参加者の画面と、タスクの作成への入口。
 // 読み込むのはメンバーのタスク一覧と同じ API（GET /api/tasks）。並びは API の順（新しい順）のままにし、絞り込みは付けない。
 // メンバー用の「あなたの状態」とポイントの丸い札は、運営の作業には要らないので出さない。
+// API は新しい LIST_LIMIT 件までを返すので、切ったときはメンバーの一覧と同じ文で知らせる。
 
 export function AdminTasksPage() {
   const { state, retry } = useLoad(fetchTasks);
@@ -32,15 +33,19 @@ export function AdminTasksPage() {
       )}
 
       {state.status === "ok" && (
-        <Card title={`タスク（${state.data.length} 件）`}>
-          {state.data.length === 0 ? (
+        <Card title={`タスク（${state.data.items.length} 件）`}>
+          {state.data.items.length === 0 ? (
             <p className="text-ink-muted">タスクはまだありません。</p>
           ) : (
             <ul aria-label="タスクの一覧" className="flex w-full flex-col gap-3">
-              {state.data.map((task) => (
+              {state.data.items.map((task) => (
                 <TaskRow key={task.id} task={task} />
               ))}
             </ul>
+          )}
+          {/* 上限で切ったときは、一覧のあとに案内を出す（一覧と一緒に描くので、後から差し込まない） */}
+          {state.data.truncated && (
+            <p className="text-sm text-ink-muted">新しい {LIST_LIMIT} 件までを表示しています。</p>
           )}
         </Card>
       )}

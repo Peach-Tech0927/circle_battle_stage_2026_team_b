@@ -3,6 +3,7 @@ import { type SQL, and, asc, desc, eq, exists, gte, lt, notExists, sql } from "d
 import type { DrizzleD1Database } from "drizzle-orm/d1";
 import { alias } from "drizzle-orm/sqlite-core";
 import { pointEntries, progress, tasks, users } from "../db/schema";
+import { LIST_READ_LIMIT } from "../list-limit";
 import type { WeekRange } from "./week";
 
 // ポイントの台帳（point_entries）を読むだけの問い合わせ。
@@ -76,7 +77,9 @@ const newestFirst = [desc(pointEntries.createdAt), desc(pointEntries.id)];
 
 /**
  * ランキング。合計が 1 以上の人だけを、合計の多い順に並べる。
- * 同点は RANK() で同じ順位にし、次の順位は飛ばす（1, 1, 3）。同点の中の並びは ID 順で固定する
+ * 同点は RANK() で同じ順位にし、次の順位は飛ばす（1, 1, 3）。同点の中の並びは ID 順で固定する。
+ * 切り捨てたかどうかを見分けるため、LIST_READ_LIMIT 人（上限 + 1）まで読む。RANK() は LIMIT の前に全員で計算されるので、
+ * 切ったあとも順位は全体の中の順位のまま。本人の順位は一覧に載らないことがあるので、selectStanding で求める
  */
 export function selectRanking(db: Db, period: RankingPeriod, week: WeekRange) {
   return db
@@ -90,28 +93,8 @@ export function selectRanking(db: Db, period: RankingPeriod, week: WeekRange) {
     .where(period === "week" ? createdBetween(week.weekStart, week.nextWeekStart) : undefined)
     .groupBy(users.id)
     .having(sql`sum(${pointEntries.points}) >= 1`)
-    .orderBy(desc(sumPoints), asc(users.id));
-}
-
-/**
- * 本人の、その期間（今週か累計）の合計。行がなければ 0。
- * ランキングの順位は一覧から引けるので、ここでは合計だけを本人の行（user_id の索引）から読む
- */
-export function selectMyPeriodPoints(
-  db: Db,
-  userId: string,
-  period: RankingPeriod,
-  week: WeekRange,
-) {
-  return db
-    .select({ points: sql<number>`coalesce(sum(${pointEntries.points}), 0)`.mapWith(Number) })
-    .from(pointEntries)
-    .where(
-      and(
-        eq(pointEntries.userId, userId),
-        period === "week" ? createdBetween(week.weekStart, week.nextWeekStart) : undefined,
-      ),
-    );
+    .orderBy(desc(sumPoints), asc(users.id))
+    .limit(LIST_READ_LIMIT);
 }
 
 /**
@@ -139,6 +122,7 @@ export function selectRising(db: Db, week: WeekRange) {
 /**
  * 1 人分のユーザー情報と、累計・今週の合計と順位を 1 本の SQL で求める。
  * 順位は「自分より合計が多い人の数 + 1」で、ランキングの RANK() と同じ値になる。合計が 0 以下なら null。
+ * 全員の合計から数えるので、ランキングの一覧（上限で切る）に載らない順位でも求められる。
  * ユーザーがいなければ行を返さない（ユーザーのページの 404 の判定にも使う）。
  * 台帳に行がない人も 0 点として返すよう、users を起点に集計結果を左結合する
  */

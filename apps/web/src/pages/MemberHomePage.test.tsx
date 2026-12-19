@@ -38,7 +38,7 @@ function summary(fields: Partial<MySummaryResponse> = {}): MySummaryResponse {
 }
 
 function weekRanking(entries: RankingResponse["entries"]): RankingResponse {
-  return { period: "week", ...week, entries, me: { rank: null, points: 0 } };
+  return { period: "week", ...week, entries, truncated: false, me: { rank: null, points: 0 } };
 }
 
 const emptyTimeline = () => Response.json({ items: [], nextCursor: null });

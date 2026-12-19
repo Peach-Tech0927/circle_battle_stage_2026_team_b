@@ -1,6 +1,7 @@
 import {
   type AdminRecentGrant,
   type AdminSubmission,
+  LIST_LIMIT,
   TASK_TYPE_LABELS,
   adminRecentGrantsResponseSchema,
   adminSubmissionsResponseSchema,
@@ -25,7 +26,12 @@ import {
 
 // 運営の承認画面（/admin/submissions）。承認待ちの一覧から承認・非承認し、最近の承認を取り消せる。
 
-type Lists = { submissions: AdminSubmission[]; recent: AdminRecentGrant[] };
+type Lists = {
+  submissions: AdminSubmission[];
+  /** 承認待ちを上限（LIST_LIMIT）で切ったかどうか */
+  submissionsTruncated: boolean;
+  recent: AdminRecentGrant[];
+};
 
 /** 承認待ちと最近の承認を、同時に読む */
 async function fetchLists(): Promise<Lists> {
@@ -38,8 +44,10 @@ async function fetchLists(): Promise<Lists> {
     .filter((res) => !res.ok)
     .map((res) => res.status);
   if (failed.length > 0) throw responseError(failed.includes(401) ? 401 : failed[0]!);
+  const submissions = adminSubmissionsResponseSchema.parse(await submissionsRes.json());
   return {
-    submissions: adminSubmissionsResponseSchema.parse(await submissionsRes.json()).items,
+    submissions: submissions.items,
+    submissionsTruncated: submissions.truncated,
     recent: adminRecentGrantsResponseSchema.parse(await recentRes.json()).items,
   };
 }
@@ -55,6 +63,7 @@ export function AdminSubmissionsPage() {
           ? {
               status: "ready",
               data: {
+                ...current.data,
                 submissions: current.data.submissions.filter(
                   (item) => target.kind === "reverse" || item.progressId !== target.id,
                 ),
@@ -100,6 +109,11 @@ export function AdminSubmissionsPage() {
                   />
                 ))}
               </ul>
+            )}
+            {state.data.submissionsTruncated && (
+              <p className="text-sm text-ink-muted">
+                依頼が古い順に {LIST_LIMIT} 件までを表示しています。
+              </p>
             )}
           </Card>
 

@@ -1,4 +1,10 @@
-import { type MemberTask, TASK_TYPE_LABELS, TASK_TYPES, type TaskType } from "@app/shared";
+import {
+  LIST_LIMIT,
+  type MemberTask,
+  TASK_TYPE_LABELS,
+  TASK_TYPES,
+  type TaskType,
+} from "@app/shared";
 import { Link, useSearchParams } from "react-router";
 import { Badge } from "../components/Badge";
 import { LoadError, Loading } from "../components/LoadState";
@@ -166,9 +172,13 @@ export function TasksPage() {
             <TypeSection
               key={type}
               type={type}
-              tasks={state.data.filter((task) => task.type === type)}
+              tasks={state.data.items.filter((task) => task.type === type)}
             />
           ))}
+        {/* 上限で切ったときは、種類で絞り込んでいても、一覧の続きに案内を出す（一覧と一緒に描くので、後から差し込まない） */}
+        {state.status === "ok" && state.data.truncated && (
+          <p className="text-sm text-ink-muted">新しい {LIST_LIMIT} 件までを表示しています。</p>
+        )}
       </div>
       <WeekRankingPanel />
     </div>

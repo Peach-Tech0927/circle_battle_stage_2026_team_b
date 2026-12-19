@@ -15,6 +15,8 @@ import { Hono } from "hono";
 import { pointEntries, progress, tasks, users } from "../db/schema";
 import { displayName, notifyMemberApproved, runAfterResponse } from "../discord/notify";
 import type { AppEnv } from "../env";
+import { LIST_READ_LIMIT, limitList } from "../list-limit";
+import { participantCountSql } from "./member-tasks";
 import { closedReasonsOf } from "./recruitment";
 
 // 運営の承認・非承認・承認の取り消しと、運営が見る一覧（#11、#28 の 3・4 節）。
@@ -251,7 +253,7 @@ function progressFailure(
 
 export const adminApprovalRoutes = new Hono<AppEnv>()
 
-  // 承認待ちの一覧。判定の依頼が古い順（同じ日時なら ID 順）
+  // 承認待ちの一覧。判定の依頼が古い順（同じ日時なら ID 順）に上限（LIST_LIMIT）件まで
   .get("/submissions", async (c) => {
     const db = drizzle(c.env.DB);
     const rows = await db
@@ -271,8 +273,9 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
       .innerJoin(users, eq(users.id, progress.userId))
       .innerJoin(tasks, eq(tasks.id, progress.taskId))
       .where(eq(progress.status, "submitted"))
-      .orderBy(asc(progress.updatedAt), asc(progress.id));
-    return c.json(adminSubmissionsResponseSchema.parse({ items: rows }), 200);
+      .orderBy(asc(progress.updatedAt), asc(progress.id))
+      .limit(LIST_READ_LIMIT);
+    return c.json(adminSubmissionsResponseSchema.parse(limitList(rows)), 200);
   })
 
   // 最近の承認（有効な付与）。新しい順。承認画面から取り消せるようにするため
@@ -297,7 +300,7 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
     return c.json(adminRecentGrantsResponseSchema.parse({ items: rows }), 200);
   })
 
-  // タスクごとの参加者（参加中・承認待ち・完了）。完了には有効な付与の行を付ける。
+  // タスクごとの参加者（参加中・承認待ち・完了）を、参加した順に上限（LIST_LIMIT）人まで。完了には有効な付与の行を付ける。
   // 募集の状態は、メンバー向けの一覧・詳細と同じ closedReasonsOf で決める（満員・締め切りも反映する）
   .get("/tasks/:taskId/participants", async (c) => {
     const taskId = c.req.param("taskId");
@@ -313,6 +316,12 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
           status: tasks.status,
           capacity: tasks.capacity,
           closesAt: tasks.closesAt,
+          // 一覧は上限で切るので、定員と比べる人数は別に数える（定員は上限より大きくできる）。
+          // JOIN のない select では drizzle が列の表名を落とすので、入れ子の sql で包んでいる。
+          // 外すとサブクエリの中の id が progress.id に解決されて常に 0 人になるので、外さない
+          participantCount: sql<number>`${participantCountSql}`
+            .mapWith(Number)
+            .as("participant_count"),
         })
         .from(tasks)
         .where(eq(tasks.id, taskId))
@@ -355,10 +364,12 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
             inArray(progress.status, ["in_progress", "submitted", "completed"]),
           ),
         )
-        .orderBy(asc(progress.createdAt), asc(progress.id)),
+        .orderBy(asc(progress.createdAt), asc(progress.id))
+        .limit(LIST_READ_LIMIT),
     ]);
     const [task] = taskRows;
     if (!task) return c.json({ ok: false, error: "not_found" }, 404);
+    const { items, truncated } = limitList(rows);
     const response = adminParticipantsResponseSchema.parse({
       task: {
         id: task.id,
@@ -366,10 +377,10 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
         type: task.type,
         rewardPoints: task.rewardPoints,
         status: task.status,
-        // rows は外れた人（released）を除いた参加者なので、その数が定員の数え方と同じになる
-        closedReasons: closedReasonsOf(task, rows.length, now),
+        closedReasons: closedReasonsOf(task, task.participantCount, now),
       },
-      participants: rows.map(({ grantId, grantPoints, grantCreatedAt, ...row }) => ({
+      truncated,
+      participants: items.map(({ grantId, grantPoints, grantCreatedAt, ...row }) => ({
         ...row,
         grant:
           grantId !== null && grantPoints !== null && grantCreatedAt !== null

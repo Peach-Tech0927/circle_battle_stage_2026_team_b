@@ -70,6 +70,7 @@ beforeEach(() => {
       participant("p3", "桜 三郎", "completed"),
       participant("p4", "運営 太郎", "completed", me.id),
     ],
+    truncated: false,
   };
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
@@ -114,6 +115,8 @@ test("状態ごとに出せる操作だけを出し、完了には付けたポ�
   expect(screen.getByRole("link", { name: "タスクの一覧へ" }).getAttribute("href")).toBe(
     "/admin/tasks",
   );
+  // 上限で切っていなければ、案内は出さない
+  expect(screen.queryByText(/人までを表示しています/)).toBeNull();
 
   expect(rowOf("桃 花子").textContent).toContain("参加中");
   // 参加中の人は「参加から外す」、承認待ちの人は「非承認にする」（呼ぶ API は同じ）
@@ -259,6 +262,17 @@ test("取り消しで 409 が返ったら、理由を出して読み直す", asy
   const result = await findResult("承認を取り消せませんでした");
   expect(describedText(result)).toContain("この承認はすでに取り消されています");
   expect(calls.filter((c) => c.startsWith("GET"))).toHaveLength(2);
+});
+
+test("参加者を上限で切ったときは、一覧の下に参加順で切ったことを出す", async () => {
+  server!.truncated = true;
+  renderPage();
+  expect(await screen.findByRole("heading", { name: "参加者: 紹介文を書く" })).toBeTruthy();
+  const note = screen.getByText("参加順に 200 人までを表示しています。");
+  // 参加者の一覧と同じ枠の中の、一覧のあとに置く
+  const list = rowOf("桃 花子").closest("ul")!;
+  expect(list.parentElement!.contains(note)).toBe(true);
+  expect(list.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
 test("タスクがなければ、ページが見つからないと出す", async () => {

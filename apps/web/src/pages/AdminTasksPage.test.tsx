@@ -1,5 +1,6 @@
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { MemberTask } from "@app/shared";
 import { expect, test, vi } from "vitest";
 import { callsTo, me, mockApi, renderApp } from "../../test/fake-api";
 import { memberTask, T1, T2 } from "../../test/tasks";
@@ -9,11 +10,14 @@ import { spokenText, visibleText } from "../../test/text";
 
 const admin = { ...me, isAdmin: true };
 
+/** GET /api/tasks の応答。truncated は、上限で切ったかどうか */
+const taskList = (items: MemberTask[], truncated = false) => Response.json({ items, truncated });
+
 test("タスクを API の順に並べ、種類・募集・参加人数・配点・締め切りと、参加者の画面への入口を出す", async () => {
   mockApi({
     "GET /api/auth/me": () => Response.json({ user: admin }),
     "GET /api/tasks": () =>
-      Response.json([
+      taskList([
         memberTask({
           id: T2,
           title: "イベントの写真",
@@ -70,7 +74,7 @@ test("タスクを API の順に並べ、種類・募集・参加人数・配点
 test("タスクがなければ、そのことを伝える", async () => {
   mockApi({
     "GET /api/auth/me": () => Response.json({ user: admin }),
-    "GET /api/tasks": () => Response.json([]),
+    "GET /api/tasks": () => taskList([]),
   });
   renderApp("/admin/tasks");
   expect(await screen.findByText("タスクはまだありません。")).toBeTruthy();
@@ -82,8 +86,7 @@ test("読み込めなければエラーを出し、「もう一度読み込む�
   let fail = true;
   const fetchMock = mockApi({
     "GET /api/auth/me": () => Response.json({ user: admin }),
-    "GET /api/tasks": () =>
-      fail ? new Response(null, { status: 500 }) : Response.json([memberTask()]),
+    "GET /api/tasks": () => (fail ? new Response(null, { status: 500 }) : taskList([memberTask()])),
   });
   renderApp("/admin/tasks");
 
@@ -118,4 +121,16 @@ test("運営画面のホームの「タスク」から、タスクの一覧と�
   expect(within(card).getByRole("link", { name: "タスクを作成する" }).getAttribute("href")).toBe(
     "/admin/tasks/new",
   );
+});
+
+test("上限で切ったときは、一覧のあとに案内を出す", async () => {
+  mockApi({
+    "GET /api/auth/me": () => Response.json({ user: admin }),
+    "GET /api/tasks": () => taskList([memberTask()], true),
+  });
+  renderApp("/admin/tasks");
+
+  const list = await screen.findByRole("list", { name: "タスクの一覧" });
+  const note = screen.getByText("新しい 200 件までを表示しています。");
+  expect(list.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });

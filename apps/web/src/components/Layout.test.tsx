@@ -13,7 +13,7 @@ const adminRoutes = {
   "GET /api/admin/submissions": () => Response.json({ items: [] }),
   "GET /api/admin/recent-grants": () => Response.json({ items: [] }),
   "GET /api/admin/members": () => Response.json({ items: [] }),
-  "GET /api/tasks": () => Response.json([]),
+  "GET /api/tasks": () => Response.json({ items: [], truncated: false }),
 };
 
 /** ランキングのページが読む API */
@@ -24,6 +24,7 @@ const rankingRoutes = {
       weekStart: "2026-12-13T15:00:00.000Z",
       nextWeekStart: "2026-12-20T15:00:00.000Z",
       entries: [],
+      truncated: false,
       me: { rank: null, points: 0 },
     }),
   "GET /api/ranking/rising": () =>

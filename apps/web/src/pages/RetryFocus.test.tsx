@@ -15,7 +15,13 @@ const week = {
   nextWeekStart: "2026-12-20T15:00:00.000Z",
 };
 const emptyRanking = () =>
-  Response.json({ period: "week", ...week, entries: [], me: { rank: null, points: 0 } });
+  Response.json({
+    period: "week",
+    ...week,
+    entries: [],
+    truncated: false,
+    me: { rank: null, points: 0 },
+  });
 
 /** 1 回目は 500、2 回目は止めておき、あとで success を返す */
 function failThenHold(success: () => Response) {
@@ -45,7 +51,7 @@ test.each<Case>([
     page: "タスク一覧",
     path: "/tasks",
     key: "GET /api/tasks",
-    success: () => Response.json([memberTask()]),
+    success: () => Response.json({ items: [memberTask()], truncated: false }),
     others: { "GET /api/ranking": emptyRanking },
     before: "タスク",
     after: "タスク",

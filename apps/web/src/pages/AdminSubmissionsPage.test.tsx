@@ -53,10 +53,20 @@ let handler: Handler;
 let calls: string[];
 
 /** 承認待ちと最近の承認の中身。GET はこの値を返す（その時点の値で応答を作る） */
-let server: { submissions: AdminSubmission[]; recent: AdminRecentGrant[] };
+let server: {
+  submissions: AdminSubmission[];
+  /** 承認待ちを上限で切ったかどうか。省くと false */
+  submissionsTruncated?: boolean;
+  recent: AdminRecentGrant[];
+};
 
 function defaultHandler(path: string, method: string): Response | Promise<Response> {
-  if (path === "/api/admin/submissions") return Response.json({ items: server.submissions });
+  if (path === "/api/admin/submissions") {
+    return Response.json({
+      items: server.submissions,
+      truncated: server.submissionsTruncated ?? false,
+    });
+  }
   if (path === "/api/admin/recent-grants") return Response.json({ items: server.recent });
   throw new Error(`想定していない呼び出し: ${method} ${path}`);
 }
@@ -140,6 +150,58 @@ test("承認待ちの一覧に、メンバー・タスク・種類・配点・�
   expect(
     within(row).getByRole("button", { name: "非承認にする（桃 花子 さんの「写真を撮る」）" }),
   ).toBeTruthy();
+  // 上限で切っていなければ、案内は出さない
+  expect(screen.queryByText(/件までを表示しています/)).toBeNull();
+});
+
+test("承認待ちを上限で切ったときは、一覧の下に古い順で切ったことを出す", async () => {
+  server.submissions = [submission("p1", "桃 花子", "写真を撮る")];
+  server.submissionsTruncated = true;
+  await renderPage();
+
+  const note = screen.getByText("依頼が古い順に 200 件までを表示しています。");
+  // 承認待ちの一覧と同じ枠の中の、一覧のあとに置く
+  const list = rowOf("桃 花子").closest("ul")!;
+  expect(list.parentElement!.contains(note)).toBe(true);
+  expect(list.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+test("上限で切った一覧で 1 件承認しても、切ったことの案内は残る", async () => {
+  server.submissions = [
+    submission("p1", "桃 花子", "写真を撮る"),
+    submission("p2", "梅 次郎", "紹介文"),
+  ];
+  server.submissionsTruncated = true;
+  handler = (path, method) => {
+    if (method === "POST" && path === "/api/admin/progress/p1/approve") {
+      server.submissions = server.submissions.filter((item) => item.progressId !== "p1");
+      return Response.json({
+        ok: true,
+        progressId: "p1",
+        status: "completed",
+        entry: {
+          id: "e1",
+          userId: "user-p1",
+          points: 30,
+          taskTitle: "写真を撮る",
+          createdAt: "2026-12-12T00:00:00.000Z",
+        },
+      });
+    }
+    return defaultHandler(path, method);
+  };
+  await renderPage();
+
+  await userEvent.click(
+    within(rowOf("桃 花子")).getByRole("button", {
+      name: "承認する（桃 花子 さんの「写真を撮る」）",
+    }),
+  );
+  await findResult("承認しました");
+  await waitFor(() => expect(countOf("GET /api/admin/submissions")).toBe(2));
+  await waitFor(() => expect(screen.queryByText("桃 花子")).toBeNull());
+  expect(rowOf("梅 次郎")).toBeTruthy();
+  expect(screen.getByText("依頼が古い順に 200 件までを表示しています。")).toBeTruthy();
 });
 
 test("一覧が空なら、そのことを伝える", async () => {

@@ -13,8 +13,9 @@ function ranking(
   period: RankingPeriod,
   entries: RankingResponse["entries"],
   mine: RankingResponse["me"],
+  truncated = false,
 ): RankingResponse {
-  return { period, ...week, entries, me: mine };
+  return { period, ...week, entries, truncated, me: mine };
 }
 
 const noRising: RisingResponse = { ...week, entries: [] };
@@ -57,6 +58,29 @@ test("同点は同じ順位で並び、自分の行には「あなた」が付�
   expect(screen.getByText("あなたの順位").nextElementSibling?.textContent).toBe("1位");
   expect(visibleText(screen.getByText("あなたの今週の合計").nextElementSibling)).toBe("30pt");
   expect(screen.getByText("期間: 12月14日（月）〜12月20日（日）（日本時間）")).toBeTruthy();
+  // 上限で切っていなければ、案内は出さない
+  expect(screen.queryByText(/人までを表示しています/)).toBeNull();
+});
+
+test("上限で切ったときは、一覧の下に上位で切ったことを出し、一覧に載らない自分の順位も出す", async () => {
+  mockApi({
+    "GET /api/ranking": () =>
+      Response.json(
+        ranking(
+          "total",
+          [{ rank: 1, user: publicUser("a", "あおい"), points: 30 }],
+          { rank: 250, points: 1 },
+          true,
+        ),
+      ),
+    "GET /api/ranking/rising": () => Response.json(noRising),
+  });
+  renderApp("/ranking?period=total");
+
+  const list = await screen.findByRole("list", { name: "累計のランキング" });
+  const note = screen.getByText("上位 200 人までを表示しています。");
+  expect(list.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.getByText("あなたの順位").nextElementSibling?.textContent).toBe("250位");
 });
 
 test("順位がない（合計 0 以下）ときは「なし」を出し、だれも載っていなければその旨を出す", async () => {

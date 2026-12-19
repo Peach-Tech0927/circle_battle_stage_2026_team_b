@@ -6,6 +6,7 @@ import { Hono } from "hono";
 import { requireUser } from "../auth/session";
 import { tasks } from "../db/schema";
 import type { AppEnv } from "../env";
+import { limitList } from "../list-limit";
 import { displayName, notifyAdminReviewRequested, runAfterResponse } from "../discord/notify";
 import { selectMemberTasks } from "./member-tasks";
 import { join, type ParticipationError, transition } from "./participation";
@@ -60,11 +61,11 @@ export const taskRoutes = new Hono<AppEnv>()
   // 一覧・詳細・参加の操作のすべてで、ログインを必須にする
   .use(requireUser)
 
-  // タスク一覧
+  // タスク一覧。新しい順に上限（LIST_LIMIT）件まで
   .get("/", async (c) => {
     const rows = await selectMemberTasks(drizzle(c.env.DB), userIdOf(c), new Date().toISOString());
 
-    const response = memberTaskListSchema.parse(rows);
+    const response = memberTaskListSchema.parse(limitList(rows));
     return c.json(response, 200);
   })
 

@@ -30,12 +30,19 @@ describe("adminSubmissionsResponseSchema", () => {
   };
 
   test("承認待ちの一覧は通る", () => {
-    expect(adminSubmissionsResponseSchema.safeParse({ items: [item] }).success).toBe(true);
+    expect(
+      adminSubmissionsResponseSchema.safeParse({ items: [item], truncated: false }).success,
+    ).toBe(true);
+  });
+
+  test("上限で切ったかどうか（truncated）が要る", () => {
+    expect(adminSubmissionsResponseSchema.safeParse({ items: [item] }).success).toBe(false);
   });
 
   test("ユーザーに運営かどうかが混ざっていても、応答からは落とす", () => {
     const parsed = adminSubmissionsResponseSchema.parse({
       items: [{ ...item, user: { ...user, isAdmin: true } }],
+      truncated: false,
     });
     expect(parsed.items[0]?.user).not.toHaveProperty("isAdmin");
   });
@@ -54,6 +61,7 @@ describe("adminParticipantsResponseSchema", () => {
     adminParticipantsResponseSchema.safeParse({
       task: { ...task, status: "open", closedReasons: [] },
       participants: [{ ...participant, ...override }],
+      truncated: false,
     });
 
   test("完了には付与を、ほかの状態には null を入れられる", () => {
@@ -70,6 +78,7 @@ describe("adminParticipantsResponseSchema", () => {
       adminParticipantsResponseSchema.safeParse({
         task: { ...task, status: "open", ...taskFields },
         participants: [],
+        truncated: false,
       }).success;
     expect(withTask({ closedReasons: ["capacity_reached", "deadline_passed"] })).toBe(true);
     expect(withTask({})).toBe(false);

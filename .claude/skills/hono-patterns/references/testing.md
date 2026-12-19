@@ -25,16 +25,17 @@ README の「テスト」の節にも同じ決まりが書いてある。食い�
 
 `apps/api/test/helpers.ts`:
 
-| 名前                                                         | すること                                                                   |
-| ------------------------------------------------------------ | -------------------------------------------------------------------------- |
-| `login({ isAdmin, name, avatarUrl })`                        | ユーザーを 1 人作ってセッションを入れ、`{ user, cookie }` を返す           |
-| `loginAsMember()` / `loginAsAdmin()`                         | メンバー / 運営としてログイン                                              |
-| `request(path, init)`                                        | `app.request(path, init, env)`。ヘッダーを自由に組みたいとき               |
-| `sendJson(method, path, body, cookie?, headers?)`            | JSON を送る。`Content-Type: application/json` を必ず付ける                 |
-| `send(method, path, cookie?)`                                | GET / DELETE                                                               |
-| `insertProgress(taskId, userId, status)`                     | 進捗の行を直接入れる（完了など、API だけでは作りにくい状態から始めるとき） |
-| `insertGrant(progressRow, points, { createdAt, taskTitle })` | 台帳の付与の行を直接入れる                                                 |
-| `insertReversal(grant, { createdAt })`                       | 取り消しの行を直接入れる                                                   |
+| 名前                                                         | すること                                                                                                                             |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `login({ isAdmin, name, avatarUrl })`                        | ユーザーを 1 人作ってセッションを入れ、`{ user, cookie }` を返す                                                                     |
+| `loginAsMember()` / `loginAsAdmin()`                         | メンバー / 運営としてログイン                                                                                                        |
+| `request(path, init)`                                        | `app.request(path, init, env)`。ヘッダーを自由に組みたいとき                                                                         |
+| `sendJson(method, path, body, cookie?, headers?)`            | JSON を送る。`Content-Type: application/json` を必ず付ける                                                                           |
+| `send(method, path, cookie?)`                                | GET / DELETE                                                                                                                         |
+| `insertProgress(taskId, userId, status)`                     | 進捗の行を直接入れる（完了など、API だけでは作りにくい状態から始めるとき）                                                           |
+| `insertGrant(progressRow, points, { createdAt, taskTitle })` | 台帳の付与の行を直接入れる                                                                                                           |
+| `insertReversal(grant, { createdAt })`                       | 取り消しの行を直接入れる                                                                                                             |
+| `insertMany(table, rows)`                                    | 多くの行をまとめて直接入れる（一覧の上限を試すときなど）。D1 のバインド変数の上限（1 文 100）に収まるよう分けて、1 回の batch で流す |
 
 `apps/api/test/points-helpers.ts`: `freezeTime(iso)`、`insertTask(title)`、ほか台帳まわりの下ごしらえ。
 
