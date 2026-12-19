@@ -11,6 +11,8 @@ import { adminApprovalRoutes } from "./tasks/admin-approval-routes";
 import { rankingRoutes, timelineRoutes } from "./points/routes";
 import { adminMemberRoutes } from "./users/admin-member-routes";
 import { meRoutes, userRoutes } from "./users/routes";
+import { adminNotificationRoutes } from "./notifications/admin-routes";
+import { notificationRoutes } from "./notifications/routes";
 
 export type { Bindings } from "./env";
 
@@ -26,6 +28,8 @@ const adminRoutes = new Hono<AppEnv>()
   .route("/tasks", adminTaskRoutes)
   // メンバーの一覧と、無効化・解除
   .route("/members", adminMemberRoutes)
+  // 運営が手で書くお知らせの作成・編集・削除（#61）
+  .route("/notifications", adminNotificationRoutes)
   // 承認・非承認・取り消しと、運営が見る一覧（/api/admin/submissions など）
   .route("/", adminApprovalRoutes);
 
@@ -47,7 +51,8 @@ const api = new Hono<AppEnv>()
   .route("/ranking", rankingRoutes)
   .route("/timeline", timelineRoutes)
   .route("/me", meRoutes)
-  .route("/users", userRoutes);
+  .route("/users", userRoutes)
+  .route("/notifications", notificationRoutes);
 
 /**
  * /api の応答に付けるセキュリティヘッダー。API は JSON とリダイレクトしか返さないので、CSP は何も読み込ませない形にする。

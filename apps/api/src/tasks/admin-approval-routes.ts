@@ -19,6 +19,12 @@ import { displayName, notifyMemberApproved, runAfterResponse } from "../discord/
 import type { AppEnv } from "../env";
 import { optionalJson } from "../json-body";
 import { LIST_READ_LIMIT, limitList } from "../list-limit";
+import {
+  approvedNotification,
+  releasableProgress,
+  releasedNotification,
+  reversedNotification,
+} from "../notifications/statements";
 import { participantCountSql } from "./member-tasks";
 import { closedReasonsOf } from "./recruitment";
 import { resetReviewNotification } from "./review-notify";
@@ -403,18 +409,26 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
     const progressId = c.req.param("progressId");
     const db = drizzle(c.env.DB);
     const entryId = crypto.randomUUID();
+    const now = new Date().toISOString();
     const { insertGrant, complete } = approveStatements(db, {
       entryId,
       progressId,
       adminId: admin.id,
-      now: new Date().toISOString(),
+      now,
     });
 
     try {
       // batch は 1 つのトランザクションで順に流れるので、途中にほかの書き込みは入らない
-      const [inserted, completed, [state]] = await db.batch([
+      const [inserted, completed, , [state]] = await db.batch([
         insertGrant,
         complete,
+        // 本人あての通知（#61）。今回の付与の行が入って完了になったときだけ 1 行入る
+        approvedNotification(db, {
+          notificationId: crypto.randomUUID(),
+          entryId,
+          adminId: admin.id,
+          now,
+        }),
         // 0 件だったときの理由と、通知に出す名前を読む。users.id は選ばない（progress.user_id と同じ列名にしないため）
         db
           .select({
@@ -479,7 +493,14 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
       const now = new Date().toISOString();
 
       try {
-        const [released, [state]] = await db.batch([
+        const [, released, [state]] = await db.batch([
+          // 本人あての通知（#61）。外したあとでは前の状態が分からないので、外す UPDATE の前に同じ条件で作る
+          releasedNotification(db, {
+            notificationId: crypto.randomUUID(),
+            progressId,
+            adminId: admin.id,
+            now,
+          }),
           db
             .update(progress)
             .set({
@@ -488,13 +509,7 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
               releasedNote: note,
               updatedAt: now,
             })
-            .where(
-              and(
-                eq(progress.id, progressId),
-                inArray(progress.status, ["in_progress", "submitted"]),
-                ne(progress.userId, admin.id),
-              ),
-            )
+            .where(releasableProgress(progressId, admin.id))
             .returning({ id: progress.id }),
           selectProgressState(db, progressId),
           // 非承認にできたときだけ、その人・そのタスクの通知の間引きを解く（出し直しを 10 分以内でも運営に知らせる）。
@@ -526,17 +541,25 @@ export const adminApprovalRoutes = new Hono<AppEnv>()
     const entryId = c.req.param("entryId");
     const db = drizzle(c.env.DB);
     const reversalId = crypto.randomUUID();
+    const now = new Date().toISOString();
     const { insertReversal, backToSubmitted } = reverseStatements(db, {
       entryId,
       reversalId,
       adminId: admin.id,
-      now: new Date().toISOString(),
+      now,
     });
 
     try {
-      const [inserted, reverted, [state]] = await db.batch([
+      const [inserted, reverted, , [state]] = await db.batch([
         insertReversal,
         backToSubmitted,
+        // 本人あての通知（#61）。今回の取り消しの行が入って承認待ちに戻ったときだけ 1 行入る
+        reversedNotification(db, {
+          notificationId: crypto.randomUUID(),
+          reversalId,
+          adminId: admin.id,
+          now,
+        }),
         // 0 件だったときに理由を見分けるため、元の行と進捗の様子を読む。同じ名前の列は別名にする
         db
           .select({

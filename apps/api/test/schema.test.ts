@@ -417,3 +417,208 @@ describe("tasks", () => {
     await expect(insertTask({ type: "event" })).rejects.toThrow(/tasks_type_values/);
   });
 });
+
+describe("notifications（#61）", () => {
+  type NotificationValues = {
+    kind: string;
+    recipientId?: string | null;
+    taskId?: string | null;
+    title?: unknown;
+    body?: string | null;
+    points?: unknown;
+    createdBy?: string | null;
+  };
+
+  async function insertNotification(values: NotificationValues) {
+    const id = newId();
+    await run(
+      "INSERT INTO notifications (id, kind, recipient_id, task_id, title, body, points, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      id,
+      values.kind,
+      values.recipientId ?? null,
+      values.taskId ?? null,
+      values.title ?? "タイトル",
+      values.body ?? null,
+      values.points ?? null,
+      values.createdBy ?? null,
+      now(),
+      now(),
+    );
+    return id;
+  }
+
+  /** 宛先のユーザーとタスクを用意する */
+  async function setup() {
+    return { userId: await insertUser(), taskId: await insertTask() };
+  }
+
+  test("6 種類とも、kind ごとの決まりに合う行は入る", async () => {
+    const { userId, taskId } = await setup();
+    const rows: NotificationValues[] = [
+      { kind: "announcement", body: "本文" },
+      { kind: "task_published", taskId, points: 10 },
+      { kind: "approved", recipientId: userId, taskId, points: 10 },
+      { kind: "reversed", recipientId: userId, taskId, points: -10 },
+      { kind: "rejected", recipientId: userId, taskId },
+      { kind: "removed", recipientId: userId, taskId },
+    ];
+    for (const row of rows) {
+      await expect(insertNotification(row)).resolves.toEqual(expect.any(String));
+    }
+  });
+
+  describe("kind ごとの決まりに合わない行は断る", () => {
+    const cases: [string, (ids: { userId: string; taskId: string }) => NotificationValues][] = [
+      ["お知らせに本文がない", () => ({ kind: "announcement" })],
+      [
+        "お知らせに宛先がある",
+        ({ userId }) => ({ kind: "announcement", body: "b", recipientId: userId }),
+      ],
+      ["お知らせにタスクがある", ({ taskId }) => ({ kind: "announcement", body: "b", taskId })],
+      ["お知らせに点数がある", () => ({ kind: "announcement", body: "b", points: 1 })],
+      ["タスクの公開に点数がない（NULL）", ({ taskId }) => ({ kind: "task_published", taskId })],
+      ["タスクの公開の点数が 0", ({ taskId }) => ({ kind: "task_published", taskId, points: 0 })],
+      [
+        "タスクの公開に宛先がある",
+        ({ userId, taskId }) => ({
+          kind: "task_published",
+          taskId,
+          points: 1,
+          recipientId: userId,
+        }),
+      ],
+      ["タスクの公開にタスクがない", () => ({ kind: "task_published", points: 1 })],
+      [
+        "承認に点数がない（NULL）",
+        ({ userId, taskId }) => ({ kind: "approved", recipientId: userId, taskId }),
+      ],
+      [
+        "承認の点数がマイナス",
+        ({ userId, taskId }) => ({ kind: "approved", recipientId: userId, taskId, points: -1 }),
+      ],
+      ["承認に宛先がない", ({ taskId }) => ({ kind: "approved", taskId, points: 1 })],
+      [
+        "取り消しに点数がない（NULL）",
+        ({ userId, taskId }) => ({ kind: "reversed", recipientId: userId, taskId }),
+      ],
+      [
+        "取り消しの点数がプラス",
+        ({ userId, taskId }) => ({ kind: "reversed", recipientId: userId, taskId, points: 1 }),
+      ],
+      [
+        "非承認に点数がある",
+        ({ userId, taskId }) => ({ kind: "rejected", recipientId: userId, taskId, points: 1 }),
+      ],
+      [
+        "外したに本文がある",
+        ({ userId, taskId }) => ({ kind: "removed", recipientId: userId, taskId, body: "b" }),
+      ],
+      ["外したにタスクがない", ({ userId }) => ({ kind: "removed", recipientId: userId })],
+    ];
+    for (const [name, build] of cases) {
+      test(name, async () => {
+        const ids = await setup();
+        await expect(insertNotification(build(ids))).rejects.toThrow(/notifications_kind_fields/);
+      });
+    }
+  });
+
+  test("不正な kind は断る", async () => {
+    await expect(insertNotification({ kind: "closed", body: "b" })).rejects.toThrow(
+      /notifications_kind_values/,
+    );
+  });
+
+  test("タイトルは 1〜50 文字", async () => {
+    await expect(
+      insertNotification({ kind: "announcement", body: "b", title: "あ".repeat(50) }),
+    ).resolves.toEqual(expect.any(String));
+    for (const title of ["", "あ".repeat(51)]) {
+      await expect(insertNotification({ kind: "announcement", body: "b", title })).rejects.toThrow(
+        /notifications_title_length/,
+      );
+    }
+  });
+
+  test("本文は 1〜3000 文字", async () => {
+    for (const body of ["", "あ".repeat(3001)]) {
+      await expect(insertNotification({ kind: "announcement", body })).rejects.toThrow(
+        /notifications_body_length/,
+      );
+    }
+  });
+
+  test("小数の点数は断る", async () => {
+    const { taskId } = await setup();
+    await expect(
+      insertNotification({ kind: "task_published", taskId, points: 1.5 }),
+    ).rejects.toThrow(/notifications_points_integer/);
+  });
+
+  test("同じ ID は入らない", async () => {
+    const id = newId();
+    const insert = () =>
+      run(
+        "INSERT INTO notifications (id, kind, title, body, created_at, updated_at) VALUES (?, 'announcement', 't', 'b', ?, ?)",
+        id,
+        now(),
+        now(),
+      );
+    await insert();
+    await expect(insert()).rejects.toThrow(/UNIQUE constraint failed/);
+  });
+
+  test("タスクを消すと、そのタスクの通知と既読の行が消える", async () => {
+    const { userId, taskId } = await setup();
+    const notificationId = await insertNotification({ kind: "task_published", taskId, points: 10 });
+    await run(
+      "INSERT INTO notification_reads (user_id, notification_id, read_at) VALUES (?, ?, ?)",
+      userId,
+      notificationId,
+      now(),
+    );
+    await run("DELETE FROM tasks WHERE id = ?", taskId);
+    expect(await first("SELECT id FROM notifications WHERE id = ?", notificationId)).toBeNull();
+    expect(
+      await first(
+        "SELECT user_id FROM notification_reads WHERE notification_id = ?",
+        notificationId,
+      ),
+    ).toBeNull();
+  });
+
+  test("宛先のユーザーを消すと本人あての通知が消え、書いた運営を消すと created_by は NULL になる", async () => {
+    const { userId, taskId } = await setup();
+    const adminId = await insertUser({ isAdmin: true });
+    const personal = await insertNotification({ kind: "rejected", recipientId: userId, taskId });
+    const announcement = await insertNotification({
+      kind: "announcement",
+      body: "b",
+      createdBy: adminId,
+    });
+    await run("DELETE FROM users WHERE id = ?", userId);
+    await run("DELETE FROM users WHERE id = ?", adminId);
+    expect(await first("SELECT id FROM notifications WHERE id = ?", personal)).toBeNull();
+    expect(
+      await first<{ created_by: string | null }>(
+        "SELECT created_by FROM notifications WHERE id = ?",
+        announcement,
+      ),
+    ).toEqual({ created_by: null });
+  });
+
+  test("既読の行は、同じ人・同じ通知で 1 行だけ。ない通知は入らない", async () => {
+    const userId = await insertUser();
+    const notificationId = await insertNotification({ kind: "announcement", body: "b" });
+    const insertRead = (id: string) =>
+      run(
+        "INSERT INTO notification_reads (user_id, notification_id, read_at) VALUES (?, ?, ?)",
+        userId,
+        id,
+        now(),
+      );
+    await insertRead(notificationId);
+    await expect(insertRead(notificationId)).rejects.toThrow(/UNIQUE constraint failed/);
+    await expect(insertRead(newId())).rejects.toThrow(/FOREIGN KEY constraint failed/);
+  });
+});

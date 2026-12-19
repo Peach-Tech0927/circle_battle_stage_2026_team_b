@@ -2,37 +2,13 @@ import { closesAtPastIssues, createTaskSchema, updateTaskSchema } from "@app/sha
 import { and, eq, notExists } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { Hono } from "hono";
-import { validator } from "hono/validator";
 import { pointEntries, progress, tasks } from "../db/schema";
 import { jsonBodyLimit } from "../body-limit";
+import { notifyTaskPublished, runAfterResponse } from "../discord/notify";
 import type { AppEnv } from "../env";
-import { isJsonContentType, type Parser } from "../json-body";
+import { jsonInput } from "../json-input";
+import { taskPublishedStatements } from "../notifications/statements";
 import { editTask } from "./task-edit";
-
-/**
- * 本文を検証し、RPC クライアントにも入力の型を伝える。
- * Content-Type が JSON でなければ 415 で断る（{} として検証すると、全項目が未入力のエラーになって原因が分かりにくいため）。
- * 本文のない POST・DELETE を落とさないよう、アプリ全体ではなく本文を受けるルートにだけ掛ける
- */
-const taskJson = <T>(schema: Parser<T>) =>
-  validator("json", (value, c) => {
-    if (!isJsonContentType(c.req.header("Content-Type"))) {
-      return c.json({ ok: false, error: "unsupported_media_type" }, 415);
-    }
-    const result = schema.safeParse(value);
-
-    if (!result.success) {
-      return c.json(
-        {
-          ok: false,
-          error: "invalid_input",
-          issues: result.error.issues,
-        },
-        400,
-      );
-    }
-    return result.data;
-  });
 
 /**
  * 外部キー違反のエラーかどうか。D1 のエラーは drizzle に包まれて cause に入ることがあるので、cause もたどる
@@ -50,7 +26,7 @@ export function isForeignKeyError(error: unknown): boolean {
 export const adminTaskRoutes = new Hono<AppEnv>()
 
   // タスクの作成
-  .post("/", jsonBodyLimit, taskJson(createTaskSchema), async (c) => {
+  .post("/", jsonBodyLimit, jsonInput(createTaskSchema), async (c) => {
     const user = c.var.user;
     // requireAdmin を通っているので、ここに来る時点で必ずログイン済み。
     // 型の上では null がありうるので、下で user.id を使うために確かめている。
@@ -76,7 +52,32 @@ export const adminTaskRoutes = new Hono<AppEnv>()
     };
 
     try {
-      await db.insert(tasks).values(task);
+      const insertTask = db.insert(tasks).values(task);
+      if (task.status === "open") {
+        // open で作ったときだけ、全員向けの「新しいタスクの公開」の通知を同じ batch で作る（#61）。
+        // closed で作ったタスクと、あとから open に変えたタスクでは作らない
+        await db.batch([
+          insertTask,
+          ...taskPublishedStatements(db, {
+            notificationId: crypto.randomUUID(),
+            task,
+            adminId: user.id,
+            now,
+          }),
+        ]);
+        // メンバー向けの Discord 通知。応答を返したあとに送り、失敗しても作成は取り消さない
+        runAfterResponse(
+          c,
+          notifyTaskPublished(c.env.DISCORD_MEMBER_WEBHOOK_URL, {
+            id: task.id,
+            title: task.title,
+            points: task.rewardPoints,
+            origin: new URL(c.req.url).origin,
+          }),
+        );
+      } else {
+        await insertTask;
+      }
     } catch (error) {
       console.error("タスクの作成に失敗しました", error);
       return c.json(
@@ -92,7 +93,7 @@ export const adminTaskRoutes = new Hono<AppEnv>()
   })
 
   // タスクの編集（部分更新）。送った項目だけを変える
-  .patch("/:taskId", jsonBodyLimit, taskJson(updateTaskSchema), async (c) => {
+  .patch("/:taskId", jsonBodyLimit, jsonInput(updateTaskSchema), async (c) => {
     const input = c.req.valid("json");
     const taskId = c.req.param("taskId");
     const db = drizzle(c.env.DB);
