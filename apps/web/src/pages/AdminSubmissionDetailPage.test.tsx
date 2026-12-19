@@ -84,7 +84,7 @@ describe("表示", () => {
     expect(people.textContent).toContain("最後に直した日時2026年12月11日 09:00");
     expect(people.textContent).toContain("20pt");
     // 内容は Markdown として出す。見出しはカードの中の段階（h3）
-    expect(screen.getByRole("heading", { level: 3, name: "やったこと" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { level: 3, name: "やったこと" })).toBeTruthy();
     expect(screen.getByText("書いた").tagName).toBe("STRONG");
     expect(screen.getByRole("link", { name: "承認待ちへ戻る" }).getAttribute("href")).toBe(
       "/admin/submissions",

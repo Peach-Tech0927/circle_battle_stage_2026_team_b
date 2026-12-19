@@ -28,7 +28,7 @@ import { ConfirmAction } from "../components/ConfirmAction";
 import { Field, describedBy } from "../components/FormField";
 import { borderFor, inputClass } from "../components/formStyles";
 import { LoadError, Loading } from "../components/LoadState";
-import { Markdown } from "../components/Markdown";
+import { LazyMarkdown } from "../components/LazyMarkdown";
 import { Notice } from "../components/Notice";
 import { PageTitle } from "../components/PageTitle";
 import { Points } from "../components/Points";
@@ -165,7 +165,7 @@ function SubmittedContent({ body }: { body: string }) {
     <div className="flex w-full flex-col gap-2">
       <h3 className="font-bold text-ink">提出した内容</h3>
       <div className="w-full rounded-2xl bg-sand-50 px-4 py-3">
-        <Markdown>{body}</Markdown>
+        <LazyMarkdown>{body}</LazyMarkdown>
       </div>
     </div>
   );

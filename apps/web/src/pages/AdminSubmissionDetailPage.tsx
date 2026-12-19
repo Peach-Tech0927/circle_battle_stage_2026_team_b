@@ -7,7 +7,7 @@ import { ActionResult } from "../components/ActionResult";
 import { ButtonLink } from "../components/Button";
 import { Card } from "../components/Card";
 import { LoadError, Loading } from "../components/LoadState";
-import { Markdown } from "../components/Markdown";
+import { LazyMarkdown } from "../components/LazyMarkdown";
 import { PageTitle } from "../components/PageTitle";
 import { Points } from "../components/Points";
 import { UserLink } from "../components/UserLink";
@@ -102,7 +102,7 @@ function SubmissionDetail({ progressId }: { progressId: string }) {
           <Card title="提出の内容">
             {data.submission ? (
               <div className="w-full rounded-2xl bg-sand-50 px-4 py-3">
-                <Markdown>{data.submission.body}</Markdown>
+                <LazyMarkdown>{data.submission.body}</LazyMarkdown>
               </div>
             ) : (
               <p className="text-ink-muted">表示できる提出物はありません。</p>

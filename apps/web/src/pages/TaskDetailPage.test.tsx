@@ -694,7 +694,7 @@ describe("サイトで提出するタスク（#75）", () => {
     const card = myCard();
     expect(card.textContent).toContain("運営の確認を待っています。");
     expect(within(card).getByRole("heading", { level: 3, name: "提出した内容" })).toBeTruthy();
-    expect(within(card).getByText("やった").tagName).toBe("STRONG");
+    expect((await within(card).findByText("やった")).tagName).toBe("STRONG");
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(button("内容を直す")).not.toBeNull();
     expect(button("判定の依頼を取り下げる")).not.toBeNull();
@@ -762,7 +762,7 @@ describe("サイトで提出するタスク（#75）", () => {
     await openWith(siteTask({ myProgress: myProgress("completed"), submission: saved("成果") }));
     const card = myCard();
     expect(card.textContent).toContain("運営に承認されました。お疲れさまでした。");
-    expect(within(card).getByText("成果")).toBeTruthy();
+    expect(await within(card).findByText("成果")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /内容を直す|辞退する/ })).toBeNull();
   });
 
