@@ -6,7 +6,7 @@ import {
   adminParticipantsResponseSchema,
 } from "@app/shared";
 import { useCallback } from "react";
-import { useParams } from "react-router";
+import { useNavigate, useParams } from "react-router";
 import { client, responseError } from "../api";
 import { useMe } from "../auth";
 import { ActionResult } from "../components/ActionResult";
@@ -31,6 +31,7 @@ import { NotFoundPage } from "./NotFoundPage";
 
 // タスクごとの参加者の画面（/admin/tasks/:taskId/participants）。
 // 参加中・承認待ち・完了の人を並べ、承認・非承認と、完了した人の承認の取り消しができる。
+// タスクそのものの編集への入口と、募集の終了・再開、削除もここに置く（#78）。
 
 const statusLabels: Record<AdminParticipant["status"], string> = {
   in_progress: "参加中",
@@ -60,8 +61,13 @@ function Participants({ taskId }: { taskId: string }) {
   const fetcher = useCallback(() => fetchParticipants(taskId), [taskId]);
   const { state, reload } = useLatestLoad(fetcher);
   const me = useMe();
-  // 成功しても状態が変わっていても、表示はサーバーの最新に合わせる
-  const { result, ...actions } = useAdminAction(reload);
+  const navigate = useNavigate();
+  const { result, ...actions } = useAdminAction((target, ok) => {
+    // タスクを消したら、この画面で見せるものがなくなるので一覧へ移る
+    if (ok && target.kind === "deleteTask") return void navigate("/admin/tasks");
+    // 成功しても状態が変わっていても、表示はサーバーの最新に合わせる。終わるまで次の操作は受け付けない
+    return reload();
+  });
   const data = state.status === "ready" ? state.data : null;
 
   if (state.status === "ready" && data === null) return <NotFoundPage />;
@@ -103,6 +109,7 @@ function Participants({ taskId }: { taskId: string }) {
                 <Badge tone={recruitmentTone(data.task)}>{recruitmentLabel(data.task)}</Badge>
               </dd>
             </dl>
+            <TaskActions task={data.task} actions={actions} />
           </Card>
 
           <Card title={`参加者（${data.participants.length} 人）`}>
@@ -130,6 +137,65 @@ function Participants({ taskId }: { taskId: string }) {
           </Card>
         </>
       )}
+    </>
+  );
+}
+
+/** タスクそのものへの操作。手動で終了しているかどうか（status）で、「終了する」と「再開する」を出し分ける */
+function TaskActions({
+  task,
+  actions,
+}: {
+  task: AdminParticipantsResponse["task"];
+  actions: RowActions;
+}) {
+  const label = `「${task.title}」`;
+  return (
+    <>
+      {/* 「再開する」を押しても満員・募集終了のままに見える理由と、次にすること。読み直した最新の状態から決める */}
+      {task.status === "open" && task.closedReasons.length > 0 && (
+        <p className="text-sm text-ink-muted">
+          {task.closedReasons.includes("deadline_passed")
+            ? "締め切りを過ぎているため、新しく参加できません。受け付けるには、「編集」で締め切りを変えてください。"
+            : "定員に達しているため、新しく参加できません。受け付けるには、「編集」で定員を増やしてください。"}
+        </p>
+      )}
+      <div className="flex flex-wrap gap-4">
+        <ButtonLink
+          to={`/admin/tasks/${encodeURIComponent(task.id)}/edit`}
+          variant="outline"
+          size="sm"
+        >
+          編集<span className="sr-only">（{label}）</span>
+        </ButtonLink>
+        {task.status === "open" ? (
+          <ActionButton
+            variant="outline"
+            actions={actions}
+            sendingLabel="募集を終了中…"
+            target={{ kind: "closeTask", id: task.id, label }}
+          >
+            募集を終了する
+          </ActionButton>
+        ) : (
+          <ActionButton
+            variant="outline"
+            actions={actions}
+            sendingLabel="募集を再開中…"
+            target={{ kind: "reopenTask", id: task.id, label }}
+          >
+            募集を再開する
+          </ActionButton>
+        )}
+        <ActionButton
+          variant="text"
+          actions={actions}
+          target={{ kind: "deleteTask", id: task.id, label }}
+        >
+          削除する
+        </ActionButton>
+      </div>
+      <RowConfirm ids={[task.id]} actions={actions} />
     </>
   );
 }
