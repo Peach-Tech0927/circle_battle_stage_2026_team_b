@@ -70,8 +70,8 @@ export type GrowthLimitIssue = {
 
 /**
  * 成長タスクは常時解放なので、定員と締め切りを持たせない（DB の CHECK tasks_growth_unlimited と同じ決まり）。
- * 作成のスキーマと、DB に保存された種類を見る編集 API の両方で使うため、関数にしている。
- * 未指定（undefined）は、ほかのエラーで断られるので、ここでは数えない
+ * 作成のスキーマと、DB の今の値と合わせた結果を見る編集 API の両方で使うため、関数にしている。
+ * 未指定（undefined）は数えない（作成では必須のエラーで断られ、編集では今の値と合わせてから渡す）
  */
 export function growthLimitIssues(input: { capacity?: unknown; closesAt?: unknown }) {
   const issues: GrowthLimitIssue[] = [];
@@ -372,10 +372,14 @@ export const createTaskSchema = taskFieldsSchema
   });
 
 /**
- * タスク編集APIで受け取るデータ。種類は作成後に変えられないので type を含めない（送られてきたら断る）。
- * 成長タスクに定員・締め切りを入れられないことは、DB に保存された種類を見て API で確かめる
+ * タスク編集APIで受け取るデータ。送った項目だけを変える部分更新で、省いた項目は変えない。
+ * 定員・締め切りは null を送ると「なし」に戻る。何も送らない {} は断る。
+ * 種類は作成後に変えられないので type を含めない（送られてきたら、ほかの知らない項目と同じく断る）。
+ * 成長タスクに定員・締め切りを入れられないことは、DB の今の値と合わせた結果を見て API で確かめる
  */
-export const updateTaskSchema = taskFieldsSchema;
+export const updateTaskSchema = taskFieldsSchema
+  .partial()
+  .refine((value) => Object.keys(value).length > 0, "変更する項目を1つ以上送ってください");
 
 /** スキーマからTypeScriptの型も作る */
 export type CreateTaskInput = z.infer<typeof createTaskSchema>;

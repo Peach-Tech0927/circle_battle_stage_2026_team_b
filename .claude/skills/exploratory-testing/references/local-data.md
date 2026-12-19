@@ -28,7 +28,7 @@ node "$S" exp-member-1 member 900000002 > "$T/exp-member-1.sql"
 node "$S" exp-member-2 member 900000003 > "$T/exp-member-2.sql"
 
 for f in "$T"/exp-*.sql; do
-  pnpm exec wrangler d1 execute peachtech-app-db --local --file "$f"
+  pnpm exec wrangler d1 execute momopo-db --local --file "$f"
 done
 
 # Cookie の値（1 行目のコメント）を取り出す
@@ -36,7 +36,7 @@ head -1 "$T"/exp-*.sql
 ```
 
 - 1 行目の `-- Cookie: session=…` の `session=…` の部分が、そのまま Cookie ヘッダーに入れる値になる。
-- セッションの期限は 1 日。切れたとき・ログアウトを押してしまったときは、同じ引数でもう一度スクリプトを実行して流す。すでにいるユーザーは作り直さず、新しいセッションだけを足す（1 行目の Cookie の値は新しくなる）。すでにいるユーザーの権限は変わらないので、権限を変えたいときは下の UPDATE を使う。
+- セッションの期限は 14 日（本物のログインと同じ）。作ってから 1 日以上たつと、使ったときに延長され、Cookie が API から HttpOnly で付け直される。そうなると `document.cookie` では消せも上書きもできなくなるので、そのときは画面右上の「ログアウト」を押す。切れたとき・ログアウトを押してしまったときは、同じ引数でもう一度スクリプトを実行して流す。すでにいるユーザーは作り直さず、新しいセッションだけを足す（1 行目の Cookie の値は新しくなる）。すでにいるユーザーの権限は変わらないので、権限を変えたいときは下の UPDATE を使う。
 - 同じ GitHub の ID を別のユーザー名で使うと、セッションは入らない。wrangler の出力で行が変わったかを見て、Cookie が効かないときはまず ID の重なりを疑う。
 - 名前や表示名で意地悪な値（絵文字・HTML・双方向の制御文字）を試したいときは、ユーザーを作ったあとに UPDATE する。シェルの引用で崩れないよう、SQL はファイルに書いて `--file` で流す。
 
@@ -48,7 +48,7 @@ UPDATE users SET name = '<b>太字</b>' || char(8238) || '反転' WHERE github_u
 自分の GitHub アカウントの権限を切り替えるだけなら、行を作らずに次で足りる（次のリクエストからすぐ効く）。
 
 ```sh
-pnpm exec wrangler d1 execute peachtech-app-db --local --command "UPDATE users SET is_admin = 0 WHERE github_username = '<自分のユーザー名>'"
+pnpm exec wrangler d1 execute momopo-db --local --command "UPDATE users SET is_admin = 0 WHERE github_username = '<自分のユーザー名>'"
 ```
 
 ## 2. ブラウザでその人になる
@@ -116,7 +116,7 @@ curl -s -X DELETE http://localhost:5173/api/tasks/<taskId>/participation        
 締め切りを待てないので、ここだけは SQL で `closes_at` を過去にする（貢献タスクだけ。成長タスクは CHECK で締め切りを持てない）。
 
 ```sh
-pnpm exec wrangler d1 execute peachtech-app-db --local --command "UPDATE tasks SET closes_at = '2026-01-01T00:00:00.000Z' WHERE title = 'exp 定員1'"
+pnpm exec wrangler d1 execute momopo-db --local --command "UPDATE tasks SET closes_at = '2026-01-01T00:00:00.000Z' WHERE title = 'exp 定員1'"
 ```
 
 締め切りの「ちょうど前後」を試すなら、作成 API で 1〜2 分後の `closesAt` を付けて作り、その時刻をまたいで操作する。
@@ -127,9 +127,9 @@ pnpm exec wrangler d1 execute peachtech-app-db --local --command "UPDATE tasks S
 - SQL で見る:
 
 ```sh
-pnpm exec wrangler d1 execute peachtech-app-db --local --command "SELECT github_username, is_admin FROM users WHERE github_username LIKE 'exp-%'"
-pnpm exec wrangler d1 execute peachtech-app-db --local --command "SELECT status, released_reason, updated_at FROM progress ORDER BY updated_at DESC LIMIT 10"
-pnpm exec wrangler d1 execute peachtech-app-db --local --command "SELECT points, reason, task_title, created_at FROM point_entries ORDER BY created_at DESC LIMIT 10"
+pnpm exec wrangler d1 execute momopo-db --local --command "SELECT github_username, is_admin FROM users WHERE github_username LIKE 'exp-%'"
+pnpm exec wrangler d1 execute momopo-db --local --command "SELECT status, released_reason, updated_at FROM progress ORDER BY updated_at DESC LIMIT 10"
+pnpm exec wrangler d1 execute momopo-db --local --command "SELECT points, reason, task_title, created_at FROM point_entries ORDER BY created_at DESC LIMIT 10"
 ```
 
 ## 7. 片付ける
@@ -138,13 +138,13 @@ pnpm exec wrangler d1 execute peachtech-app-db --local --command "SELECT points,
 - セッションは消してよい（ログアウトでも消える）。
 
 ```sh
-pnpm exec wrangler d1 execute peachtech-app-db --local --command "DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE github_username LIKE 'exp-%')"
+pnpm exec wrangler d1 execute momopo-db --local --command "DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE github_username LIKE 'exp-%')"
 ```
 
 - 参加や台帳の記録がないテスト用ユーザーは消せる。記録があるユーザー・タスクは外部キー（restrict）で消せない。台帳は消さない決まりなので、無理に消さず、残したことを報告に書く。
 
 ```sh
-pnpm exec wrangler d1 execute peachtech-app-db --local --command "DELETE FROM users WHERE github_username LIKE 'exp-%' AND id NOT IN (SELECT user_id FROM progress) AND id NOT IN (SELECT user_id FROM point_entries)"
+pnpm exec wrangler d1 execute momopo-db --local --command "DELETE FROM users WHERE github_username LIKE 'exp-%' AND id NOT IN (SELECT user_id FROM progress) AND id NOT IN (SELECT user_id FROM point_entries)"
 ```
 
 - 全部をやり直したいときは、`apps/web/.wrangler/` を消して `pnpm bootstrap` する。利用者が入れたデータも消えるので、必ず了承を得てから行う。

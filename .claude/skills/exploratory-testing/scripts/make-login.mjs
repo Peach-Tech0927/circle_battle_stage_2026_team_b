@@ -5,7 +5,7 @@
 // 使い方: node make-login.mjs <ユーザー名> <admin|member> <GitHub の数値 ID（ほかと重ならない値）>
 //   1 行目に「-- Cookie: session=…」、続けて SQL を出す。
 //   出力をファイルに保存し、開発サーバーを起動したチェックアウトの apps/web で
-//   pnpm exec wrangler d1 execute peachtech-app-db --local --file <そのファイル>
+//   pnpm exec wrangler d1 execute momopo-db --local --file <そのファイル>
 //   を実行する。--remote は付けない。
 //
 // 同じ引数で何度実行してもよい。ユーザーがすでにいれば作らず、新しいセッションだけを足す
@@ -29,8 +29,9 @@ const token = randomBytes(32).toString("base64url");
 const sessionId = createHash("sha256").update(token).digest("hex");
 const githubId = Number(githubIdArg);
 const now = new Date().toISOString();
-// セッションの期限は UNIX 秒。テストの途中で切れないよう 1 日先にする
-const expiresAt = Math.floor(Date.now() / 1000) + 60 * 60 * 24;
+// セッションの期限は UNIX 秒。本物のログインと同じく 14 日先にする（apps/api/src/auth/session.ts の SESSION_IDLE_SECONDS）。
+// 作ってから 1 日たつまでは、使っても延長されない（延長の Set-Cookie が出ない）
+const expiresAt = Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 14;
 const isAdmin = role === "admin" ? 1 : 0;
 
 console.log(`-- Cookie: session=${token}`);

@@ -92,17 +92,17 @@ packages/shared/src/index.ts  画面と API で共有する zod スキーマ・�
 
 ### ステータスコードの使い分け（実際に使っている error 名）
 
-| コード    | いつ                                                                | error の例                                                                                                                                   |
-| --------- | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| 200 / 201 | 成功。作成は 201                                                    | —                                                                                                                                            |
-| 204       | 成功して返す本文がない（削除）                                      | —                                                                                                                                            |
-| 400       | 入力の形が違う                                                      | `invalid_input`（`issues` つき）、`invalid_json`、`invalid_period`、`invalid_cursor`                                                         |
-| 401       | 未ログイン・セッション切れ                                          | `unauthorized`                                                                                                                               |
-| 403       | ログイン済みだが権限がない                                          | `forbidden`、`bad_origin`、`own_progress`                                                                                                    |
-| 404       | 対象がない（URL の ID が見つからない）                              | `not_found`                                                                                                                                  |
-| 409       | 形は正しいが、いまの状態ではできない・同時に押されて負けた          | `invalid_state`、`invalid_transition`、`already_participating`、`not_recruiting`、`already_granted`、`already_reversed`、`has_point_entries` |
-| 413 / 415 | 本文が大きすぎる（`jsonBodyLimit`） / JSON 以外の本文（`taskJson`） | `payload_too_large`、`unsupported_media_type`                                                                                                |
-| 500       | サーバーの不具合                                                    | `internal_server_error`                                                                                                                      |
+| コード    | いつ                                                                | error の例                                                                                                                                                    |
+| --------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 200 / 201 | 成功。作成は 201                                                    | —                                                                                                                                                             |
+| 204       | 成功して返す本文がない（削除）                                      | —                                                                                                                                                             |
+| 400       | 入力の形が違う                                                      | `invalid_input`（`issues` つき）、`invalid_json`、`invalid_period`、`invalid_cursor`                                                                          |
+| 401       | 未ログイン・セッション切れ                                          | `unauthorized`                                                                                                                                                |
+| 403       | ログイン済みだが権限がない                                          | `forbidden`、`bad_origin`、`own_progress`                                                                                                                     |
+| 404       | 対象がない（URL の ID が見つからない）                              | `not_found`                                                                                                                                                   |
+| 409       | 形は正しいが、いまの状態ではできない・同時に押されて負けた          | `invalid_state`、`invalid_transition`、`already_participating`、`not_recruiting`、`already_granted`、`already_reversed`、`has_point_entries`、`edit_conflict` |
+| 413 / 415 | 本文が大きすぎる（`jsonBodyLimit`） / JSON 以外の本文（`taskJson`） | `payload_too_large`、`unsupported_media_type`                                                                                                                 |
+| 500       | サーバーの不具合                                                    | `internal_server_error`                                                                                                                                       |
 
 - 400 と 409 を混ぜない。「入力を直せば通る」なら 400、「状態が変われば通る（やり直しても同じとは限らない）」なら 409。
 - 新しい `error` 名を足したら、画面がそれをどう見せるかも決める。複数の画面で使う名前は `packages/shared` に定数で置く（`ADMIN_ACTION_ERRORS` のように）。
@@ -135,10 +135,11 @@ hc は `param` の値をエンコードせず、そのまま URL に埋め込む
 - 読み取りの組み合わせや、「書き込み → 結果の確認」は `db.batch([...])` にまとめる。batch は 1 つのトランザクションで順に流れるので、途中にほかの書き込みが入らない。
 - 状態を変える書き込みは「いまの状態がこれなら変える」という条件付きの 1 文にし（`UPDATE … WHERE status IN (…)`、`INSERT … SELECT … WHERE NOT EXISTS`）、1 行も変わらなければ成功にしない。理由を同じ batch の読み取りで調べて 404 / 403 / 409 を返す（`participation.ts` の `diagnose`、承認の `progressFailure`）。
 - 「先に SELECT して確かめてから書く」形にしない。あいだに別のリクエストが入る。
+  - 例外: 今の値と合わせた検証が必要なとき（部分更新で、送った値と DB の値を合わせて項目どうしの決まりを見る）は、読んだ `updatedAt` を UPDATE の条件に入れ、0 行なら同じ batch の読み取りで 404 / 409 を見分ける（`tasks/task-edit.ts`）。
 - 一意制約・外部キー違反は、`isUniqueError`（`tasks/admin-approval-routes.ts`）と `isForeignKeyError`（`tasks/admin-routes.ts`）で見分けて 409 にする。新しく書かない。
 - raw SQL は `db.prepare(sql).bind(...)` で値を渡す。文字列に値を埋め込まない。drizzle の `` sql`...${value}` `` も値はバインドされる。`sql.raw` は定数（`schema.ts` の `sqlStringList`）にだけ使う。
 - batch に入れた select は列名で値を取り出すので、同じ名前の列（`id`、`status`、`created_at`）を並べると取り違える。``sql`${progress.id}`.as("progress_id")`` のように別名を付ける。
-- 作成・更新の応答は `.returning()` で DB に入った行を返す（`tasks/admin-routes.ts` の編集がその形）。入力から組み立てた値を返すと、DB の既定値や DB 側で決まる値とずれる。同じファイルのタスクの作成は、まだ組み立てた値（`task`）を 201 で返しているので、手本にしない。触るときは `.returning()` に直すことを提案する。
+- 作成・更新の応答は `.returning()` で DB に入った行を返す（`tasks/task-edit.ts` の `writeTaskEdit` がその形）。入力から組み立てた値を返すと、DB の既定値や DB 側で決まる値とずれる。同じファイルのタスクの作成は、まだ組み立てた値（`task`）を 201 で返しているので、手本にしない。触るときは `.returning()` に直すことを提案する。
 - テーブルを変えたら `pnpm db:generate` で SQL と `meta/` を作り、両方コミットする。適用済みのマイグレーションは書き換えない。
 
 ## 8. 外部への fetch と、応答のあとの処理
@@ -157,7 +158,7 @@ Discord への通知（`apps/api/src/discord/notify.ts`）が見本。外部に�
 
 ここには API を書くときの基本だけを置く。権限・セッション・外部 fetch・表示などの観点の一覧と実際にあった落とし穴は **security-checks** スキルにある。新しいルートや書き込みを足したら、そちらでも確かめる。
 
-- Cookie は `httpOnly: true`、`secure: isSecure(c)`、`sameSite: "Lax"`、`path` を必ず付ける（`session.ts` の `startSession`）。消すときは付けたときと同じ `path` と `secure` で `deleteCookie` する。
+- Cookie は `httpOnly: true`、`secure: isSecure(c)`、`sameSite: "Lax"`、`path` を必ず付ける（`session.ts` の `sessionCookieOptions`。セッションの Cookie は `setSessionCookie` / `clearSessionCookie` だけで発行・削除する）。消すときは付けたときと同じ `path` と `secure` で `deleteCookie` する。
 - セッションの Cookie には生の値、DB にはそのハッシュ（`sha256Hex`）を入れる。比べるときは `safeEqual` を使う（`auth/crypto.ts`）。
 - ほかの人について返すときは、決めた項目だけを返す。`publicUserColumns`（承認のルート、`points/queries.ts`）と `publicUserSchema` を使い、`users` の行をそのまま返さない。`isAdmin` や作成者・承認者など「誰が運営か」が分かる情報を、メンバー向けの応答に混ぜていないか確かめる。
 - ログインなしで DB に書き込めるルートを作らない。確認用のルートを足したら、公開する前に消す計画を立てる（雛形の `/api/health` は誰でも DB に書き込めたので消した）。
