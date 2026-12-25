@@ -293,7 +293,14 @@ describe("運営の画面から来たときの戻り先（#78）", () => {
     "GET /api/auth/me": () => Response.json({ user: { ...me, isAdmin: true } }),
     "GET /api/admin/members": () =>
       Response.json({
-        items: [{ ...publicUser(U1, "あおい"), isAdmin: false, disabledAt: null }],
+        items: [
+          {
+            ...publicUser(U1, "あおい"),
+            isAdmin: false,
+            isConfiguredAdmin: false,
+            disabledAt: null,
+          },
+        ],
       }),
     [`GET /api/users/${U1}`]: () => Response.json(profile()),
   };

@@ -15,6 +15,7 @@ const member = (id: string, name: string, overrides: Partial<AdminMember> = {}):
   name,
   avatarUrl: null,
   isAdmin: false,
+  isConfiguredAdmin: false,
   disabledAt: null,
   ...overrides,
 });
