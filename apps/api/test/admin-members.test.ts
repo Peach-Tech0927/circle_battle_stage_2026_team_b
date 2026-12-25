@@ -6,9 +6,21 @@ import {
 } from "@app/shared";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
-import { describe, expect, test } from "vitest";
+import { Hono } from "hono";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { randomToken, sha256Hex } from "../src/auth/crypto";
-import { pointEntries, progress, sessions, tasks, users } from "../src/db/schema";
+import {
+  type UserRow,
+  notifications,
+  pointEntries,
+  progress,
+  sessions,
+  tasks,
+  users,
+} from "../src/db/schema";
+import type { AppEnv, Bindings } from "../src/env";
+import { app } from "../src/index";
+import { adminMemberRoutes } from "../src/users/admin-member-routes";
 import {
   insertGrant,
   insertProgress,
@@ -19,7 +31,9 @@ import {
   send,
 } from "./helpers";
 
-// 運営のメンバーの管理（/api/admin/members）。無効化・解除と、無効な人が API を使えないこと
+// 運営のメンバーの管理（/api/admin/members）。無効化・解除、運営にする・運営から外す操作と、無効な人が API を使えないこと
+
+afterEach(() => vi.restoreAllMocks());
 
 /** 本文なしの POST。hc の $post({ param }) と同じく、Content-Type も付けない */
 function post(path: string, cookie?: string, headers: Record<string, string> = {}) {
@@ -33,6 +47,35 @@ const disable = (userId: string, cookie?: string) =>
   post(`/api/admin/members/${userId}/disable`, cookie);
 const enable = (userId: string, cookie?: string) =>
   post(`/api/admin/members/${userId}/enable`, cookie);
+
+const grantAdmin = (userId: string, cookie?: string) =>
+  post(`/api/admin/members/${userId}/grant-admin`, cookie);
+const revokeAdmin = (userId: string, cookie?: string) =>
+  post(`/api/admin/members/${userId}/revoke-admin`, cookie);
+
+/** バインディングや設定を差し替えて、本文なしのリクエストを送る */
+function requestWith(
+  overrides: Partial<Bindings>,
+  method: "GET" | "POST",
+  path: string,
+  cookie: string,
+) {
+  return app.request(path, { method, headers: { Cookie: cookie } }, { ...env, ...overrides });
+}
+
+async function userOf(id: string): Promise<UserRow> {
+  const [row] = await drizzle(env.DB).select().from(users).where(eq(users.id, id));
+  if (!row) throw new Error("ユーザーがいません");
+  return row;
+}
+
+/** その人あての通知を、作られた順に返す */
+const notificationsTo = (userId: string) =>
+  drizzle(env.DB)
+    .select()
+    .from(notifications)
+    .where(eq(notifications.recipientId, userId))
+    .orderBy(notifications.seq);
 
 /** その人のセッションをもう 1 つ作る（別の端末でもログインしている状態）。Cookie の値を返す */
 async function addSession(userId: string): Promise<string> {
@@ -84,6 +127,8 @@ describe("権限", () => {
     ["GET 一覧", (_id, cookie) => send("GET", "/api/admin/members", cookie)],
     ["POST 無効化", disable],
     ["POST 解除", enable],
+    ["POST 運営にする", grantAdmin],
+    ["POST 運営から外す", revokeAdmin],
   ];
 
   test.each(routes)("%s: 未ログインは 401", async (_label, call) => {
@@ -131,10 +176,34 @@ describe("GET /api/admin/members", () => {
       name: null,
       avatarUrl: null,
       isAdmin: true,
+      isConfiguredAdmin: false,
       disabledAt: null,
     });
     expect(theirs).toMatchObject({ name: "桃 太郎", isAdmin: false });
     expect(theirs?.disabledAt).toEqual(expect.any(String));
+  });
+
+  test("ADMIN_GITHUB_IDS の人だけ isConfiguredAdmin が true になる。GitHub の数値 ID は返さない", async () => {
+    const admin = await loginAsAdmin();
+    const configured = await loginAsAdmin();
+    // 設定に足したあと、まだログインし直していない人
+    const notYet = await loginAsMember();
+    const res = await requestWith(
+      { ADMIN_GITHUB_IDS: `${configured.user.githubId},${notYet.user.githubId}` },
+      "GET",
+      "/api/admin/members",
+      admin.cookie,
+    );
+    const text = await res.text();
+    expect(text).not.toMatch(/githubId|github_id/);
+    const { items } = adminMembersResponseSchema.parse(JSON.parse(text));
+    const flags = (id: string) => {
+      const item = items.find((m) => m.id === id);
+      return [item?.isAdmin, item?.isConfiguredAdmin];
+    };
+    expect(flags(admin.user.id)).toEqual([true, false]);
+    expect(flags(configured.user.id)).toEqual([true, true]);
+    expect(flags(notYet.user.id)).toEqual([false, true]);
   });
 
   test("無効化の日時は、メンバー向けの /api/auth/me や /api/me/summary には出ない", async () => {
@@ -252,6 +321,36 @@ describe("POST /api/admin/members/:userId/disable", () => {
     expect((await send("GET", "/api/admin/members", otherAdmin.cookie)).status).toBe(401);
   });
 
+  test("設定の運営（ADMIN_GITHUB_IDS）は無効にできない（400）。セッションも参加も消えない", async () => {
+    const admin = await loginAsAdmin();
+    const configured = await loginAsAdmin();
+    const task = await insertTaskWithCapacity(5);
+    const row = await insertProgress(task.id, configured.user.id, "in_progress");
+
+    const res = await requestWith(
+      { ADMIN_GITHUB_IDS: String(configured.user.githubId) },
+      "POST",
+      `/api/admin/members/${configured.user.id}/disable`,
+      admin.cookie,
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ ok: false, error: "cannot_disable_configured_admin" });
+    expect(await userOf(configured.user.id)).toEqual(configured.user);
+    expect(await sessionCount(configured.user.id)).toBe(1);
+    expect(await progressOf(row.id)).toEqual(row);
+  });
+
+  test("設定の運営が自分を無効にしようとしたら、自分自身の理由を返す", async () => {
+    const admin = await loginAsAdmin();
+    const res = await requestWith(
+      { ADMIN_GITHUB_IDS: String(admin.user.githubId) },
+      "POST",
+      `/api/admin/members/${admin.user.id}/disable`,
+      admin.cookie,
+    );
+    expect(await res.json()).toEqual({ ok: false, error: "cannot_disable_self" });
+  });
+
   test("すでに無効なら 409", async () => {
     const admin = await loginAsAdmin();
     const target = await loginAsMember();
@@ -302,6 +401,362 @@ describe("POST /api/admin/members/:userId/enable", () => {
     const res = await enable(crypto.randomUUID(), admin.cookie);
     expect(res.status).toBe(404);
     expect(await res.json()).toEqual({ ok: false, error: "not_found" });
+  });
+});
+
+describe("無効な設定の運営", () => {
+  test("有効に戻せる（設定に足す前に無効にされた人が、締め出されたままにならない）", async () => {
+    const admin = await loginAsAdmin();
+    const target = await loginAsAdmin();
+    await disable(target.user.id, admin.cookie);
+    const res = await requestWith(
+      { ADMIN_GITHUB_IDS: String(target.user.githubId) },
+      "POST",
+      `/api/admin/members/${target.user.id}/enable`,
+      admin.cookie,
+    );
+    expect(res.status).toBe(200);
+    const { member } = adminMemberActionResponseSchema.parse(await res.json());
+    expect(member).toMatchObject({ disabledAt: null, isConfiguredAdmin: true });
+  });
+});
+
+describe("POST /api/admin/members/:userId/grant-admin", () => {
+  test("運営になり、本人あての通知が 1 件入る。次のリクエストから運営の API を使える", async () => {
+    const admin = await loginAsAdmin();
+    const target = await loginAsMember();
+    expect((await send("GET", "/api/admin/members", target.cookie)).status).toBe(403);
+
+    const res = await grantAdmin(target.user.id, admin.cookie);
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text).not.toContain("githubId");
+    const { member } = adminMemberActionResponseSchema.parse(JSON.parse(text));
+    expect(member).toEqual({
+      id: target.user.id,
+      githubUsername: target.user.githubUsername,
+      name: null,
+      avatarUrl: null,
+      isAdmin: true,
+      isConfiguredAdmin: false,
+      disabledAt: null,
+    });
+
+    const after = await userOf(target.user.id);
+    expect(after).toEqual({ ...target.user, isAdmin: true, updatedAt: after.updatedAt });
+    const rows = await notificationsTo(target.user.id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      kind: "admin_granted",
+      title: "運営になりました",
+      taskId: null,
+      body: null,
+      points: null,
+      createdBy: admin.user.id,
+      createdAt: after.updatedAt,
+      updatedAt: after.updatedAt,
+    });
+    expect((await send("GET", "/api/admin/members", target.cookie)).status).toBe(200);
+  });
+
+  test("通知は本人の一覧と未読の件数にだけ出て、誰が運営にしたかは返さない", async () => {
+    const admin = await loginAsAdmin();
+    const target = await loginAsMember();
+    const other = await loginAsMember();
+    const unread = async (cookie: string) =>
+      (
+        (await (await send("GET", "/api/notifications/unread-count", cookie)).json()) as {
+          count: number;
+        }
+      ).count;
+    const before = [await unread(target.cookie), await unread(other.cookie)];
+    await grantAdmin(target.user.id, admin.cookie);
+    expect([await unread(target.cookie), await unread(other.cookie)]).toEqual([
+      before[0]! + 1,
+      before[1],
+    ]);
+
+    const list = async (cookie: string) =>
+      (
+        (await (await send("GET", "/api/notifications", cookie)).json()) as {
+          items: Record<string, unknown>[];
+        }
+      ).items;
+    const mine = (await list(target.cookie)).filter((item) => item.kind === "admin_granted");
+    expect(mine).toEqual([
+      {
+        id: expect.any(String),
+        kind: "admin_granted",
+        title: "運営になりました",
+        points: null,
+        taskId: null,
+        createdAt: expect.any(String),
+        read: false,
+      },
+    ]);
+    expect((await list(other.cookie)).some((item) => item.kind === "admin_granted")).toBe(false);
+    // 詳細の画面は手で書いたお知らせだけのもの
+    expect((await send("GET", `/api/notifications/${mine[0]!.id}`, target.cookie)).status).toBe(
+      404,
+    );
+  });
+
+  test("外してからもう一度運営にすると、通知がもう 1 件入る。外したときは通知を作らず、前の通知も消さない", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const admin = await loginAsAdmin();
+    const target = await loginAsMember();
+    await grantAdmin(target.user.id, admin.cookie);
+    expect((await revokeAdmin(target.user.id, admin.cookie)).status).toBe(200);
+    expect(await notificationsTo(target.user.id)).toHaveLength(1);
+    expect((await grantAdmin(target.user.id, admin.cookie)).status).toBe(200);
+    expect(await notificationsTo(target.user.id)).toHaveLength(2);
+  });
+
+  test("設定の運営でまだ運営でない人も、運営にできる", async () => {
+    const admin = await loginAsAdmin();
+    const target = await loginAsMember();
+    const res = await requestWith(
+      { ADMIN_GITHUB_IDS: String(target.user.githubId) },
+      "POST",
+      `/api/admin/members/${target.user.id}/grant-admin`,
+      admin.cookie,
+    );
+    expect(res.status).toBe(200);
+    const { member } = adminMemberActionResponseSchema.parse(await res.json());
+    expect(member).toMatchObject({ isAdmin: true, isConfiguredAdmin: true });
+  });
+
+  test("すでに運営なら 409 で、通知は増えない（自分自身も同じ）", async () => {
+    const admin = await loginAsAdmin();
+    const target = await loginAsMember();
+    await grantAdmin(target.user.id, admin.cookie);
+    for (const [id, count] of [
+      [target.user.id, 1],
+      [admin.user.id, 0],
+    ] as const) {
+      const res = await grantAdmin(id, admin.cookie);
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ ok: false, error: "already_admin" });
+      expect(await notificationsTo(id)).toHaveLength(count);
+    }
+  });
+
+  test("無効な人は 409 で、運営にならず、通知も入らない", async () => {
+    const admin = await loginAsAdmin();
+    const target = await loginAsMember();
+    await disable(target.user.id, admin.cookie);
+    const res = await grantAdmin(target.user.id, admin.cookie);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ ok: false, error: "member_disabled" });
+    expect((await userOf(target.user.id)).isAdmin).toBe(false);
+    expect(await notificationsTo(target.user.id)).toEqual([]);
+  });
+
+  test("存在しない ID は 404", async () => {
+    const admin = await loginAsAdmin();
+    const res = await grantAdmin(crypto.randomUUID(), admin.cookie);
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ ok: false, error: "not_found" });
+  });
+});
+
+describe("POST /api/admin/members/:userId/revoke-admin", () => {
+  test("次のリクエストから運営の API は 403。セッションは残り、メンバーの API は使える。ログには ID だけを残す", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const admin = await loginAsAdmin();
+    const target = await login({ isAdmin: true, name: "桃 太郎" });
+
+    const res = await revokeAdmin(target.user.id, admin.cookie);
+    expect(res.status).toBe(200);
+    const { member } = adminMemberActionResponseSchema.parse(await res.json());
+    expect(member).toMatchObject({ id: target.user.id, isAdmin: false, disabledAt: null });
+
+    expect((await send("GET", "/api/admin/members", target.cookie)).status).toBe(403);
+    expect((await send("GET", "/api/tasks", target.cookie)).status).toBe(200);
+    expect(await sessionCount(target.user.id)).toBe(1);
+    expect(await notificationsTo(target.user.id)).toEqual([]);
+
+    expect(log).toHaveBeenCalledTimes(1);
+    const line = String(log.mock.calls[0]?.[0]);
+    expect(line).toContain(admin.user.id);
+    expect(line).toContain(target.user.id);
+    expect(line).not.toContain("桃 太郎");
+    expect(line).not.toContain(target.user.githubUsername);
+  });
+
+  test("無効な運営も外せる", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const admin = await loginAsAdmin();
+    const target = await loginAsAdmin();
+    await disable(target.user.id, admin.cookie);
+    expect((await revokeAdmin(target.user.id, admin.cookie)).status).toBe(200);
+    const after = await userOf(target.user.id);
+    expect(after.isAdmin).toBe(false);
+    expect(after.disabledAt).toEqual(expect.any(String));
+  });
+
+  test("自分自身は外せない（400）", async () => {
+    const admin = await loginAsAdmin();
+    const res = await revokeAdmin(admin.user.id, admin.cookie);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ ok: false, error: "cannot_revoke_self" });
+    expect(await userOf(admin.user.id)).toEqual(admin.user);
+  });
+
+  test("設定の運営は外せない（400）", async () => {
+    const admin = await loginAsAdmin();
+    const configured = await loginAsAdmin();
+    const res = await requestWith(
+      { ADMIN_GITHUB_IDS: String(configured.user.githubId) },
+      "POST",
+      `/api/admin/members/${configured.user.id}/revoke-admin`,
+      admin.cookie,
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ ok: false, error: "cannot_revoke_configured_admin" });
+    expect(await userOf(configured.user.id)).toEqual(configured.user);
+  });
+
+  test("運営でなければ 409", async () => {
+    const admin = await loginAsAdmin();
+    const target = await loginAsMember();
+    const res = await revokeAdmin(target.user.id, admin.cookie);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ ok: false, error: "not_admin" });
+  });
+
+  test("存在しない ID は 404", async () => {
+    const admin = await loginAsAdmin();
+    const res = await revokeAdmin(crypto.randomUUID(), admin.cookie);
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ ok: false, error: "not_found" });
+  });
+});
+
+describe("権限の確認（requireAdmin）を通ったあとに、操作した人が運営でなくなったとき", () => {
+  type Action = "disable" | "enable" | "grant-admin" | "revoke-admin";
+  const ACTIONS: Action[] = ["disable", "enable", "grant-admin", "revoke-admin"];
+  const lose = {
+    運営から外された: (id: string) =>
+      env.DB.prepare("UPDATE users SET is_admin = 0 WHERE id = ?").bind(id).run(),
+    無効にされた: (id: string) =>
+      env.DB.prepare("UPDATE users SET disabled_at = ? WHERE id = ?")
+        .bind(new Date().toISOString(), id)
+        .run(),
+  };
+  const cases = ACTIONS.flatMap((action) =>
+    (Object.keys(lose) as (keyof typeof lose)[]).map((how) => [action, how] as const),
+  );
+
+  /** その操作が、権限さえあれば通る相手。参加とセッションも持たせ、後始末が流れないことも見る */
+  async function targetFor(action: Action) {
+    const target = action === "revoke-admin" ? await loginAsAdmin() : await loginAsMember();
+    if (action === "enable") await lose.無効にされた(target.user.id);
+    const task = await insertTaskWithCapacity(5);
+    const row = await insertProgress(task.id, target.user.id, "in_progress");
+    return { id: target.user.id, row, user: await userOf(target.user.id) };
+  }
+
+  async function expectUntouched(target: Awaited<ReturnType<typeof targetFor>>) {
+    expect(await userOf(target.id)).toEqual(target.user);
+    expect(await sessionCount(target.id)).toBe(1);
+    expect(await progressOf(target.row.id)).toEqual(target.row);
+    expect(await notificationsTo(target.id)).toEqual([]);
+  }
+
+  /** 書き込みの batch が流れる直前に、一度だけ before を実行する D1。requireAdmin と、batch より前の読み取りは本物のまま通る */
+  function dbWithHook(before: () => Promise<unknown>): D1Database {
+    let done = false;
+    return new Proxy(env.DB, {
+      get(db, key) {
+        if (key === "batch") {
+          return async (statements: D1PreparedStatement[]) => {
+            if (!done) {
+              done = true;
+              await before();
+            }
+            return db.batch(statements);
+          };
+        }
+        const value: unknown = Reflect.get(db, key);
+        return typeof value === "function" ? value.bind(db) : value;
+      },
+    });
+  }
+
+  test.each(cases)("%s: 書き込みの直前に%s なら、何も変えずに 403", async (action, how) => {
+    const admin = await loginAsAdmin();
+    const target = await targetFor(action);
+    const hook = vi.fn(() => lose[how](admin.user.id));
+    const res = await requestWith(
+      { DB: dbWithHook(hook) },
+      "POST",
+      `/api/admin/members/${target.id}/${action}`,
+      admin.cookie,
+    );
+    expect(hook).toHaveBeenCalledTimes(1);
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ ok: false, error: "forbidden" });
+    await expectUntouched(target);
+  });
+
+  test("無効な人への無効化でも、後始末（セッションの削除・参加を外す）を流さない", async () => {
+    const admin = await loginAsAdmin();
+    const target = await targetFor("enable");
+    const res = await requestWith(
+      { DB: dbWithHook(() => lose.運営から外された(admin.user.id)) },
+      "POST",
+      `/api/admin/members/${target.id}/disable`,
+      admin.cookie,
+    );
+    expect(res.status).toBe(403);
+    await expectUntouched(target);
+  });
+
+  /** requireAdmin が読んだあとに権限が変わった状態を作る。運営だったときの行を c.var.user に入れて、ルートを直接流す */
+  function requestAsStale(user: UserRow, path: string, configuredIds = "") {
+    const stale = new Hono<AppEnv>()
+      .use(async (c, next) => {
+        c.set("user", user);
+        await next();
+      })
+      .route("/", adminMemberRoutes);
+    return stale.request(path, { method: "POST" }, { ...env, ADMIN_GITHUB_IDS: configuredIds });
+  }
+
+  test.each(ACTIONS)(
+    "%s: 書き込みより前の読み取りの時点で外れていれば、相手がいない・自分自身・設定の運営より先に 403",
+    async (action) => {
+      const admin = await loginAsAdmin();
+      const configured = await loginAsAdmin();
+      await lose.運営から外された(admin.user.id);
+      for (const id of [configured.user.id, admin.user.id, crypto.randomUUID()]) {
+        const res = await requestAsStale(
+          admin.user,
+          `/${id}/${action}`,
+          String(configured.user.githubId),
+        );
+        expect(res.status).toBe(403);
+        expect(await res.json()).toEqual({ ok: false, error: "forbidden" });
+      }
+      expect(await userOf(configured.user.id)).toEqual(configured.user);
+    },
+  );
+
+  test("2 人の運営がほぼ同時にお互いを外しても、1 人は運営のまま残る", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const a = await loginAsAdmin();
+    const b = await loginAsAdmin();
+    // a の操作が権限の確認と読み取りを終えたところへ、b の操作が先に書き込む
+    const res = await requestWith(
+      { DB: dbWithHook(async () => revokeAdmin(a.user.id, b.cookie)) },
+      "POST",
+      `/api/admin/members/${b.user.id}/revoke-admin`,
+      a.cookie,
+    );
+    expect(res.status).toBe(403);
+    expect((await userOf(a.user.id)).isAdmin).toBe(false);
+    expect((await userOf(b.user.id)).isAdmin).toBe(true);
   });
 });
 

@@ -1,8 +1,16 @@
 import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
-import { notificationReads, notifications, pointEntries, progress, tasks } from "../db/schema";
+import {
+  notificationReads,
+  notifications,
+  pointEntries,
+  progress,
+  tasks,
+  users,
+} from "../db/schema";
+import { grantableMember } from "../users/member-conditions";
 
-// 承認・非承認・取り消し・タスクの作成の batch に差し込む、通知（#61）の INSERT。
+// 承認・非承認・取り消し・タスクの作成・運営にする操作の batch に差し込む、通知（#61）の INSERT。
 // どれも「元の書き込みが成功したときだけ、同じ batch の中で 1 行入る」形にする。元の書き込みが 0 行なら通知も 0 行。
 // INSERT … SELECT の select の列は、表の定義（db/schema.ts の notifications）と同じ並びにする（drizzle の決まり）。
 // seq には null を渡し、SQLite に次の番号を振らせる。
@@ -143,6 +151,35 @@ export function returnedNotification(
       .from(progress)
       .innerJoin(tasks, eq(tasks.id, progress.taskId))
       .where(returnableProgress(progressId, adminId)),
+  );
+}
+
+/**
+ * 運営になった通知。運営にする UPDATE のあとでは「今回運営にした」と「前から運営だった」を見分けられないので、
+ * batch の中で UPDATE の**前**に、同じ条件（grantableMember）で置く（releasedNotification と同じ）。
+ * title は必須なので固定の文を入れる（画面は kind から文を組み立て、この値は使わない）
+ */
+export function adminGrantedNotification(
+  db: Db,
+  { notificationId, userId, adminId, now }: NotificationInput & { userId: string },
+) {
+  return db.insert(notifications).select(
+    db
+      .select({
+        seq: sql<null>`null`.as("seq"),
+        id: sql<string>`${notificationId}`.as("id"),
+        kind: sql<"admin_granted">`'admin_granted'`.as("kind"),
+        recipientId: users.id,
+        taskId: sql<null>`null`.as("task_id"),
+        title: sql<string>`'運営になりました'`.as("title"),
+        body: sql<null>`null`.as("body"),
+        points: sql<null>`null`.as("points"),
+        createdBy: sql<string>`${adminId}`.as("created_by"),
+        createdAt: sql<string>`${now}`.as("created_at"),
+        updatedAt: sql<string>`${now}`.as("updated_at"),
+      })
+      .from(users)
+      .where(grantableMember(db, userId, adminId)),
   );
 }
 
