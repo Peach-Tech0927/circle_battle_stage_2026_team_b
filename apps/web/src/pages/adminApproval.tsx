@@ -1,4 +1,5 @@
 import {
+  type AdminMemberError,
   ENCOUNTER_POINTS,
   RELEASED_NOTE_MAX,
   adminApproveResponseSchema,
@@ -20,7 +21,7 @@ import { usePendingSubmissions } from "../pendingSubmissions";
 
 // 運営画面（承認画面 AdminSubmissionsPage、参加者の画面 AdminParticipantsPage、メンバーの画面 AdminMembersPage、
 // デバイスの画面 AdminDevicesPage、出会いの画面 AdminEncountersPage）で共通の道具。
-// 承認・差し戻し・非承認・取り消し・メンバーの無効化と解除・タスクの募集の終了と再開と削除・デバイスの無効化と有効化・
+// 承認・差し戻し・非承認・取り消し・メンバーの無効化と解除・運営にする操作と外す操作・タスクの募集の終了と再開と削除・デバイスの無効化と有効化・
 // 出会いの付与と取り消しの呼び出しと結果の文、読み直しの世代管理をまとめる。
 // 結果の表示（ActionResult）と確認（ConfirmAction）、日時とポイントの書き方（format.ts）、名前（UserLink）は、メンバーの画面と共通のものを使う。
 
@@ -78,6 +79,8 @@ export type ActionKind =
   | "reverse"
   | "disable"
   | "enable"
+  | "grantAdmin"
+  | "revokeAdmin"
   | "closeTask"
   | "reopenTask"
   | "deleteTask"
@@ -87,7 +90,7 @@ export type ActionKind =
   | "grantEncounters";
 
 /**
- * 操作の対象。label は結果の文に使う（例: 「◯◯ さんの『タスク名』」、メンバーの無効化・解除では「◯◯ さん」、
+ * 操作の対象。label は結果の文に使う（例: 「◯◯ さんの『タスク名』」、メンバーの操作では「◯◯ さん」、
  * タスクの操作では「「タスク名」」、デバイスでは「『名前』」、出会いでは「◯◯ さんと △△ さんの出会い」）。
  * points は、出会いの取り消しでは「付与済みなら 1 人あたりに戻す点数」（未付与なら省く）。
  * count は、出会いの付与では確認のときは未付与の件数、結果のときは付けた件数。
@@ -111,6 +114,8 @@ export type ActionTarget = {
    * 分からないとき（最近の承認の一覧）は省き、結果の文は応答の戻し先（status）で決める
    */
   quiz?: boolean;
+  /** 運営から外す相手が、無効な人か。無効な人はメンバーとしても使えないので、確認の文を変える */
+  memberDisabled?: boolean;
   /** 承認の取り消しの結果で、進捗を戻した先（応答の status）。結果の文に使う */
   revertedTo?: "submitted" | "in_progress";
 };
@@ -128,6 +133,8 @@ const successTitles: Record<ActionKind, string> = {
   reverse: "承認を取り消しました",
   disable: "無効にしました",
   enable: "有効に戻しました",
+  grantAdmin: "運営にしました",
+  revokeAdmin: "運営から外しました",
   closeTask: "募集を終了しました",
   reopenTask: "募集を再開しました",
   deleteTask: "タスクを削除しました",
@@ -175,6 +182,10 @@ function successMessage(target: ActionTarget): string | undefined {
   }
   if (target.kind === "enable")
     return `${target.label}を有効に戻しました。次からログインできます。`;
+  if (target.kind === "grantAdmin") {
+    return `${target.label}を運営にしました。本人には、お知らせで伝わります。`;
+  }
+  if (target.kind === "revokeAdmin") return `${target.label}を運営から外しました。`;
   if (target.revertedTo === "in_progress") {
     return `${target.label}の承認を取り消し、参加中に戻しました。`;
   }
@@ -193,6 +204,8 @@ const failureTitles: Record<ActionKind, string> = {
   reverse: "承認を取り消せませんでした",
   disable: "無効にできませんでした",
   enable: "有効に戻せませんでした",
+  grantAdmin: "運営にできませんでした",
+  revokeAdmin: "運営から外せませんでした",
   closeTask: "募集を終了できませんでした",
   reopenTask: "募集を再開できませんでした",
   deleteTask: "タスクを削除できませんでした",
@@ -225,6 +238,18 @@ function failureMessage(status: number, error: string | undefined): string {
       return "ほかの運営が先に無効にしています。最新の一覧を読み込み直しました。";
     case "not_disabled":
       return "ほかの運営が先に有効に戻しています。最新の一覧を読み込み直しました。";
+    case "cannot_disable_configured_admin":
+      return "この人はサーバーの設定で運営に決まっているので、無効にできません。最新の一覧を読み込み直しました。";
+    case "already_admin":
+      return "この人はすでに運営になっています。最新の一覧を読み込み直しました。";
+    case "member_disabled":
+      return "無効な人は運営にできません。先に有効に戻してください。最新の一覧を読み込み直しました。";
+    case "cannot_revoke_self":
+      return "自分自身は運営から外せません。最新の一覧を読み込み直しました。";
+    case "cannot_revoke_configured_admin":
+      return "この人はサーバーの設定で運営に決まっているので、運営から外せません。最新の一覧を読み込み直しました。";
+    case "not_admin":
+      return "この人はすでに運営ではありません。最新の一覧を読み込み直しました。";
     case "submission_changed":
       return "メンバーが提出した内容を直しました。最新の内容を読み込み直したので、確かめてから承認してください。";
     case "has_point_entries":
@@ -242,6 +267,16 @@ function failureMessage(status: number, error: string | undefined): string {
   if (status === 403) return "この操作は運営のみ利用できます。";
   return "処理に失敗しました。もう一度お試しください。";
 }
+
+/**
+ * 400 のうち、一覧を読み直すもの。画面はこれらの操作のボタンを出さないので、断られたのは手元の一覧が古いとき
+ * （一覧を開いたあとに、サーバーの設定が変わったなど）
+ */
+const STALE_LIST_ERRORS: readonly (string | undefined)[] = [
+  "cannot_disable_configured_admin",
+  "cannot_revoke_self",
+  "cannot_revoke_configured_admin",
+] satisfies AdminMemberError[];
 
 /**
  * 操作の API を呼ぶ。reason は差し戻し・非承認でメンバーに伝える理由（整えたあとの値。非承認では、なければ null）。
@@ -273,6 +308,10 @@ function callApi(target: ActionTarget, reason: string | null) {
       return client.api.admin.members[":userId"].disable.$post({ param: { userId: id } });
     case "enable":
       return client.api.admin.members[":userId"].enable.$post({ param: { userId: id } });
+    case "grantAdmin":
+      return client.api.admin.members[":userId"]["grant-admin"].$post({ param: { userId: id } });
+    case "revokeAdmin":
+      return client.api.admin.members[":userId"]["revoke-admin"].$post({ param: { userId: id } });
     case "closeTask":
     case "reopenTask":
       return client.api.admin.tasks[":taskId"].$patch({
@@ -299,6 +338,7 @@ function callApi(target: ActionTarget, reason: string | null) {
  * 承認・メンバーの解除・募集の終了と再開・デバイスを有効に戻す は、あとで取り消せるので確認しない。
  * メンバーの無効化・非承認・承認の取り消し・タスクの削除・出会いの取り消しの 5 つは、運営の画面からは元に戻せないか、
  * 戻しても元どおりにならないので、確定ボタンを赤くする（danger）。
+ * 運営にする・運営から外すは、あとで戻せるので赤くしない。使える画面が大きく変わるので、押し間違えないよう確認は挟む。
  * 差し戻しは参加が続き、本人がまた依頼できるので赤くしない。確認を開くのは、直してほしい点を書いてもらうため。
  * 補足には、元に戻せるかどうかを書く
  */
@@ -347,6 +387,23 @@ function confirmTexts(target: ActionTarget) {
       danger: true,
     };
   }
+  if (target.kind === "grantAdmin") {
+    return {
+      question: `${target.label}を運営にしますか？`,
+      detail:
+        "タスクの作成、提出物の承認、メンバーの管理など、運営の画面のすべてを使えるようになります。",
+      confirmLabel: "運営にする",
+    };
+  }
+  if (target.kind === "revokeAdmin") {
+    return {
+      question: `${target.label}を運営から外しますか？`,
+      detail: `運営の画面を使えなくなります。${
+        target.memberDisabled ? "" : "メンバーとしては今までどおり使えます。"
+      }`,
+      confirmLabel: "運営から外す",
+    };
+  }
   if (target.kind === "sendBack") {
     return {
       question: `${target.label}を差し戻しますか？`,
@@ -392,7 +449,7 @@ type Confirming = { target: ActionTarget; opener: HTMLElement | null };
 /**
  * 承認・非承認・取り消しを行う。非承認と取り消しは、押した行の中に確認を出してから送る。
  * 確認を開いているあいだと応答を待つあいだは、ほかの操作を受け付けない（locked）。
- * onDone は、成功したときと、状態が変わっていた（409・404）ときに呼ばれる。画面はそこで一覧を読み直す。
+ * onDone は、成功したときと、状態が変わっていた（409・404 と、STALE_LIST_ERRORS の 400）ときに呼ばれる。画面はそこで一覧を読み直す。
  * 成功したときは、応答の本文（JSON）も渡す（出会いの取り消しは、取り消したあとの出会いを返すので、画面がその行に反映する）。
  * onDone が Promise を返したら、それが終わるまでほかの操作を受け付けない（古い状態のボタンをもう一度押せないように）
  */
@@ -466,7 +523,7 @@ export function useAdminAction(
         title: failureTitle(target),
         message: failureMessage(status, error),
       });
-      if (status === 409 || status === 404) {
+      if (status === 409 || status === 404 || STALE_LIST_ERRORS.includes(error)) {
         refreshPendingSubmissions();
         await onDone(target, false);
       }

@@ -1,5 +1,5 @@
 import { loginPagePath } from "@app/shared";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Navigate, Outlet, Route, Routes, useLocation } from "react-router";
 import { useAuth } from "./auth";
 import { Button } from "./components/Button";
@@ -96,11 +96,31 @@ function RequireUser() {
   return <Outlet />;
 }
 
-/** 運営でなければ、メンバー画面へ送る */
+/**
+ * 運営でなければ、メンバー画面へ送る。
+ * me はページを開いたときに読んだものなので、そのあとに運営にされた人は、まだ運営でないことになっている
+ * （「運営になりました」のお知らせを押してここへ来る）。そこで、すぐには送らず、me を 1 回だけ読み直してから決める。
+ * 読み直しても運営でないとき・読み直しに失敗したときは、メンバー画面へ送る。
+ * 運営の画面のあいだを移っても、この部品は残るので、読み直すのは 1 回の訪問につき 1 回だけ
+ */
 function RequireAdmin() {
-  const { me } = useAuth();
-  if (!me?.isAdmin) return <Navigate to="/" replace />;
-  return <Outlet />;
+  const { me, refresh } = useAuth();
+  const isAdmin = me?.isAdmin === true;
+  /** 読み直しが終わったか */
+  const [checked, setChecked] = useState(false);
+  useEffect(() => {
+    if (isAdmin || checked) return;
+    let ignore = false;
+    void refresh().then(() => {
+      if (!ignore) setChecked(true);
+    });
+    return () => {
+      ignore = true;
+    };
+  }, [isAdmin, checked, refresh]);
+  if (isAdmin) return <Outlet />;
+  if (!checked) return <Loading />;
+  return <Navigate to="/" replace />;
 }
 
 export function App() {

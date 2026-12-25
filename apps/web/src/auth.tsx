@@ -6,6 +6,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { client, responseError } from "./api";
@@ -32,6 +33,12 @@ type AuthState = {
   loggedOut: boolean;
   /** ログイン状態を確認し直す */
   reload: () => void;
+  /**
+   * 表示を「確認中」に戻さずに、ログイン中のユーザーを読み直す。
+   * me はページを開いたときに読むだけなので、使っているあいだに運営にされたことを知りたいときに呼ぶ。
+   * 失敗したら何もしない（いまの me を残す）。返す Promise は、成功でも失敗でも、終わったら解決する
+   */
+  refresh: () => Promise<void>;
   /** ログアウトする。失敗したら例外を投げ、ログイン状態は変えない */
   logout: () => Promise<void>;
   /**
@@ -43,20 +50,29 @@ type AuthState = {
 
 const AuthContext = createContext<AuthState | null>(null);
 
+/** ログイン中のユーザーを API から読む。未ログインなら null */
+async function fetchMe(): Promise<User | null> {
+  const res = await client.api.auth.me.$get();
+  if (!res.ok) throw new Error(`API が ${res.status} を返しました`);
+  return meResponseSchema.parse(await res.json()).user;
+}
+
 /** ログイン中のユーザーを調べて、アプリ全体から使えるようにする */
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<Status>({ state: "loading" });
   /** 数字を変えると、下の useEffect がもう一度動いて、ログイン状態を確認し直す */
   const [reloadCount, setReloadCount] = useState(0);
+  /**
+   * refresh の番号。ログアウト・reload・次の refresh でも進め、それより前に始めた refresh の応答を捨てる
+   * （ログアウトのあとに届いた古い応答で、ログイン中に戻らないように）
+   */
+  const generation = useRef(0);
 
   useEffect(() => {
     // 古い確認の結果が、あとから届いて新しい状態を上書きしないようにする
     let ignore = false;
-    client.api.auth.me
-      .$get()
-      .then(async (res) => {
-        if (!res.ok) throw new Error(`API が ${res.status} を返しました`);
-        const { user } = meResponseSchema.parse(await res.json());
+    fetchMe()
+      .then((user) => {
         if (!ignore) setStatus({ state: "ready", me: user });
       })
       .catch(() => {
@@ -70,20 +86,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // 「確認中」にするのは、確認し直すと決めたこの時点で行う。
   // 最初の確認は、status の初期値がすでに「確認中」になっている
   const reload = useCallback(() => {
+    generation.current++;
     setStatus({ state: "loading" });
     setReloadCount((n) => n + 1);
+  }, []);
+
+  const refresh = useCallback(async () => {
+    const current = ++generation.current;
+    try {
+      const user = await fetchMe();
+      if (generation.current === current) setStatus({ state: "ready", me: user });
+    } catch {
+      // 読み直しは付け足しの処理なので、失敗しても画面には出さず、いまの me のまま続ける
+    }
   }, []);
 
   const logout = useCallback(async () => {
     const res = await client.api.auth.logout.$post();
     // 失敗したのに「ログアウトした」ように見せない（429 は RateLimitedError にして、画面で少し待つよう案内する）
     if (!res.ok) throw responseError(res.status);
+    generation.current++;
     setStatus({ state: "ready", me: null, loggedOut: true });
   }, []);
 
   const logoutAll = useCallback(async () => {
     const res = await client.api.auth["logout-all"].$post();
     if (!res.ok) throw responseError(res.status);
+    generation.current++;
     setStatus({ state: "ready", me: null, loggedOut: true });
   }, []);
 
@@ -93,10 +122,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       me: status.state === "ready" ? status.me : null,
       loggedOut: status.state === "ready" && status.loggedOut === true,
       reload,
+      refresh,
       logout,
       logoutAll,
     }),
-    [status, reload, logout, logoutAll],
+    [status, reload, refresh, logout, logoutAll],
   );
   return <AuthContext value={value}>{children}</AuthContext>;
 }
