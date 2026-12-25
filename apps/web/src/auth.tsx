@@ -36,7 +36,8 @@ type AuthState = {
   /**
    * 表示を「確認中」に戻さずに、ログイン中のユーザーを読み直す。
    * me はページを開いたときに読むだけなので、使っているあいだに運営にされたことを知りたいときに呼ぶ。
-   * 失敗したら何もしない（いまの me を残す）。返す Promise は、成功でも失敗でも、終わったら解決する
+   * 失敗したら何もしない（いまの me を残す）。返す Promise は、成功でも失敗でも、終わったら解決する。
+   * 読み直しの途中でもう一度呼ばれたら、新しく送らず、進行中のものと同じ Promise を返す
    */
   refresh: () => Promise<void>;
   /** ログアウトする。失敗したら例外を投げ、ログイン状態は変えない */
@@ -63,10 +64,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   /** 数字を変えると、下の useEffect がもう一度動いて、ログイン状態を確認し直す */
   const [reloadCount, setReloadCount] = useState(0);
   /**
-   * refresh の番号。ログアウト・reload・次の refresh でも進め、それより前に始めた refresh の応答を捨てる
+   * ログイン状態の番号。ログアウトと reload で進め、それより前に始めた refresh の応答を捨てる
    * （ログアウトのあとに届いた古い応答で、ログイン中に戻らないように）
    */
   const generation = useRef(0);
+  /**
+   * 進行中の refresh。重ねて送ると、先のものの応答を捨てるか、古い応答で上書きするかになり、
+   * 先に呼んだ側が「終わった」と受け取った時点で新しい応答がまだ届いていないことがある。そこで 1 つにまとめる
+   */
+  const refreshing = useRef<{ generation: number; promise: Promise<void> } | null>(null);
 
   useEffect(() => {
     // 古い確認の結果が、あとから届いて新しい状態を上書きしないようにする
@@ -91,14 +97,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setReloadCount((n) => n + 1);
   }, []);
 
-  const refresh = useCallback(async () => {
-    const current = ++generation.current;
-    try {
-      const user = await fetchMe();
-      if (generation.current === current) setStatus({ state: "ready", me: user });
-    } catch {
-      // 読み直しは付け足しの処理なので、失敗しても画面には出さず、いまの me のまま続ける
-    }
+  const refresh = useCallback(() => {
+    const current = generation.current;
+    // ログアウトや reload より前に始めたものは、応答を捨てるので使い回さない
+    if (refreshing.current?.generation === current) return refreshing.current.promise;
+    const promise = fetchMe()
+      .then((user) => {
+        if (generation.current === current) setStatus({ state: "ready", me: user });
+      })
+      .catch(() => {
+        // 読み直しは付け足しの処理なので、失敗しても画面には出さず、いまの me のまま続ける
+      })
+      .finally(() => {
+        // ログアウトなどのあとに新しく始めたものがあれば、そちらの記録は残す
+        if (refreshing.current?.promise === promise) refreshing.current = null;
+      });
+    refreshing.current = { generation: current, promise };
+    return promise;
   }, []);
 
   const logout = useCallback(async () => {

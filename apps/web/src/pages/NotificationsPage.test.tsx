@@ -171,8 +171,8 @@ test("読み直しの応答が届く前に運営になった通知を押して�
   await userEvent.click(await screen.findByRole("link", { name: /運営になりました/ }));
   expect(location()).toBe("/admin");
   expect(await screen.findByText("読み込み中…")).toBeTruthy();
-  // 一覧と、移った先の 2 回
-  await waitFor(() => expect(waiting).toHaveLength(2));
+  // 移った先の RequireAdmin は、一覧が始めた読み直しの応答を一緒に待つ（重ねて送らない）
+  expect(waiting).toHaveLength(1);
 
   const admin = () => Response.json({ user: { ...me, isAdmin: true } });
   await act(async () => waiting.forEach((resolve) => resolve(admin())));

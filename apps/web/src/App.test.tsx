@@ -1,3 +1,4 @@
+import { APP_NAME } from "@app/shared";
 import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test } from "vitest";
@@ -98,9 +99,16 @@ test("手元ではまだ運営でなくても、読み直して運営なら、�
   await waitFor(() => expect(callsTo(fetchMock, "/api/auth/me")).toHaveLength(2));
   expect(screen.getByText("読み込み中…")).toBeTruthy();
   expect(location()).toBe("/admin");
+  // 運営だと分かるまでは、ヘッダーもメンバー画面のまま（ナビ・バッジ・ロゴの行き先）
+  expect(screen.getByRole("navigation", { name: "メイン" })).toBeTruthy();
+  expect(screen.queryByRole("navigation", { name: "運営" })).toBeNull();
+  expect(screen.queryByText("運営画面")).toBeNull();
+  expect(screen.getByRole("link", { name: APP_NAME }).getAttribute("href")).toBe("/");
 
   await act(async () => again.resolve(loggedInAsAdmin()));
   expect(await screen.findByRole("heading", { level: 1, name: "運営画面" })).toBeTruthy();
+  expect(screen.getByRole("navigation", { name: "運営" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: APP_NAME }).getAttribute("href")).toBe("/admin");
   // 運営の画面のあいだを移っても、読み直さない
   await act(() => navigate("/admin/no-such-page"));
   expect(
