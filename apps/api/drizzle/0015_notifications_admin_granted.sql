@@ -7,6 +7,7 @@
 -- 2. seq は「その番号まで既読」（users.notifications_read_seq）の境界と、一覧の続きのカーソルに使うので、番号を使い回してはいけない。
 --    作り直すと AUTOINCREMENT の次の番号は「残っている行の最大 + 1」に戻り、いちばん新しい通知を消したあとだと使い回しになる。
 --    そこで、いまの表が最後に振った番号（sqlite_sequence）のほうが大きいときは、その番号の行を一度入れて消し、続きから振らせる。
+--    消すのは、いまの表の最大の番号より後ろの行だけにする（たまたま同じ id の通知があっても消さない）。
 -- 3. CHECK には表の名前を付けない（0007 の注意書きの 3）。
 CREATE TABLE `__new_notifications` (
 	`seq` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
@@ -32,7 +33,7 @@ CREATE TABLE `__new_notifications` (
 --> statement-breakpoint
 INSERT INTO `__new_notifications`("seq", "id", "kind", "recipient_id", "task_id", "title", "body", "points", "created_by", "created_at", "updated_at") SELECT "seq", "id", "kind", "recipient_id", "task_id", "title", "body", "points", "created_by", "created_at", "updated_at" FROM `notifications`;--> statement-breakpoint
 INSERT INTO `__new_notifications`("seq", "id", "kind", "title", "body", "created_at", "updated_at") SELECT "seq", '__keep_seq', 'announcement', '-', '-', '', '' FROM `sqlite_sequence` WHERE "name" = 'notifications' AND "seq" > (SELECT coalesce(max("seq"), 0) FROM `__new_notifications`);--> statement-breakpoint
-DELETE FROM `__new_notifications` WHERE "id" = '__keep_seq';--> statement-breakpoint
+DELETE FROM `__new_notifications` WHERE "id" = '__keep_seq' AND "seq" > (SELECT coalesce(max("seq"), 0) FROM `notifications`);--> statement-breakpoint
 CREATE TABLE `__old_notification_reads` (
 	`user_id` text NOT NULL,
 	`notification_id` text NOT NULL,

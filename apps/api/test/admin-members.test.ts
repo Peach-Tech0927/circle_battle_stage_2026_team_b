@@ -541,6 +541,52 @@ describe("POST /api/admin/members/:userId/grant-admin", () => {
     }
   });
 
+  test("同じ人を同時に運営にしても、成功は 1 本だけで、通知も 1 件だけ入る", async () => {
+    const admin = await loginAsAdmin();
+    const other = await loginAsAdmin();
+    const target = await loginAsMember();
+    const responses = await Promise.all([
+      grantAdmin(target.user.id, admin.cookie),
+      grantAdmin(target.user.id, other.cookie),
+    ]);
+    expect(responses.map((res) => res.status).sort()).toEqual([200, 409]);
+    const refused = responses.find((res) => res.status === 409);
+    expect(await refused?.json()).toEqual({ ok: false, error: "already_admin" });
+    expect(await notificationsTo(target.user.id)).toHaveLength(1);
+  });
+
+  test("無効な運営は、無効なことより先に、すでに運営だと返す", async () => {
+    const admin = await loginAsAdmin();
+    const target = await loginAsAdmin();
+    await disable(target.user.id, admin.cookie);
+    const res = await grantAdmin(target.user.id, admin.cookie);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ ok: false, error: "already_admin" });
+    expect(await notificationsTo(target.user.id)).toEqual([]);
+  });
+
+  test("通知を入れたあとの更新が失敗したら 500 で、通知も残らない", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const admin = await loginAsAdmin();
+    const target = await loginAsMember();
+    // 運営にする UPDATE だけを失敗させる。その時点で通知が入っていることも、失敗の条件にする（INSERT が先に流れた証拠）
+    await env.DB.prepare(
+      `CREATE TRIGGER fail_grant BEFORE UPDATE OF is_admin ON users
+       WHEN EXISTS (SELECT 1 FROM notifications WHERE recipient_id = NEW.id AND kind = 'admin_granted')
+       BEGIN SELECT RAISE(ABORT, 'fail_grant'); END`,
+    ).run();
+    try {
+      const res = await grantAdmin(target.user.id, admin.cookie);
+      expect(res.status).toBe(500);
+      expect(await res.json()).toEqual({ ok: false, error: "internal_server_error" });
+    } finally {
+      await env.DB.prepare("DROP TRIGGER fail_grant").run();
+    }
+    expect(consoleError).toHaveBeenCalledTimes(1);
+    expect(await notificationsTo(target.user.id)).toEqual([]);
+    expect(await userOf(target.user.id)).toEqual(target.user);
+  });
+
   test("無効な人は 409 で、運営にならず、通知も入らない", async () => {
     const admin = await loginAsAdmin();
     const target = await loginAsMember();

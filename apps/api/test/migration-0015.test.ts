@@ -76,11 +76,13 @@ beforeAll(async () => {
       `INSERT INTO point_entries (id, user_id, points, reason, progress_id, task_title, dedupe_key, created_by, created_at) VALUES
         ('e1', 'u1', 10, 'task', 'p1', '部室の掃除', 'grant:p1:1', 'u2', '${T}')`,
     ),
-    // いまある 8 種類すべてと、いちばん新しい n12（下で消す）
+    // いまある 8 種類すべてと、いちばん新しい n12（下で消す）。
+    // 3 番は、マイグレーションが入れて消す仮の行とたまたま同じ id の通知
     db.prepare(
       `INSERT INTO notifications (seq, id, kind, recipient_id, task_id, title, body, points, created_by, created_at, updated_at) VALUES
         (1, 'n1', 'announcement', NULL, NULL, 'お知らせ', '本文', NULL, 'u2', '${T}', '${T}'),
         (2, 'n2', 'task_published', NULL, 't1', '部室の掃除', NULL, 10, 'u2', '${T}', '${T}'),
+        (3, '__keep_seq', 'announcement', NULL, NULL, '同じ id のお知らせ', '本文', NULL, 'u2', '${T}', '${T}'),
         (4, 'n4', 'approved', 'u1', 't1', '部室の掃除', NULL, 10, 'u2', '${T}', '${T}'),
         (5, 'n5', 'rejected', 'u1', 't1', '部室の掃除', NULL, NULL, 'u2', '${T}', '${T}'),
         (6, 'n6', 'removed', 'u1', 't1', '部室の掃除', NULL, NULL, 'u2', '${T}', '${T}'),
@@ -91,7 +93,7 @@ beforeAll(async () => {
     ),
     db.prepare(
       `INSERT INTO notification_reads (user_id, notification_id, read_at) VALUES
-        ('u1', 'n5', '${T}'), ('u2', 'n2', '${T}')`,
+        ('u1', 'n5', '${T}'), ('u2', 'n2', '${T}'), ('u2', '__keep_seq', '${T}')`,
     ),
     // 4 番まで既読にした人がいて、いちばん新しい 12 番のお知らせは消されている（残る最大は 9 番）
     db.prepare("UPDATE users SET notifications_read_seq = 4 WHERE id = 'u1'"),
@@ -106,14 +108,23 @@ beforeAll(async () => {
 describe("行が入った DB に 0015 を流す", () => {
   test("どの表の行もそのまま残り、外部キーの違反がない", async () => {
     // 比べる元が空だと、空どうしで一致してしまうので、入れた行が読めていることを先に確かめる
-    expect(before.rows.notifications).toHaveLength(8);
-    expect(before.rows.notification_reads).toHaveLength(2);
+    expect(before.rows.notifications).toHaveLength(9);
+    expect(before.rows.notification_reads).toHaveLength(3);
     expect(after.rows).toEqual(before.rows);
     expect(await all("PRAGMA foreign_key_check")).toEqual([]);
   });
 
+  test("仮の行と同じ id（__keep_seq）の通知とその既読は消えず、仮の行は残らない", async () => {
+    expect(await all("SELECT seq, title FROM notifications WHERE id = '__keep_seq'")).toEqual([
+      { seq: 3, title: "同じ id のお知らせ" },
+    ]);
+    expect(
+      await all("SELECT user_id FROM notification_reads WHERE notification_id = '__keep_seq'"),
+    ).toEqual([{ user_id: "u2" }]);
+  });
+
   test("利用者ごとの未読の件数が前と同じ", () => {
-    // u1 は境界（4 番）より後の 5 件のうち 1 件が既読。u2 は全員向けの 2 件のうち 1 件が既読
+    // u1 は境界（4 番）より後の 5 件のうち 1 件が既読。u2 は全員向けの 3 件のうち 2 件が既読
     expect(before.unread).toEqual({ u1: 4, u2: 1 });
     expect(after.unread).toEqual(before.unread);
   });
