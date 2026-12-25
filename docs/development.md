@@ -88,7 +88,8 @@ ADMIN_GITHUB_IDS=
 
 - 自分の数値 ID は、`https://api.github.com/users/（自分のユーザー名）` を開いて `"id"` を見ると分かります。
 - `ADMIN_GITHUB_IDS` の値は、半角の数字だけのものを読みます。`1e3` や `0x10` のような値は無視されます。
-- `ADMIN_GITHUB_IDS` に書いた人は、次にログインしたときに運営になります。一度運営になった人は、ここから消しても運営のままです。運営から外すときは、ここから ID を消したうえで、DB の `users.is_admin` を 0 にします（ここに残っていると、次のログインでまた運営になります）。
+- `ADMIN_GITHUB_IDS` に書いた人は、次にログインしたときに運営になります。そのほかの人は、運営の画面の「メンバー」から運営にしたり、運営から外したりできます（「運営にする・運営から外す」）。
+- `ADMIN_GITHUB_IDS` に書いてある人は、画面から運営を外すことも、無効にすることもできません。一度運営になった人は、ここから消しても運営のままなので、外すときは、ここから ID を消し、その変更が反映されてから（手元では `pnpm dev` を起動し直してから、本番では Cloudflare の設定が変わってから）、画面で外します。
 - OAuth App のコールバック URL は `http://localhost:5173/api/auth/callback` です。
 
 ## ログインを試す
@@ -276,7 +277,7 @@ Workers の Rate Limiting バインディングで、短いあいだに同じ人
 
 - 無効にした人はログインできません（ログインページに「このアカウントは無効になっています」と出ます）。持っていたセッションも使えなくなります。判定は `apps/api/src/auth/session.ts` の `loadUser` で行うので、ルートごとに確かめる必要はありません。
 - 無効にすると、その人のセッションをすべて消し、参加中・承認待ちの参加を外れ（`released`、理由は `admin`）にします。定員はその分空きます。獲得済みのポイント（台帳）と、完了した参加の記録は残り、ランキングなどの表示も変わりません。
-- 自分自身は無効にできません。ほかの運営は無効にできます。
+- 自分自身と、`ADMIN_GITHUB_IDS` に書いてある人は無効にできません。それ以外の運営は無効にできます。
 - 有効に戻すと、またログインできます。外れた参加は戻りません。
 - 運営が全員無効になって画面から戻せなくなったときは、DB を直接書き換えて有効に戻します。`apps/web` で次を実行します（`123456` は戻したい人の GitHub の数値 ID。「GitHub ログインの設定」の調べ方を参照）。手元の DB は `--local`、本番の DB は `--remote` を付けます。
 
@@ -286,7 +287,18 @@ Workers の Rate Limiting バインディングで、短いあいだに同じ人
 
   `momopo-db` は `apps/web/wrangler.jsonc` の `database_name` です。戻した人は、次のログインから使えます。
 
-- 再ログインしても無効は解けません（ログインで更新するのは GitHub のユーザー名・表示名・アイコンと、`ADMIN_GITHUB_IDS` による運営のフラグだけです）。
+- 再ログインしても無効は解けません（ログインで更新するのは GitHub のユーザー名・表示名・アイコンと、`ADMIN_GITHUB_IDS` による運営のフラグだけです）。すでに無効な人を `ADMIN_GITHUB_IDS` に足しても、無効は解けず、ログインできません。ほかの運営が画面から有効に戻します。
+
+### 運営にする・運営から外す
+
+運営は、運営の画面の「メンバー」（`/admin/members`）から、メンバーを運営にしたり、運営から外したりできます。
+
+- 運営にすると、本人にお知らせ（`admin_granted`）が届きます。Discord には流しません。外したときはお知らせを作らず、前のお知らせも消しません。
+- 無効な人は運営にできません。先に有効に戻します。運営から外す操作は、相手が無効でもできます。
+- 自分自身は運営から外せません。操作した人が必ず残るので、運営が 0 人になることはありません。
+- `ADMIN_GITHUB_IDS` に書いてある人は、画面から外せません（外し方は「GitHub ログインの設定」）。
+- 外した人のセッションは消しません。メンバーとしてはそのまま使えます。運営の API は、外したあとの新しいリクエストから 403 になります。外す前に受け付けた操作は、最後まで進むことがあります（メンバーの無効化・解除・運営にする・外す操作だけは、書き込む時点でも運営かどうかを確かめます）。
+- 専用の記録は持ちません。運営にした人はお知らせの `created_by` に、外した操作はサーバーのログ（操作した人と相手の ID）に残ります。
 
 ## ポイントを読む API
 
@@ -323,8 +335,9 @@ Workers の Rate Limiting バインディングで、短いあいだに同じ人
 | `POST /api/notifications/:id/read`    | 1 件を既読にする（種類は問わない）。すでに既読でも 200                                |
 | `POST /api/notifications/read-all`    | すべて既読にする。本文は受け取らない                                                  |
 
-- 通知は 8 種類です。全員向けは、運営が書いたお知らせ（`announcement`）と新しいタスクの公開（`task_published`。募集中で作ったときだけ）。自分あては、承認（`approved`）・非承認（`rejected`）・参加から外された（`removed`）・承認の取り消し（`reversed`）・判定の依頼の差し戻し（`returned`）・出会いのポイントが付いた（`encounter_granted`）です。本人による辞退とメンバーの無効化では作りません。
+- 通知は 9 種類です。全員向けは、運営が書いたお知らせ（`announcement`）と新しいタスクの公開（`task_published`。募集中で作ったときだけ）。自分あては、承認（`approved`）・非承認（`rejected`）・参加から外された（`removed`）・承認の取り消し（`reversed`）・判定の依頼の差し戻し（`returned`）・出会いのポイントが付いた（`encounter_granted`）・運営になった（`admin_granted`）です。本人による辞退、メンバーの無効化、運営から外したときには作りません。
 - `encounter_granted` は、運営が出会いの「ポイントを付ける」を押したとき、付与した出会い 1 件につき 2 人それぞれへ 1 件ずつ、付与と同じ `batch()` の中で作ります（押し直しても二重にはなりません）。`title` は付与した時点の相手の表示名の写し（50 文字を超える名前は 49 文字と「…」に切ります）、`points` は付与した点数、`taskId` は `null` です。画面では「◯◯ さんと会いました（+10pt）」と出し、押すとマイページ（`/me`）へ移ります。無効化されたメンバーにも作ります。出会いを取り消しても通知は作らず、出した付与の通知も消しません。
+- `admin_granted` は、運営が画面からメンバーを運営にしたとき、本人へ 1 件、運営にする更新と同じ `batch()` の中で作ります。外してからもう一度運営にすると、もう 1 件作ります。`ADMIN_GITHUB_IDS` で運営になったときは作りません。`title` は固定の「運営になりました」、`points` と `taskId` は `null` です。押すと運営の画面（`/admin`）へ移ります。開いたままの画面はまだ運営だと知らないので、お知らせの一覧と `/admin` の入口（`App.tsx` の `RequireAdmin`）でログイン中の人を読み直します。誰が運営にしたかは返しません。
 - 一覧の 1 件は `{ id, kind, title, points, taskId, createdAt, read }` です。書いた運営・宛先・本文は返しません。
 - 詳細は `announcement` だけを返します。自動の通知の ID、ほかの人あての ID、ない ID は、どれも同じ 404 `not_found` です。既読（`POST …/read`）も、ほかの人あてとない ID は 404 です。
 - 並び・続きのカーソル・既読の境界には、通知に DB が振る通し番号（`seq`）を使います。日時は表示にだけ使います。`nextCursor` は中身を解釈せず、そのまま `cursor` に渡します。形が違えば 400 `invalid_cursor` です。
@@ -393,16 +406,19 @@ Workers の Rate Limiting バインディングで、短いあいだに同じ人
 
 ## 運営のメンバーの API
 
-運営がメンバーの一覧を見て、無効にしたり有効に戻したりするための API です（「メンバーの無効化」）。URL は `/api/admin/` 以下で、運営以外は断られます（未ログインは 401、メンバーは 403）。応答の形は `packages/shared/src/index.ts` の `adminMembersResponseSchema`・`adminMemberActionResponseSchema` にあり、ルートは `apps/api/src/users/admin-member-routes.ts` にあります。
+運営がメンバーの一覧を見て、無効にしたり有効に戻したり、運営にしたり運営から外したりするための API です（「メンバーの無効化」「運営にする・運営から外す」）。URL は `/api/admin/` 以下で、運営以外は断られます（未ログインは 401、メンバーは 403）。応答の形は `packages/shared/src/index.ts` の `adminMembersResponseSchema`・`adminMemberActionResponseSchema` にあり、ルートは `apps/api/src/users/admin-member-routes.ts` にあります。
 
-| URL                                       | すること                                                                                                                 |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `GET /api/admin/members`                  | ログインしたことのある人を、最初にログインした順に全員返す（運営かどうか `isAdmin`、無効にした日時 `disabledAt` を含む） |
-| `POST /api/admin/members/:userId/disable` | 無効化。同じ `batch()` で、その人の全セッションを消し、参加中・承認待ちの参加を外す（理由は `admin`）。台帳には触らない  |
-| `POST /api/admin/members/:userId/enable`  | 解除。無効にした日時を消す                                                                                               |
+| URL                                            | すること                                                                                                                                                                          |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/admin/members`                       | ログインしたことのある人を、最初にログインした順に全員返す（運営かどうか `isAdmin`、`ADMIN_GITHUB_IDS` に書いてある人か `isConfiguredAdmin`、無効にした日時 `disabledAt` を含む） |
+| `POST /api/admin/members/:userId/disable`      | 無効化。同じ `batch()` で、その人の全セッションを消し、参加中・承認待ちの参加を外す（理由は `admin`）。台帳には触らない                                                           |
+| `POST /api/admin/members/:userId/enable`       | 解除。無効にした日時を消す                                                                                                                                                        |
+| `POST /api/admin/members/:userId/grant-admin`  | 運営にする。同じ `batch()` で、本人あての通知（`admin_granted`）を作る。本文は受け取らない                                                                                        |
+| `POST /api/admin/members/:userId/revoke-admin` | 運営から外す。セッションは消さず、通知も作らない。本文は受け取らない                                                                                                              |
 
-- 断るときは `{ ok: false, error }` を返します。`error` は、対象がない `not_found`（404）、自分自身を無効にしようとした `cannot_disable_self`（400）、すでに無効な `already_disabled`（409）、無効になっていない人を解除しようとした `not_disabled`（409）です。
-- 自分自身かどうか・すでに無効かどうかは、書き込みの条件（`WHERE`）に入れています。セッションの削除と参加を外すのは「その人が無効で、操作した運営本人ではない」ときだけなので、自分自身や存在しない ID を指定して断られたときは何も消えません。
+- 断るときは `{ ok: false, error }` を返します。`error` は、対象がない `not_found`（404）、自分自身を無効にしようとした `cannot_disable_self`（400）、`ADMIN_GITHUB_IDS` の人を無効にしようとした `cannot_disable_configured_admin`（400）、すでに無効な `already_disabled`（409）、無効になっていない人を解除しようとした `not_disabled`（409）です。運営にする操作では、すでに運営の `already_admin`（409）、無効な人の `member_disabled`（409）、外す操作では、自分自身の `cannot_revoke_self`（400）、`ADMIN_GITHUB_IDS` の人の `cannot_revoke_configured_admin`（400）、運営でない `not_admin`（409）を返します。
+- 4 つの操作はどれも、「操作した人が、いまも運営で、無効でない」を書き込みの条件に入れています（`apps/api/src/users/member-conditions.ts`）。リクエストの途中で運営から外された人の操作は、何も変えずに 403 `forbidden` になります（ほかの理由より先に返します）。
+- 自分自身かどうか・すでに無効かどうかも、書き込みの条件（`WHERE`）に入れています。`ADMIN_GITHUB_IDS` の人かどうかだけは、あとから変わらない値（GitHub の数値 ID と環境変数）で決まるので、書き込みの前に読んで決めます。セッションの削除と参加を外すのは「その人が無効で、操作した運営本人ではなく、操作した人がいまも運営」のときだけなので、自分自身や存在しない ID を指定して断られたときは何も消えません。
 - すでに無効な人をもう一度無効にすると、409（`already_disabled`）を返しますが、後始末（セッションの削除と参加を外すこと）はもう一度流れます。無効な人に残ったセッションや参加を消すだけなので、害はありません。
 - 参加・判定の依頼・取り下げ・辞退の書き込みにも「本人が有効」を条件に入れています（`apps/api/src/tasks/participation.ts`）。リクエストの途中で無効にされた人は、書き込めずに 401 になります。
 - 無効にした日時（`disabledAt`）は、この運営向けの API だけが返します。メンバー向けの `userSchema`・`publicUserSchema` には入れません。
@@ -636,7 +652,7 @@ WHERE closes_at IS NOT NULL
 
 - Cloudflare に本番用の D1 を作り、`apps/web/wrangler.jsonc` の `database_id` をその ID に置き換える
 - 本番の D1 にマイグレーションを適用する（ローカル用の `pnpm db:migrate:local` では本番には反映されない）
-- 行の入った本番の D1（`--remote`）に、表を作り直すマイグレーション（0004・0007・0011・0012・0013 など）を初めて当てる前は、`wrangler d1 export` で控えを取り、その写しの DB で試してから当てる。リモートへの適用の経路（SQL の全文を 1 回で送る）で、途中で失敗したときに全体が取り消されるかは未検証（テストで確かめたのは、テスト用の仕組みが 1 回の batch で流す場合だけ）
+- 行の入った本番の D1（`--remote`）に、表を作り直すマイグレーション（0004・0007・0011・0012・0013・0015 など）を初めて当てる前は、`wrangler d1 export` で控えを取り、その写しの DB で試してから当てる。リモートへの適用の経路（SQL の全文を 1 回で送る）で、途中で失敗したときに全体が取り消されるかは未検証（テストで確かめたのは、テスト用の仕組みが 1 回の batch で流す場合だけ）
 - 本番用の OAuth App を作り、`GITHUB_CLIENT_ID`・`GITHUB_CLIENT_SECRET`・`ADMIN_GITHUB_IDS` を Cloudflare に登録する
 - `apps/web/wrangler.jsonc` の `ratelimits` の `namespace_id` が、本番のアカウントのほかの Worker の値と重なっていないか確かめる（「レート制限」）
 - 提出物の画像を置く R2 のバケットを作る。`apps/web` で `pnpm exec wrangler r2 bucket create momopo-submission-images` を実行する（名前は `wrangler.jsonc` の `r2_buckets` の `bucket_name` と同じ）。バケットは公開しない（画像は Worker の `GET /api/submission-images/:imageId` を通して読む）。手元の `pnpm dev` では作らなくてよい（Miniflare が `apps/web/.wrangler` の中に置く）
