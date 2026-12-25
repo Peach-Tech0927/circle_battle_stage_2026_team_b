@@ -1088,6 +1088,11 @@ export const adminMemberSchema = z.object({
   name: z.string().nullable(),
   avatarUrl: z.string().nullable(),
   isAdmin: z.boolean(),
+  /**
+   * サーバーの設定（ADMIN_GITHUB_IDS）で運営に決まっている人か。画面から運営を外すことも、無効にすることもできない。
+   * 設定に足したあと、まだログインし直していない人は、これが true でも isAdmin は false
+   */
+  isConfiguredAdmin: z.boolean(),
   /** 無効にした日時（ISO 8601, UTC）。有効な人は null */
   disabledAt: z.string().nullable(),
 });
@@ -1097,22 +1102,35 @@ export const adminMembersResponseSchema = z.object({
   items: z.array(adminMemberSchema),
 });
 
-/** POST /api/admin/members/:userId/disable・enable の応答。変えたあとのメンバー */
+/** POST /api/admin/members/:userId/disable・enable・grant-admin・revoke-admin の応答。変えたあとのメンバー */
 export const adminMemberActionResponseSchema = z.object({
   ok: z.literal(true),
   member: adminMemberSchema,
 });
 
 /**
- * メンバーの無効化・解除が断られたときの error（対象がない not_found は 404）。
- *   cannot_disable_self … 自分自身は無効にできない（400）
- *   already_disabled    … すでに無効になっている（409。ほかの運営が先に操作した場合など）
- *   not_disabled        … 無効になっていない（409。解除しようとしたとき）
+ * メンバーの無効化・解除と、運営にする・運営から外す操作が断られたときの error
+ * （対象がない not_found は 404、操作した人がもう運営でない forbidden は 403）。
+ *   cannot_disable_self             … 自分自身は無効にできない（400）
+ *   cannot_disable_configured_admin … サーバーの設定で運営に決まっている人は無効にできない（400）
+ *   already_disabled                … すでに無効になっている（409。ほかの運営が先に操作した場合など）
+ *   not_disabled                    … 無効になっていない（409。解除しようとしたとき）
+ *   already_admin                   … すでに運営になっている（409）
+ *   member_disabled                 … 無効な人は運営にできない（409。先に有効に戻す）
+ *   cannot_revoke_self              … 自分自身は運営から外せない（400。操作した人が必ず残り、運営が 0 人にならない）
+ *   cannot_revoke_configured_admin  … サーバーの設定で運営に決まっている人は運営から外せない（400）
+ *   not_admin                       … 運営ではない（409。外そうとしたとき）
  */
 export const ADMIN_MEMBER_ERRORS = [
   "cannot_disable_self",
+  "cannot_disable_configured_admin",
   "already_disabled",
   "not_disabled",
+  "already_admin",
+  "member_disabled",
+  "cannot_revoke_self",
+  "cannot_revoke_configured_admin",
+  "not_admin",
 ] as const;
 export type AdminMemberError = (typeof ADMIN_MEMBER_ERRORS)[number];
 
@@ -1395,6 +1413,7 @@ export type EncounterGrantsResponse = z.infer<typeof encounterGrantsResponseSche
  *   reversed       … 承認が取り消された（本人あて）
  *   encounter_granted … 出会いのポイントが付いた（本人あて。運営が「ポイントを付ける」を押したとき、出会い 1 件につき 2 人へ 1 件ずつ）
  *   returned       … 判定の依頼が差し戻された（本人あて。参加は続いている）
+ *   admin_granted  … 運営になった（本人あて。ほかの運営が画面から運営にしたとき。ADMIN_GITHUB_IDS で運営になったときは作らない）
  */
 export const NOTIFICATION_KINDS = [
   "announcement",
@@ -1405,6 +1424,7 @@ export const NOTIFICATION_KINDS = [
   "reversed",
   "encounter_granted",
   "returned",
+  "admin_granted",
 ] as const;
 export const notificationKindSchema = z.enum(NOTIFICATION_KINDS);
 export type NotificationKind = z.infer<typeof notificationKindSchema>;
@@ -1455,11 +1475,11 @@ export const notificationPageQuerySchema = z.strictObject({
 export const notificationItemSchema = z.object({
   id: z.string(),
   kind: notificationKindSchema,
-  /** announcement はお知らせのタイトル。encounter_granted は付与した時点の相手の表示名。それ以外は、出来事の時点のタスク名 */
+  /** announcement はお知らせのタイトル。encounter_granted は付与した時点の相手の表示名。admin_granted は固定の文。それ以外は、出来事の時点のタスク名 */
   title: z.string(),
   /** task_published は配点、approved・encounter_granted は付与した点数、reversed は差し引いた点数（マイナス）。ほかは null */
   points: z.number().int().nullable(),
-  /** どのタスクの通知か。announcement・encounter_granted は null */
+  /** どのタスクの通知か。announcement・encounter_granted・admin_granted は null */
   taskId: z.string().nullable(),
   createdAt: z.string(),
   read: z.boolean(),

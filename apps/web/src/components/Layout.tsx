@@ -75,8 +75,10 @@ export function Layout() {
     currentKey.current = location.key;
   }, [location.key]);
   const logoutFailed = logoutFailedAt === location.key;
-  // ページの出し分け（App.tsx）と同じ決まりで判定する
-  const inAdmin = useMatch("/admin/*") !== null;
+  // ページの出し分け（App.tsx）と同じ決まりで判定する。運営でない人が運営の画面の URL を開くと、App.tsx の RequireAdmin が
+  // 運営かどうかを確かめ直すあいだはその URL のままなので、運営だと分かるまでは運営用の表示にしない
+  const onAdminPath = useMatch("/admin/*") !== null;
+  const inAdmin = onAdminPath && me?.isAdmin === true;
   const onTasks = useMatch("/tasks/*") !== null;
   const onRanking = useMatch("/ranking") !== null;
   const onMe = useMatch("/me") !== null;

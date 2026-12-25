@@ -16,7 +16,7 @@ import {
   useLatestLoad,
 } from "./adminApproval";
 
-// 運営のメンバーの画面（/admin/members）。ログインしたことのある人の一覧と、無効化・解除。
+// 運営のメンバーの画面（/admin/members）。ログインしたことのある人の一覧と、無効化・解除、運営にする操作と外す操作。
 // GitHub のアカウントがあれば誰でもログインしてメンバーになれるので、関係のない人を運営が外せるようにする。
 
 async function fetchMembers(): Promise<AdminMember[]> {
@@ -38,6 +38,7 @@ export function AdminMembersPage() {
       <PageTitle title="メンバー">
         ログインしたことのある人の一覧です。関係のない人がログインしていたら、無効にしてください。
         無効にした人はログインできなくなります。獲得済みのポイントは残り、ランキングなどの表示も変わりません。
+        メンバーを運営にすることも、運営から外すこともできます。
       </PageTitle>
 
       <ActionResult result={result} />
@@ -70,18 +71,46 @@ export function AdminMembersPage() {
   );
 }
 
+/**
+ * 出さないボタンがあるときの理由。1 行に 1 つだけ出す。
+ * 自分自身（どちらの操作もできない）→ 設定の運営（ADMIN_GITHUB_IDS。運営から外すことも、無効にすることもできない）→
+ * 無効な人（運営にできない）の順に、当てはまるものを選ぶ。設定の運営では、その行で出していない操作だけを書く
+ */
+function missingActionReason(member: AdminMember, self: boolean): string | null {
+  const disabled = member.disabledAt !== null;
+  if (self) return "自分自身は、無効にすることも、運営から外すこともできません。";
+  if (member.isConfiguredAdmin && (member.isAdmin || !disabled)) {
+    const cannot = !member.isAdmin
+      ? "無効にすることはできません"
+      : disabled
+        ? "運営から外すことはできません"
+        : "無効にすることも、運営から外すこともできません";
+    return `この人はサーバーの設定で運営に決まっているので、${cannot}。`;
+  }
+  if (!member.isAdmin && disabled) {
+    return "無効な人は運営にできません。先に有効に戻してください。";
+  }
+  return null;
+}
+
 function MemberRow({
   member,
   self,
   actions,
 }: {
   member: AdminMember;
-  /** 自分自身か。自分は無効にできないので、ボタンの代わりに理由を出す */
+  /** 自分自身か。自分は無効にも、運営から外すこともできないので、ボタンの代わりに理由を出す */
   self: boolean;
   actions: RowActions;
 }) {
   const label = `${displayName(member)} さん`;
   const disabled = member.disabledAt !== null;
+  // 設定の運営は、無効にも、運営から外すこともできない。すでに無効なら有効に戻せる。無効な人は運営にできない
+  const canDisable = !self && !disabled && !member.isConfiguredAdmin;
+  const canEnable = !self && disabled;
+  const canGrant = !self && !member.isAdmin && !disabled;
+  const canRevoke = !self && member.isAdmin && !member.isConfiguredAdmin;
+  const reason = missingActionReason(member, self);
   return (
     <li className="flex flex-col gap-3 rounded-2xl bg-sand-50 p-4">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -99,32 +128,53 @@ function MemberRow({
           </>
         )}
       </dl>
-      {self ? (
-        <p className="text-sm text-ink-muted">自分自身は無効にできません。</p>
-      ) : (
-        <>
-          <div>
-            {disabled ? (
-              <ActionButton
-                variant="outline"
-                actions={actions}
-                target={{ kind: "enable", id: member.id, label }}
-              >
-                有効に戻す
-              </ActionButton>
-            ) : (
-              <ActionButton
-                variant="text"
-                actions={actions}
-                target={{ kind: "disable", id: member.id, label }}
-              >
-                無効にする
-              </ActionButton>
-            )}
-          </div>
-          <RowConfirm ids={[member.id]} actions={actions} />
-        </>
+      {(canDisable || canEnable || canGrant || canRevoke) && (
+        <div className="flex flex-wrap gap-4">
+          {canEnable && (
+            <ActionButton
+              variant="outline"
+              actions={actions}
+              target={{ kind: "enable", id: member.id, label }}
+            >
+              有効に戻す
+            </ActionButton>
+          )}
+          {canDisable && (
+            <ActionButton
+              variant="text"
+              actions={actions}
+              target={{ kind: "disable", id: member.id, label }}
+            >
+              無効にする
+            </ActionButton>
+          )}
+          {canGrant && (
+            <ActionButton
+              variant="outline"
+              actions={actions}
+              target={{ kind: "grantAdmin", id: member.id, label }}
+            >
+              運営にする
+            </ActionButton>
+          )}
+          {canRevoke && (
+            <ActionButton
+              variant="text"
+              actions={actions}
+              target={{
+                kind: "revokeAdmin",
+                id: member.id,
+                label,
+                memberDisabled: disabled,
+              }}
+            >
+              運営から外す
+            </ActionButton>
+          )}
+        </div>
       )}
+      {reason && <p className="text-sm text-ink-muted">{reason}</p>}
+      <RowConfirm ids={[member.id]} actions={actions} />
     </li>
   );
 }

@@ -5,7 +5,7 @@ import { expect, test, vi } from "vitest";
 import { callsTo, deferred, me, mockApi, renderApp } from "../../test/fake-api";
 import { describedText, findResult } from "../../test/result";
 
-// 運営のメンバーの画面（/admin/members）。一覧と、無効化（確認つき）・解除
+// 運営のメンバーの画面（/admin/members）。一覧と、無効化（確認つき）・解除、運営にする操作と外す操作（どちらも確認つき）
 
 const admin = { ...me, isAdmin: true };
 
@@ -15,6 +15,7 @@ const member = (id: string, overrides: Partial<AdminMember> = {}): AdminMember =
   name: null,
   avatarUrl: null,
   isAdmin: false,
+  isConfiguredAdmin: false,
   disabledAt: null,
   ...overrides,
 });
@@ -75,8 +76,224 @@ test("名前・GitHub 名・運営かどうか・状態を出す。自分には�
 
   const mine = rowOf("自分");
   expect(within(mine).queryByRole("button")).toBeNull();
-  expect(within(mine).getByText("自分自身は無効にできません。")).toBeTruthy();
+  expect(
+    within(mine).getByText("自分自身は、無効にすることも、運営から外すこともできません。"),
+  ).toBeTruthy();
 });
+
+const DISABLED_AT = "2026-12-10T00:00:00.000Z";
+const CONFIGURED = "この人はサーバーの設定で運営に決まっているので、";
+
+test.each<[string, Partial<AdminMember>, string[], string | null]>([
+  ["有効なメンバー", {}, ["無効にする", "運営にする"], null],
+  [
+    "無効なメンバー",
+    { disabledAt: DISABLED_AT },
+    ["有効に戻す"],
+    "無効な人は運営にできません。先に有効に戻してください。",
+  ],
+  ["運営", { isAdmin: true }, ["無効にする", "運営から外す"], null],
+  ["無効な運営", { isAdmin: true, disabledAt: DISABLED_AT }, ["有効に戻す", "運営から外す"], null],
+  [
+    "設定の運営",
+    { isAdmin: true, isConfiguredAdmin: true },
+    [],
+    `${CONFIGURED}無効にすることも、運営から外すこともできません。`,
+  ],
+  [
+    "無効な設定の運営",
+    { isAdmin: true, isConfiguredAdmin: true, disabledAt: DISABLED_AT },
+    ["有効に戻す"],
+    `${CONFIGURED}運営から外すことはできません。`,
+  ],
+  [
+    "設定の運営で、まだ運営でない人",
+    { isConfiguredAdmin: true },
+    ["運営にする"],
+    `${CONFIGURED}無効にすることはできません。`,
+  ],
+  [
+    "設定の運営で、まだ運営でなく、無効な人",
+    { isConfiguredAdmin: true, disabledAt: DISABLED_AT },
+    ["有効に戻す"],
+    "無効な人は運営にできません。先に有効に戻してください。",
+  ],
+])("行の出し分け: %s", async (_label, overrides, buttons, reason) => {
+  mockApi(serve({ current: [self, member("u1", { name: "桃 太郎", ...overrides })] }));
+  renderApp("/admin/members");
+  await screen.findByRole("heading", { name: "メンバー（2 人）" });
+  const row = rowOf("桃 太郎");
+  expect(
+    within(row)
+      .queryAllByRole("button")
+      .map((button) => button.textContent),
+  ).toEqual(buttons.map((name) => `${name}（桃 太郎 さん）`));
+  const reasons = within(row).queryAllByText(/できません/);
+  expect(reasons.map((el) => el.textContent)).toEqual(reason === null ? [] : [reason]);
+});
+
+test("運営にするときは行の中で確認し、確定したら結果を出して一覧を読み直す", async () => {
+  const items = { current: [self, member("u1", { name: "桃 太郎" })] };
+  const pending = deferred<Response>();
+  const fetchMock = mockApi({
+    ...serve(items),
+    "POST /api/admin/members/u1/grant-admin": () => pending.promise,
+  });
+  renderApp("/admin/members");
+
+  const opener = await screen.findByRole("button", { name: "運営にする（桃 太郎 さん）" });
+  await userEvent.click(opener);
+  const question = "桃 太郎 さんを運営にしますか？";
+  expect(document.activeElement?.textContent).toBe(question);
+  // やめたら送らず、押したボタンへ戻る
+  await userEvent.keyboard("{Escape}");
+  expect(document.activeElement).toBe(opener);
+  expect(callsTo(fetchMock, "/api/admin/members/u1/grant-admin")).toHaveLength(0);
+
+  await userEvent.click(opener);
+  const confirm = screen.getByRole("group", { name: question });
+  expect(
+    within(confirm).getByText(
+      "タスクの作成、提出物の承認、メンバーの管理など、運営の画面のすべてを使えるようになります。",
+    ),
+  ).toBeTruthy();
+  await userEvent.click(within(confirm).getByRole("button", { name: "運営にする" }));
+  expect(within(confirm).getByRole("button", { name: "送信中…" })).toBeTruthy();
+
+  const granted = member("u1", { name: "桃 太郎", isAdmin: true });
+  items.current = [self, granted];
+  pending.resolve(Response.json({ ok: true, member: granted }));
+  const result = await findResult("運営にしました");
+  expect(describedText(result)).toBe(
+    "桃 太郎 さんを運営にしました。本人には、お知らせで伝わります。",
+  );
+  expect(await screen.findByRole("button", { name: "運営から外す（桃 太郎 さん）" })).toBeTruthy();
+  expect(within(rowOf("桃 太郎")).getByText("運営")).toBeTruthy();
+  expect(callsTo(fetchMock, "/api/admin/members/u1/grant-admin")).toHaveLength(1);
+});
+
+test.each([
+  [
+    "有効な運営",
+    null,
+    "運営の画面を使えなくなります。メンバーとしては今までどおり使えます。",
+    "運営にする（桃 太郎 さん）",
+  ],
+  // 無効な人はメンバーとしても使えないので、「今までどおり使えます」とは書かない
+  ["無効な運営", DISABLED_AT, "運営の画面を使えなくなります。", "有効に戻す（桃 太郎 さん）"],
+])("%sを運営から外す", async (_label, disabledAt, detail, buttonAfter) => {
+  const items = { current: [self, member("u1", { name: "桃 太郎", isAdmin: true, disabledAt })] };
+  mockApi({
+    ...serve(items),
+    "POST /api/admin/members/u1/revoke-admin": () => {
+      const revoked = member("u1", { name: "桃 太郎", disabledAt });
+      items.current = [self, revoked];
+      return Response.json({ ok: true, member: revoked });
+    },
+  });
+  renderApp("/admin/members");
+  await userEvent.click(
+    await screen.findByRole("button", { name: "運営から外す（桃 太郎 さん）" }),
+  );
+  const confirm = screen.getByRole("group", { name: "桃 太郎 さんを運営から外しますか？" });
+  expect(within(confirm).getByText(detail)).toBeTruthy();
+  await userEvent.click(within(confirm).getByRole("button", { name: "運営から外す" }));
+  const result = await findResult("運営から外しました");
+  expect(describedText(result)).toBe("桃 太郎 さんを運営から外しました。");
+  await waitFor(() => expect(within(rowOf("桃 太郎")).queryByText("運営")).toBeNull());
+  expect(screen.getByRole("button", { name: buttonAfter })).toBeTruthy();
+});
+
+test.each<[string, string, Partial<AdminMember>, number, string, string, string, boolean]>([
+  // [送る API, 押すボタン, 相手, ステータス, error, 結果の題, 結果の文, 読み直すか]
+  [
+    "grant-admin",
+    "運営にする",
+    {},
+    409,
+    "already_admin",
+    "運営にできませんでした",
+    "この人はすでに運営になっています。最新の一覧を読み込み直しました。",
+    true,
+  ],
+  [
+    "grant-admin",
+    "運営にする",
+    {},
+    409,
+    "member_disabled",
+    "運営にできませんでした",
+    "無効な人は運営にできません。先に有効に戻してください。最新の一覧を読み込み直しました。",
+    true,
+  ],
+  [
+    "revoke-admin",
+    "運営から外す",
+    { isAdmin: true },
+    409,
+    "not_admin",
+    "運営から外せませんでした",
+    "この人はすでに運営ではありません。最新の一覧を読み込み直しました。",
+    true,
+  ],
+  [
+    "revoke-admin",
+    "運営から外す",
+    { isAdmin: true },
+    400,
+    "cannot_revoke_configured_admin",
+    "運営から外せませんでした",
+    "この人はサーバーの設定で運営に決まっているので、運営から外せません。最新の一覧を読み込み直しました。",
+    true,
+  ],
+  [
+    "revoke-admin",
+    "運営から外す",
+    { isAdmin: true },
+    400,
+    "cannot_revoke_self",
+    "運営から外せませんでした",
+    "自分自身は運営から外せません。最新の一覧を読み込み直しました。",
+    true,
+  ],
+  [
+    "disable",
+    "無効にする",
+    { isAdmin: true },
+    400,
+    "cannot_disable_configured_admin",
+    "無効にできませんでした",
+    "この人はサーバーの設定で運営に決まっているので、無効にできません。最新の一覧を読み込み直しました。",
+    true,
+  ],
+  [
+    "revoke-admin",
+    "運営から外す",
+    { isAdmin: true },
+    403,
+    "forbidden",
+    "運営から外せませんでした",
+    "この操作は運営のみ利用できます。",
+    false,
+  ],
+])(
+  "%s が断られたとき（%s・%o・%i %s）",
+  async (path, button, overrides, status, error, title, message, reloads) => {
+    const fetchMock = mockApi({
+      ...serve({ current: [self, member("u1", overrides)] }),
+      [`POST /api/admin/members/u1/${path}`]: () => Response.json({ ok: false, error }, { status }),
+    });
+    renderApp("/admin/members");
+    await userEvent.click(await screen.findByRole("button", { name: `${button}（u1-gh さん）` }));
+    // 確認の中の確定ボタン（やめるではないほう）
+    const confirm = screen.getByRole("group", { name: /しますか？|外しますか？/ });
+    await userEvent.click(within(confirm).getAllByRole("button")[0]!);
+    expect(describedText(await findResult(title))).toBe(message);
+    await waitFor(() =>
+      expect(callsTo(fetchMock, "/api/admin/members")).toHaveLength(reloads ? 2 : 1),
+    );
+  },
+);
 
 test("無効にするときは行の中で確認し、確定したら結果を出して一覧を読み直す", async () => {
   const items = { current: [self, member("u1", { name: "桃 太郎" })] };

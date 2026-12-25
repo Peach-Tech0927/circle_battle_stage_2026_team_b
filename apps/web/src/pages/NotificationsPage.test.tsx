@@ -56,6 +56,8 @@ test("種類ごとの見出しの文を、新しい順に出す。点数は見�
           item({ id: "a6", kind: "reversed", points: -10 }),
           item({ id: "a7", kind: "encounter_granted", title: "もも", points: 10, taskId: null }),
           item({ id: "a8", kind: "returned", points: null }),
+          // title は使わず、固定の文を出す
+          item({ id: "a9", kind: "admin_granted", title: "x", points: null, taskId: null }),
         ],
         nextCursor: null,
       }),
@@ -72,6 +74,7 @@ test("種類ごとの見出しの文を、新しい順に出す。点数は見�
     "『部室の掃除』の承認が取り消されました（−10pt）",
     "もも さんと会いました（+10pt）",
     "『部室の掃除』の判定の依頼が差し戻されました",
+    "運営になりました",
   ];
   expect(rows()).toHaveLength(expected.length);
   rows().forEach((row, index) => expect(visibleText(row)).toContain(expected[index]));
@@ -81,10 +84,101 @@ test("種類ごとの見出しの文を、新しい順に出す。点数は見�
   expect(spokenText(rows()[6])).toContain("もも さんと会いました（プラス10ポイント）");
   // 種類のラベル
   expect(visibleText(rows()[6])).toContain("出会い");
-  // 押した先: 手で書いたお知らせは詳細、出会いの付与はマイページ（獲得の履歴）、それ以外はタスクの詳細
+  expect(visibleText(rows()[8]).startsWith("運営")).toBe(true);
+  // 押した先: 手で書いたお知らせは詳細、出会いの付与はマイページ（獲得の履歴）、運営になったは運営の画面、それ以外はタスクの詳細
   expect(within(rows()[0]!).getByRole("link").getAttribute("href")).toBe("/notifications/a1");
   expect(within(rows()[2]!).getByRole("link").getAttribute("href")).toBe(`/tasks/${T1}`);
   expect(within(rows()[6]!).getByRole("link").getAttribute("href")).toBe("/me");
+  expect(within(rows()[8]!).getByRole("link").getAttribute("href")).toBe("/admin");
+});
+
+const adminGranted = (overrides: Partial<NotificationItem> = {}) =>
+  item({
+    kind: "admin_granted",
+    title: "運営になりました",
+    points: null,
+    taskId: null,
+    ...overrides,
+  });
+
+test("運営になった通知が届いていたら、ログイン中の人を 1 回だけ読み直し、「運営画面へ」を出す", async () => {
+  let isAdmin = false;
+  const fetchMock = mockApi({
+    "GET /api/auth/me": () => {
+      const user = { ...me, isAdmin };
+      isAdmin = true;
+      return Response.json({ user });
+    },
+    "GET /api/notifications": () => Response.json({ items: [adminGranted()], nextCursor: null }),
+  });
+  renderApp("/notifications");
+  // 読み直すあいだも、一覧は出したまま（確認中の表示に戻さない）
+  const row = await screen.findByRole("link", { name: /運営になりました/ });
+  expect(await screen.findByRole("link", { name: "運営画面へ" })).toBeTruthy();
+  expect(row.isConnected).toBe(true);
+  expect(callsTo(fetchMock, "/api/auth/me")).toHaveLength(2);
+});
+
+test("運営から外された人に前の通知が残っていても、読み直すのは 1 回だけ。続きを足しても増えない", async () => {
+  const fetchMock = mockApi({
+    "GET /api/notifications": (url) =>
+      Response.json(
+        url.searchParams.has("cursor")
+          ? { items: [adminGranted({ id: N2 })], nextCursor: null }
+          : { items: [adminGranted()], nextCursor: "5" },
+      ),
+  });
+  renderApp("/notifications");
+  await userEvent.click(await screen.findByRole("button", { name: "もっと見る" }));
+  await waitFor(() => expect(rows()).toHaveLength(2));
+  expect(callsTo(fetchMock, "/api/auth/me")).toHaveLength(2);
+  expect(screen.queryByRole("link", { name: "運営画面へ" })).toBeNull();
+});
+
+test("すでに運営だと分かっているか、運営になった通知がなければ、読み直さない", async () => {
+  const fetchMock = mockApi({
+    "GET /api/auth/me": () => Response.json({ user: { ...me, isAdmin: true } }),
+    "GET /api/notifications": () => Response.json({ items: [adminGranted()], nextCursor: null }),
+  });
+  const { unmount } = renderApp("/notifications");
+  await screen.findByRole("list", { name: "お知らせの一覧" });
+  expect(callsTo(fetchMock, "/api/auth/me")).toHaveLength(1);
+  unmount();
+
+  const memberMock = mockApi({
+    "GET /api/notifications": () => Response.json({ items: [item()], nextCursor: null }),
+  });
+  renderApp("/notifications");
+  await screen.findByRole("list", { name: "お知らせの一覧" });
+  expect(callsTo(memberMock, "/api/auth/me")).toHaveLength(1);
+});
+
+test("読み直しの応答が届く前に運営になった通知を押しても、届けば運営の画面が出る", async () => {
+  const waiting: ((response: Response) => void)[] = [];
+  let first = true;
+  mockApi({
+    "GET /api/auth/me": () => {
+      if (first) {
+        first = false;
+        return Response.json({ user: me });
+      }
+      return new Promise<Response>((resolve) => waiting.push(resolve));
+    },
+    "GET /api/notifications": () => Response.json({ items: [adminGranted()], nextCursor: null }),
+    [`POST /api/notifications/${N1}/read`]: () => Response.json({ ok: true }),
+  });
+  const { location } = renderApp("/notifications");
+  await userEvent.click(await screen.findByRole("link", { name: /運営になりました/ }));
+  expect(location()).toBe("/admin");
+  expect(await screen.findByText("読み込み中…")).toBeTruthy();
+  // 移った先の RequireAdmin は、一覧が始めた読み直しの応答を一緒に待つ（重ねて送らない）
+  expect(waiting).toHaveLength(1);
+
+  const admin = () => Response.json({ user: { ...me, isAdmin: true } });
+  await act(async () => waiting.forEach((resolve) => resolve(admin())));
+  const heading = await screen.findByRole("heading", { level: 1, name: "運営画面" });
+  expect(document.activeElement).toBe(heading);
+  expect(location()).toBe("/admin");
 });
 
 test("未読の行は、色だけでなく「未読」の言葉でも示し、読み上げでも伝わる", async () => {

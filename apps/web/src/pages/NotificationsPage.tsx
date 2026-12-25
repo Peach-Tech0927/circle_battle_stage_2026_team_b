@@ -3,9 +3,10 @@ import {
   type NotificationListResponse,
   notificationListResponseSchema,
 } from "@app/shared";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { client, RATE_LIMITED_MESSAGE, RateLimitedError, responseError } from "../api";
+import { useAuth } from "../auth";
 import { ActionResult, type ActionResultValue } from "../components/ActionResult";
 import { Badge } from "../components/Badge";
 import { Button, focusRing } from "../components/Button";
@@ -61,6 +62,19 @@ function NotificationList({ first }: { first: Page<NotificationItem> }) {
   const [markingAll, setMarkingAll] = useState(false);
   const markingAllRef = useRef(false);
   const [result, setResult] = useState<ActionResultValue | null>(null);
+  const { me, refresh } = useAuth();
+  /** ログイン中の人を読み直したか。運営から外された人にも前の通知が残るので、何度も読み直さないよう 1 回だけにする */
+  const refreshed = useRef(false);
+
+  // 使っているあいだに運営にされた人は、手元の me がまだ運営でない。通知が届いていたら読み直し、ヘッダーに「運営画面へ」を出す。
+  // 応答が届く前に通知を押しても、App の RequireAdmin がもう一度確かめてから通す
+  const granted = list.items.some((item) => item.kind === "admin_granted");
+  const isAdmin = me?.isAdmin === true;
+  useEffect(() => {
+    if (!granted || isAdmin || refreshed.current) return;
+    refreshed.current = true;
+    void refresh();
+  }, [granted, isAdmin, refresh]);
 
   /**
    * 行に未読の印を出すか。API の上で未読で、この画面でまだ既読にしていないとき。

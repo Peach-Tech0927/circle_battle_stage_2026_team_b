@@ -14,6 +14,7 @@ export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
   reversed: "承認の取り消し",
   encounter_granted: "出会い",
   returned: "差し戻し",
+  admin_granted: "運営",
 };
 
 /**
@@ -39,6 +40,7 @@ function PointsSuffix({ text, speech }: { text: string; speech: string }) {
  *   reversed       … 『タスク名』の承認が取り消されました（−10pt）
  *   encounter_granted … 相手の名前 さんと会いました（+10pt）（ホームのお祝いのカードと同じ言い方。名前は付与した時点の写し）
  *   returned       … 『タスク名』の判定の依頼が差し戻されました
+ *   admin_granted  … 運営になりました（title は使わず、固定の文）
  */
 export function NotificationHeadline({
   item,
@@ -83,15 +85,19 @@ export function NotificationHeadline({
       );
     case "returned":
       return <>『{title}』の判定の依頼が差し戻されました</>;
+    case "admin_granted":
+      return <>運営になりました</>;
   }
 }
 
 /**
- * 行を押した先。手で書いたお知らせは詳細、出会いの付与はマイページ（獲得の履歴に出会いの行が並ぶ）、それ以外はタスクの詳細。
+ * 行を押した先。手で書いたお知らせは詳細、出会いの付与はマイページ（獲得の履歴に出会いの行が並ぶ）、
+ * 運営になったは運営の画面のホーム、それ以外はタスクの詳細。
  * タスクがなければ null（押せない行にする）
  */
 export function notificationTarget(item: Pick<NotificationItem, "id" | "kind" | "taskId">) {
   if (item.kind === "announcement") return `/notifications/${encodeURIComponent(item.id)}`;
   if (item.kind === "encounter_granted") return "/me";
+  if (item.kind === "admin_granted") return "/admin";
   return item.taskId === null ? null : `/tasks/${encodeURIComponent(item.taskId)}`;
 }

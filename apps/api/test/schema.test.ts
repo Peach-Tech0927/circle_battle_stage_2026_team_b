@@ -772,7 +772,7 @@ describe("notifications（#61）", () => {
     return { userId: await insertUser(), taskId: await insertTask() };
   }
 
-  test("8 種類とも、kind ごとの決まりに合う行は入る", async () => {
+  test("9 種類とも、kind ごとの決まりに合う行は入る", async () => {
     const { userId, taskId } = await setup();
     const rows: NotificationValues[] = [
       { kind: "announcement", body: "本文" },
@@ -783,6 +783,7 @@ describe("notifications（#61）", () => {
       { kind: "removed", recipientId: userId, taskId },
       { kind: "returned", recipientId: userId, taskId },
       { kind: "encounter_granted", recipientId: userId, points: 10 },
+      { kind: "admin_granted", recipientId: userId },
     ];
     for (const row of rows) {
       await expect(insertNotification(row)).resolves.toEqual(expect.any(String));
@@ -857,6 +858,19 @@ describe("notifications（#61）", () => {
       [
         "出会いの付与に本文がある",
         ({ userId }) => ({ kind: "encounter_granted", recipientId: userId, points: 10, body: "b" }),
+      ],
+      ["運営になったに宛先がない", () => ({ kind: "admin_granted" })],
+      [
+        "運営になったにタスクがある",
+        ({ userId, taskId }) => ({ kind: "admin_granted", recipientId: userId, taskId }),
+      ],
+      [
+        "運営になったに本文がある",
+        ({ userId }) => ({ kind: "admin_granted", recipientId: userId, body: "b" }),
+      ],
+      [
+        "運営になったに点数がある",
+        ({ userId }) => ({ kind: "admin_granted", recipientId: userId, points: 1 }),
       ],
     ];
     for (const [name, build] of cases) {

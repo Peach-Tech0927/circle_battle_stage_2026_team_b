@@ -1,0 +1,1593 @@
+{
+  "version": "6",
+  "dialect": "sqlite",
+  "id": "589cbf6c-7f8b-49a9-8a2f-6d05a3d9b04a",
+  "prevId": "57ac3e65-5514-4bbe-9568-c168a8b3ed0b",
+  "tables": {
+    "devices": {
+      "name": "devices",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "label": {
+          "name": "label",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "beacon_id": {
+          "name": "beacon_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "api_key_hash": {
+          "name": "api_key_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "devices_beacon_id_unique": {
+          "name": "devices_beacon_id_unique",
+          "columns": [
+            "beacon_id"
+          ],
+          "isUnique": true
+        },
+        "devices_api_key_hash_unique": {
+          "name": "devices_api_key_hash_unique",
+          "columns": [
+            "api_key_hash"
+          ],
+          "isUnique": true
+        },
+        "devices_user_id_unique": {
+          "name": "devices_user_id_unique",
+          "columns": [
+            "user_id"
+          ],
+          "isUnique": true,
+          "where": "\"devices\".\"user_id\" is not null"
+        }
+      },
+      "foreignKeys": {
+        "devices_user_id_users_id_fk": {
+          "name": "devices_user_id_users_id_fk",
+          "tableFrom": "devices",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "devices_label_length": {
+          "name": "devices_label_length",
+          "value": "length(\"devices\".\"label\") between 1 and 30"
+        },
+        "devices_beacon_id_format": {
+          "name": "devices_beacon_id_format",
+          "value": "length(\"devices\".\"beacon_id\") = 12 and \"devices\".\"beacon_id\" not glob '*[^0-9a-f]*'"
+        },
+        "devices_status_values": {
+          "name": "devices_status_values",
+          "value": "\"devices\".\"status\" in ('active', 'disabled')"
+        }
+      }
+    },
+    "encounters": {
+      "name": "encounters",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "user_low_id": {
+          "name": "user_low_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "user_high_id": {
+          "name": "user_high_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "met_on": {
+          "name": "met_on",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "met_at": {
+          "name": "met_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "received_at": {
+          "name": "received_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "observer_device_id": {
+          "name": "observer_device_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "peer_device_id": {
+          "name": "peer_device_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "rssi": {
+          "name": "rssi",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "duration_sec": {
+          "name": "duration_sec",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "granted_at": {
+          "name": "granted_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "granted_by": {
+          "name": "granted_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "cancelled_at": {
+          "name": "cancelled_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "cancelled_by": {
+          "name": "cancelled_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "encounters_pair_day_unique": {
+          "name": "encounters_pair_day_unique",
+          "columns": [
+            "user_low_id",
+            "user_high_id",
+            "met_on"
+          ],
+          "isUnique": true,
+          "where": "\"encounters\".\"cancelled_at\" is null"
+        },
+        "encounters_met_at_id_idx": {
+          "name": "encounters_met_at_id_idx",
+          "columns": [
+            "met_at",
+            "id"
+          ],
+          "isUnique": false
+        },
+        "encounters_pending_idx": {
+          "name": "encounters_pending_idx",
+          "columns": [
+            "id"
+          ],
+          "isUnique": false,
+          "where": "\"encounters\".\"granted_at\" is null and \"encounters\".\"cancelled_at\" is null"
+        }
+      },
+      "foreignKeys": {
+        "encounters_user_low_id_users_id_fk": {
+          "name": "encounters_user_low_id_users_id_fk",
+          "tableFrom": "encounters",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_low_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "encounters_user_high_id_users_id_fk": {
+          "name": "encounters_user_high_id_users_id_fk",
+          "tableFrom": "encounters",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_high_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "encounters_observer_device_id_devices_id_fk": {
+          "name": "encounters_observer_device_id_devices_id_fk",
+          "tableFrom": "encounters",
+          "tableTo": "devices",
+          "columnsFrom": [
+            "observer_device_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "encounters_peer_device_id_devices_id_fk": {
+          "name": "encounters_peer_device_id_devices_id_fk",
+          "tableFrom": "encounters",
+          "tableTo": "devices",
+          "columnsFrom": [
+            "peer_device_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "encounters_granted_by_users_id_fk": {
+          "name": "encounters_granted_by_users_id_fk",
+          "tableFrom": "encounters",
+          "tableTo": "users",
+          "columnsFrom": [
+            "granted_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "encounters_cancelled_by_users_id_fk": {
+          "name": "encounters_cancelled_by_users_id_fk",
+          "tableFrom": "encounters",
+          "tableTo": "users",
+          "columnsFrom": [
+            "cancelled_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "encounters_user_order": {
+          "name": "encounters_user_order",
+          "value": "\"encounters\".\"user_low_id\" < \"encounters\".\"user_high_id\""
+        },
+        "encounters_granted_pair": {
+          "name": "encounters_granted_pair",
+          "value": "\"encounters\".\"granted_at\" is not null or \"encounters\".\"granted_by\" is null"
+        },
+        "encounters_cancelled_pair": {
+          "name": "encounters_cancelled_pair",
+          "value": "\"encounters\".\"cancelled_at\" is not null or \"encounters\".\"cancelled_by\" is null"
+        }
+      }
+    },
+    "notification_reads": {
+      "name": "notification_reads",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "notification_id": {
+          "name": "notification_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "read_at": {
+          "name": "read_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "notification_reads_notification_id_idx": {
+          "name": "notification_reads_notification_id_idx",
+          "columns": [
+            "notification_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "notification_reads_user_id_users_id_fk": {
+          "name": "notification_reads_user_id_users_id_fk",
+          "tableFrom": "notification_reads",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "notification_reads_notification_id_notifications_id_fk": {
+          "name": "notification_reads_notification_id_notifications_id_fk",
+          "tableFrom": "notification_reads",
+          "tableTo": "notifications",
+          "columnsFrom": [
+            "notification_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "notification_reads_user_id_notification_id_pk": {
+          "columns": [
+            "user_id",
+            "notification_id"
+          ],
+          "name": "notification_reads_user_id_notification_id_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "notifications": {
+      "name": "notifications",
+      "columns": {
+        "seq": {
+          "name": "seq",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": true
+        },
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "recipient_id": {
+          "name": "recipient_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "task_id": {
+          "name": "task_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "title": {
+          "name": "title",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "body": {
+          "name": "body",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "points": {
+          "name": "points",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "notifications_id_unique": {
+          "name": "notifications_id_unique",
+          "columns": [
+            "id"
+          ],
+          "isUnique": true
+        },
+        "notifications_recipient_seq_idx": {
+          "name": "notifications_recipient_seq_idx",
+          "columns": [
+            "recipient_id",
+            "seq"
+          ],
+          "isUnique": false
+        },
+        "notifications_task_id_idx": {
+          "name": "notifications_task_id_idx",
+          "columns": [
+            "task_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "notifications_recipient_id_users_id_fk": {
+          "name": "notifications_recipient_id_users_id_fk",
+          "tableFrom": "notifications",
+          "tableTo": "users",
+          "columnsFrom": [
+            "recipient_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "notifications_task_id_tasks_id_fk": {
+          "name": "notifications_task_id_tasks_id_fk",
+          "tableFrom": "notifications",
+          "tableTo": "tasks",
+          "columnsFrom": [
+            "task_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "notifications_created_by_users_id_fk": {
+          "name": "notifications_created_by_users_id_fk",
+          "tableFrom": "notifications",
+          "tableTo": "users",
+          "columnsFrom": [
+            "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "notifications_kind_values": {
+          "name": "notifications_kind_values",
+          "value": "\"notifications\".\"kind\" in ('announcement', 'task_published', 'approved', 'rejected', 'removed', 'reversed', 'encounter_granted', 'returned', 'admin_granted')"
+        },
+        "notifications_kind_fields": {
+          "name": "notifications_kind_fields",
+          "value": "(\"notifications\".\"kind\" = 'announcement' and \"notifications\".\"recipient_id\" is null and \"notifications\".\"task_id\" is null and \"notifications\".\"body\" is not null and \"notifications\".\"points\" is null) or (\"notifications\".\"kind\" = 'task_published' and \"notifications\".\"recipient_id\" is null and \"notifications\".\"task_id\" is not null and \"notifications\".\"body\" is null and \"notifications\".\"points\" is not null and \"notifications\".\"points\" >= 1) or (\"notifications\".\"kind\" = 'approved' and \"notifications\".\"recipient_id\" is not null and \"notifications\".\"task_id\" is not null and \"notifications\".\"body\" is null and \"notifications\".\"points\" is not null and \"notifications\".\"points\" >= 1) or (\"notifications\".\"kind\" = 'reversed' and \"notifications\".\"recipient_id\" is not null and \"notifications\".\"task_id\" is not null and \"notifications\".\"body\" is null and \"notifications\".\"points\" is not null and \"notifications\".\"points\" <= -1) or (\"notifications\".\"kind\" in ('rejected', 'removed', 'returned') and \"notifications\".\"recipient_id\" is not null and \"notifications\".\"task_id\" is not null and \"notifications\".\"body\" is null and \"notifications\".\"points\" is null) or (\"notifications\".\"kind\" = 'encounter_granted' and \"notifications\".\"recipient_id\" is not null and \"notifications\".\"task_id\" is null and \"notifications\".\"body\" is null and \"notifications\".\"points\" is not null and \"notifications\".\"points\" >= 1) or (\"notifications\".\"kind\" = 'admin_granted' and \"notifications\".\"recipient_id\" is not null and \"notifications\".\"task_id\" is null and \"notifications\".\"body\" is null and \"notifications\".\"points\" is null)"
+        },
+        "notifications_title_length": {
+          "name": "notifications_title_length",
+          "value": "length(\"notifications\".\"title\") between 1 and 50"
+        },
+        "notifications_body_length": {
+          "name": "notifications_body_length",
+          "value": "\"notifications\".\"body\" is null or length(\"notifications\".\"body\") between 1 and 3000"
+        },
+        "notifications_points_integer": {
+          "name": "notifications_points_integer",
+          "value": "\"notifications\".\"points\" is null or typeof(\"notifications\".\"points\") = 'integer'"
+        }
+      }
+    },
+    "point_entries": {
+      "name": "point_entries",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "points": {
+          "name": "points",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "progress_id": {
+          "name": "progress_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "encounter_id": {
+          "name": "encounter_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "reverses_entry_id": {
+          "name": "reverses_entry_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "task_title": {
+          "name": "task_title",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "dedupe_key": {
+          "name": "dedupe_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "point_entries_dedupe_key_unique": {
+          "name": "point_entries_dedupe_key_unique",
+          "columns": [
+            "dedupe_key"
+          ],
+          "isUnique": true
+        },
+        "point_entries_reverses_entry_id_unique": {
+          "name": "point_entries_reverses_entry_id_unique",
+          "columns": [
+            "reverses_entry_id"
+          ],
+          "isUnique": true
+        },
+        "point_entries_created_at_id_idx": {
+          "name": "point_entries_created_at_id_idx",
+          "columns": [
+            "created_at",
+            "id"
+          ],
+          "isUnique": false
+        },
+        "point_entries_user_id_created_at_id_idx": {
+          "name": "point_entries_user_id_created_at_id_idx",
+          "columns": [
+            "user_id",
+            "created_at",
+            "id"
+          ],
+          "isUnique": false
+        },
+        "point_entries_progress_id_idx": {
+          "name": "point_entries_progress_id_idx",
+          "columns": [
+            "progress_id"
+          ],
+          "isUnique": false
+        },
+        "point_entries_encounter_id_idx": {
+          "name": "point_entries_encounter_id_idx",
+          "columns": [
+            "encounter_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "point_entries_user_id_users_id_fk": {
+          "name": "point_entries_user_id_users_id_fk",
+          "tableFrom": "point_entries",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "point_entries_progress_id_progress_id_fk": {
+          "name": "point_entries_progress_id_progress_id_fk",
+          "tableFrom": "point_entries",
+          "tableTo": "progress",
+          "columnsFrom": [
+            "progress_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "point_entries_encounter_id_encounters_id_fk": {
+          "name": "point_entries_encounter_id_encounters_id_fk",
+          "tableFrom": "point_entries",
+          "tableTo": "encounters",
+          "columnsFrom": [
+            "encounter_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "point_entries_reverses_entry_id_point_entries_id_fk": {
+          "name": "point_entries_reverses_entry_id_point_entries_id_fk",
+          "tableFrom": "point_entries",
+          "tableTo": "point_entries",
+          "columnsFrom": [
+            "reverses_entry_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "point_entries_created_by_users_id_fk": {
+          "name": "point_entries_created_by_users_id_fk",
+          "tableFrom": "point_entries",
+          "tableTo": "users",
+          "columnsFrom": [
+            "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "point_entries_reason_values": {
+          "name": "point_entries_reason_values",
+          "value": "\"point_entries\".\"reason\" in ('task', 'reversal', 'adjustment', 'encounter')"
+        },
+        "point_entries_points_integer": {
+          "name": "point_entries_points_integer",
+          "value": "typeof(\"point_entries\".\"points\") = 'integer'"
+        },
+        "point_entries_reason_fields": {
+          "name": "point_entries_reason_fields",
+          "value": "(\"point_entries\".\"reason\" = 'task' and \"point_entries\".\"points\" >= 1 and \"point_entries\".\"progress_id\" is not null and \"point_entries\".\"encounter_id\" is null and \"point_entries\".\"reverses_entry_id\" is null) or (\"point_entries\".\"reason\" = 'encounter' and \"point_entries\".\"points\" >= 1 and \"point_entries\".\"progress_id\" is null and \"point_entries\".\"encounter_id\" is not null and \"point_entries\".\"reverses_entry_id\" is null) or (\"point_entries\".\"reason\" = 'reversal' and \"point_entries\".\"points\" <= -1 and ((\"point_entries\".\"progress_id\" is not null and \"point_entries\".\"encounter_id\" is null) or (\"point_entries\".\"progress_id\" is null and \"point_entries\".\"encounter_id\" is not null)) and \"point_entries\".\"reverses_entry_id\" is not null) or (\"point_entries\".\"reason\" = 'adjustment' and \"point_entries\".\"points\" != 0 and \"point_entries\".\"encounter_id\" is null and \"point_entries\".\"reverses_entry_id\" is null)"
+        },
+        "point_entries_task_title": {
+          "name": "point_entries_task_title",
+          "value": "\"point_entries\".\"reason\" = 'adjustment' or length(\"point_entries\".\"task_title\") >= 1"
+        }
+      }
+    },
+    "progress": {
+      "name": "progress",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "task_id": {
+          "name": "task_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'in_progress'"
+        },
+        "released_reason": {
+          "name": "released_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "released_note": {
+          "name": "released_note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "submit_notified_at": {
+          "name": "submit_notified_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "returned_at": {
+          "name": "returned_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "returned_note": {
+          "name": "returned_note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "progress_active_task_user_unique": {
+          "name": "progress_active_task_user_unique",
+          "columns": [
+            "task_id",
+            "user_id"
+          ],
+          "isUnique": true,
+          "where": "\"progress\".\"status\" != 'released'"
+        },
+        "progress_task_id_idx": {
+          "name": "progress_task_id_idx",
+          "columns": [
+            "task_id"
+          ],
+          "isUnique": false
+        },
+        "progress_user_active_created_at_id_idx": {
+          "name": "progress_user_active_created_at_id_idx",
+          "columns": [
+            "user_id",
+            "created_at",
+            "id"
+          ],
+          "isUnique": false,
+          "where": "\"progress\".\"status\" in ('in_progress', 'submitted')"
+        },
+        "progress_user_admin_released_idx": {
+          "name": "progress_user_admin_released_idx",
+          "columns": [
+            "user_id",
+            "updated_at"
+          ],
+          "isUnique": false,
+          "where": "\"progress\".\"status\" = 'released' and \"progress\".\"released_reason\" = 'admin'"
+        }
+      },
+      "foreignKeys": {
+        "progress_task_id_tasks_id_fk": {
+          "name": "progress_task_id_tasks_id_fk",
+          "tableFrom": "progress",
+          "tableTo": "tasks",
+          "columnsFrom": [
+            "task_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "progress_user_id_users_id_fk": {
+          "name": "progress_user_id_users_id_fk",
+          "tableFrom": "progress",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "progress_released_note": {
+          "name": "progress_released_note",
+          "value": "\"progress\".\"released_note\" is null or (\"progress\".\"status\" = 'released' and \"progress\".\"released_reason\" = 'admin' and length(\"progress\".\"released_note\") between 1 and 200)"
+        },
+        "progress_returned_note": {
+          "name": "progress_returned_note",
+          "value": "(\"progress\".\"returned_at\" is null and \"progress\".\"returned_note\" is null) or (\"progress\".\"returned_at\" is not null and \"progress\".\"returned_note\" is not null and length(\"progress\".\"returned_note\") between 1 and 200)"
+        },
+        "progress_status_values": {
+          "name": "progress_status_values",
+          "value": "\"progress\".\"status\" in ('in_progress', 'submitted', 'completed', 'released')"
+        },
+        "progress_released_reason": {
+          "name": "progress_released_reason",
+          "value": "(\"progress\".\"status\" = 'released' and \"progress\".\"released_reason\" is not null and \"progress\".\"released_reason\" in ('member', 'admin')) or (\"progress\".\"status\" != 'released' and \"progress\".\"released_reason\" is null)"
+        }
+      }
+    },
+    "quiz_attempts": {
+      "name": "quiz_attempts",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "progress_id": {
+          "name": "progress_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "quiz_revision": {
+          "name": "quiz_revision",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "question_count": {
+          "name": "question_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "correct_count": {
+          "name": "correct_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "passed": {
+          "name": "passed",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "quiz_attempts_progress_id_idx": {
+          "name": "quiz_attempts_progress_id_idx",
+          "columns": [
+            "progress_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "quiz_attempts_progress_id_progress_id_fk": {
+          "name": "quiz_attempts_progress_id_progress_id_fk",
+          "tableFrom": "quiz_attempts",
+          "tableTo": "progress",
+          "columnsFrom": [
+            "progress_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "quiz_attempts_counts": {
+          "name": "quiz_attempts_counts",
+          "value": "typeof(\"quiz_attempts\".\"question_count\") = 'integer' and typeof(\"quiz_attempts\".\"correct_count\") = 'integer' and \"quiz_attempts\".\"question_count\" between 1 and 10 and \"quiz_attempts\".\"correct_count\" between 0 and \"quiz_attempts\".\"question_count\""
+        },
+        "quiz_attempts_passed": {
+          "name": "quiz_attempts_passed",
+          "value": "\"quiz_attempts\".\"passed\" = (\"quiz_attempts\".\"correct_count\" = \"quiz_attempts\".\"question_count\")"
+        }
+      }
+    },
+    "quizzes": {
+      "name": "quizzes",
+      "columns": {
+        "task_id": {
+          "name": "task_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "questions": {
+          "name": "questions",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "revision": {
+          "name": "revision",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 1
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "quizzes_task_id_tasks_id_fk": {
+          "name": "quizzes_task_id_tasks_id_fk",
+          "tableFrom": "quizzes",
+          "tableTo": "tasks",
+          "columnsFrom": [
+            "task_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "quizzes_questions_json": {
+          "name": "quizzes_questions_json",
+          "value": "json_valid(\"quizzes\".\"questions\") and json_type(\"quizzes\".\"questions\") = 'array' and json_array_length(\"quizzes\".\"questions\") between 1 and 10"
+        },
+        "quizzes_revision_positive": {
+          "name": "quizzes_revision_positive",
+          "value": "typeof(\"quizzes\".\"revision\") = 'integer' and \"quizzes\".\"revision\" >= 1"
+        }
+      }
+    },
+    "sessions": {
+      "name": "sessions",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "sessions_user_id_users_id_fk": {
+          "name": "sessions_user_id_users_id_fk",
+          "tableFrom": "sessions",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "submission_images": {
+      "name": "submission_images",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "progress_id": {
+          "name": "progress_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "position": {
+          "name": "position",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "content_type": {
+          "name": "content_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "byte_size": {
+          "name": "byte_size",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "submission_images_progress_position_unique": {
+          "name": "submission_images_progress_position_unique",
+          "columns": [
+            "progress_id",
+            "position"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {
+        "submission_images_progress_id_progress_id_fk": {
+          "name": "submission_images_progress_id_progress_id_fk",
+          "tableFrom": "submission_images",
+          "tableTo": "progress",
+          "columnsFrom": [
+            "progress_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "submission_images_position_range": {
+          "name": "submission_images_position_range",
+          "value": "typeof(\"submission_images\".\"position\") = 'integer' and \"submission_images\".\"position\" between 0 and 2"
+        },
+        "submission_images_content_type_values": {
+          "name": "submission_images_content_type_values",
+          "value": "\"submission_images\".\"content_type\" in ('image/jpeg', 'image/png', 'image/webp')"
+        },
+        "submission_images_byte_size_range": {
+          "name": "submission_images_byte_size_range",
+          "value": "typeof(\"submission_images\".\"byte_size\") = 'integer' and \"submission_images\".\"byte_size\" between 1 and 5242880"
+        }
+      }
+    },
+    "submissions": {
+      "name": "submissions",
+      "columns": {
+        "progress_id": {
+          "name": "progress_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "body": {
+          "name": "body",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "revision": {
+          "name": "revision",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 1
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "submissions_progress_id_progress_id_fk": {
+          "name": "submissions_progress_id_progress_id_fk",
+          "tableFrom": "submissions",
+          "tableTo": "progress",
+          "columnsFrom": [
+            "progress_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "submissions_body_length": {
+          "name": "submissions_body_length",
+          "value": "length(\"submissions\".\"body\") between 1 and 3000"
+        },
+        "submissions_revision_positive": {
+          "name": "submissions_revision_positive",
+          "value": "typeof(\"submissions\".\"revision\") = 'integer' and \"submissions\".\"revision\" >= 1"
+        }
+      }
+    },
+    "tasks": {
+      "name": "tasks",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "title": {
+          "name": "title",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "description": {
+          "name": "description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "reward_points": {
+          "name": "reward_points",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'open'"
+        },
+        "capacity": {
+          "name": "capacity",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "closes_at": {
+          "name": "closes_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "type": {
+          "name": "type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'contribution'"
+        },
+        "submission_method": {
+          "name": "submission_method",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'discord'"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "tasks_created_by_users_id_fk": {
+          "name": "tasks_created_by_users_id_fk",
+          "tableFrom": "tasks",
+          "tableTo": "users",
+          "columnsFrom": [
+            "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "tasks_title_length": {
+          "name": "tasks_title_length",
+          "value": "length(\"tasks\".\"title\") between 1 and 50"
+        },
+        "tasks_description_length": {
+          "name": "tasks_description_length",
+          "value": "length(\"tasks\".\"description\") between 1 and 3000"
+        },
+        "tasks_reward_points_range": {
+          "name": "tasks_reward_points_range",
+          "value": "typeof(\"tasks\".\"reward_points\") = 'integer' and \"tasks\".\"reward_points\" between 1 and 10000"
+        },
+        "tasks_status_values": {
+          "name": "tasks_status_values",
+          "value": "\"tasks\".\"status\" in ('open', 'closed')"
+        },
+        "tasks_capacity_range": {
+          "name": "tasks_capacity_range",
+          "value": "\"tasks\".\"capacity\" is null or (typeof(\"tasks\".\"capacity\") = 'integer' and \"tasks\".\"capacity\" between 1 and 500)"
+        },
+        "tasks_type_values": {
+          "name": "tasks_type_values",
+          "value": "\"tasks\".\"type\" in ('growth', 'contribution', 'real')"
+        },
+        "tasks_submission_method_values": {
+          "name": "tasks_submission_method_values",
+          "value": "\"tasks\".\"submission_method\" in ('discord', 'site', 'quiz')"
+        },
+        "tasks_submission_method_growth": {
+          "name": "tasks_submission_method_growth",
+          "value": "\"tasks\".\"type\" = 'growth' or \"tasks\".\"submission_method\" = 'discord'"
+        },
+        "tasks_growth_unlimited": {
+          "name": "tasks_growth_unlimited",
+          "value": "\"tasks\".\"type\" != 'growth' or (\"tasks\".\"capacity\" is null and \"tasks\".\"closes_at\" is null)"
+        },
+        "tasks_closes_at_format": {
+          "name": "tasks_closes_at_format",
+          "value": "\"tasks\".\"closes_at\" is null or (typeof(\"tasks\".\"closes_at\") = 'text' and length(cast(\"tasks\".\"closes_at\" as blob)) = 24 and substr(\"tasks\".\"closes_at\", 1, 10) GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' and substr(\"tasks\".\"closes_at\", 11, 9) GLOB 'T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]' and substr(\"tasks\".\"closes_at\", 20) GLOB '.[0-9][0-9][0-9]Z')"
+        }
+      }
+    },
+    "users": {
+      "name": "users",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "github_id": {
+          "name": "github_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "github_username": {
+          "name": "github_username",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "avatar_url": {
+          "name": "avatar_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "is_admin": {
+          "name": "is_admin",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": false
+        },
+        "disabled_at": {
+          "name": "disabled_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "notifications_read_seq": {
+          "name": "notifications_read_seq",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "users_github_id_unique": {
+          "name": "users_github_id_unique",
+          "columns": [
+            "github_id"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    }
+  },
+  "views": {},
+  "enums": {},
+  "_meta": {
+    "schemas": {},
+    "tables": {},
+    "columns": {}
+  },
+  "internal": {
+    "indexes": {}
+  }
+}

@@ -125,6 +125,20 @@ describe("応答のスキーマ", () => {
     expect(notificationItemSchema.safeParse({ ...item, kind: "encounter" }).success).toBe(false);
   });
 
+  test("運営になった（admin_granted）は、タスクにも点数にも結び付かない 1 件として通る", () => {
+    expect(NOTIFICATION_KINDS).toContain("admin_granted");
+    const item = {
+      id: "n3",
+      kind: "admin_granted",
+      title: "運営になりました",
+      points: null,
+      taskId: null,
+      createdAt: "2026-12-19T00:00:00.000Z",
+      read: false,
+    };
+    expect(notificationItemSchema.parse(item)).toEqual(item);
+  });
+
   test("未読の件数は 0〜100", () => {
     expect(unreadCountResponseSchema.safeParse({ count: 100 }).success).toBe(true);
     expect(unreadCountResponseSchema.safeParse({ count: 101 }).success).toBe(false);
